@@ -17,6 +17,7 @@ pub mod proofs;
 pub mod recipient;
 pub mod sent;
 pub mod shut;
+pub mod sites;
 pub mod withdraw;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -280,6 +281,10 @@ pub trait End {
     fn pile(&self) -> Result<Vec<Vec<u8>>, Self::Fail>;
     fn behind(&self, lacks: &[String]) -> Self::Fail;
     fn unread(&self, f: Self::Fail) -> Self::Fail;
+    fn unread_on(&self, chains: &[u64], f: Self::Fail) -> Self::Fail {
+        let _ = chains;
+        self.unread(f)
+    }
     fn mark(&self) -> Result<Option<zikaron_seal::unfetched::State>, Self::Fail>;
     fn lift(&self) -> Result<(), Self::Fail>;
     fn machine(&self) -> Result<std::path::PathBuf, Self::Fail>;
@@ -295,6 +300,39 @@ pub trait Facts {
         self.known()
     }
     fn add(&self, runs: &[(Vec<u64>, zikaron_anchor::scan::Sightings)], thin: &[u64]);
+}
+
+type Added = (Vec<(Vec<u64>, zikaron_anchor::scan::Sightings)>, Vec<u64>);
+
+pub struct Collected {
+    known: zikaron_anchor::scan::Known,
+    single: zikaron_anchor::scan::Known,
+    added: std::sync::Mutex<Vec<Added>>,
+}
+
+impl Collected {
+    pub fn of(f: &dyn Facts) -> Collected {
+        Collected { known: f.known(), single: f.known_single(), added: std::sync::Mutex::new(Vec::new()) }
+    }
+
+    pub fn replay(&self, f: &dyn Facts) {
+        let added = std::mem::take(&mut *self.added.lock().unwrap_or_else(|e| e.into_inner()));
+        for (runs, thin) in added {
+            f.add(&runs, &thin);
+        }
+    }
+}
+
+impl Facts for Collected {
+    fn known(&self) -> zikaron_anchor::scan::Known {
+        self.known.clone()
+    }
+    fn known_single(&self) -> zikaron_anchor::scan::Known {
+        self.single.clone()
+    }
+    fn add(&self, runs: &[(Vec<u64>, zikaron_anchor::scan::Sightings)], thin: &[u64]) {
+        self.added.lock().unwrap_or_else(|e| e.into_inner()).push((runs.to_vec(), thin.to_vec()));
+    }
 }
 
 pub struct Bare;

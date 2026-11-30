@@ -20,7 +20,6 @@ impl Win {
             || self.ux.confirm_adopt
             || self.ux.upgrade_open
             || self.ux.rotate_open
-            || self.ux.move_open
             || self.net_sheet_open()
             || self.ux.dir_sheet.is_some()
             || self.ux.snapshot_sheet
@@ -56,7 +55,6 @@ impl Win {
         self.ux.confirm_adopt = false;
         self.ux.upgrade_open = false;
         self.ux.rotate_open = false;
-        self.ux.move_open = false;
         self.ux.sheet_shake = None;
         self.ux.bk_clear();
         self.cli_close();
@@ -123,7 +121,7 @@ impl Win {
         if let Some((role, stack, place, hist)) = self.ux.wiz_from.take() {
             let seated = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(row, _)| row.address(role).is_some()).unwrap_or(false);
             if self.shell.settings.role != role && seated {
-                self.act(Action::SwitchRole, now);
+                self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
             }
             self.ux.nav.stack = stack;
             if let Some(p) = place {
@@ -162,6 +160,7 @@ impl Win {
 
     pub(super) fn anchor_form_clear(&mut self) {
         self.typed.work_note.clear();
+        self.typed.work_note_took.clear();
         self.typed.batch_files.clear();
         self.typed.for_fields = Default::default();
         self.shell.content = None;
@@ -186,6 +185,10 @@ impl Win {
         if paths.len() > 1 {
             self.typed.batch_files = paths;
             self.shell.content = None;
+            if self.took_name_stands() {
+                self.typed.work_note.clear();
+                self.typed.work_note_took.clear();
+            }
             return;
         }
         let Some(p) = paths.into_iter().next() else { return };
@@ -193,10 +196,15 @@ impl Win {
         self.act(Action::TakeDropped { path: p }, now);
     }
 
+    fn took_name_stands(&self) -> bool {
+        self.typed.work_note.trim().is_empty() || self.typed.work_note == self.typed.work_note_took
+    }
+
     pub(super) fn took_named(&mut self) {
-        if self.typed.work_note.trim().is_empty() {
+        if self.took_name_stands() {
             if let Some(c) = self.shell.content.as_ref() {
                 self.typed.work_note = width::file_name(&c.subject);
+                self.typed.work_note_took = self.typed.work_note.clone();
             }
         }
     }
@@ -240,10 +248,10 @@ impl Win {
             return;
         }
         self.cli_sheet(ctx, now);
-        self.net_edit_sheet(ctx, now);
-        self.read_net_sheet(ctx, now);
         self.publish_sheet(ctx, now);
         self.publish_edit_sheet(ctx, now);
+        self.chain_add_sheet(ctx, now);
+        self.chain_move_sheet(ctx, now);
         self.extract_sheet(ctx, now);
         self.clean_sheet(ctx, now);
         self.dir_sheet(ctx, now);
@@ -275,7 +283,6 @@ impl Win {
         self.wizard_adopt_sheet(ctx, now);
         self.upgrade_sheet(ctx, now);
         self.rotate_sheet(ctx, now);
-        self.move_sheet(ctx, now);
         self.persona_sheets(ctx, now);
         self.consent_sheet(ctx, now);
         self.reroot_sheet(ctx, now);
@@ -306,52 +313,6 @@ impl Win {
         } else if let Some(k) = kind {
             self.ux.pick_which = None;
             ctx.data_mut(|d| d.get_temp_mut_or_default::<PathMail>(path_mail()).asked = Some((site, k)));
-        }
-    }
-
-    fn move_sheet(&mut self, ctx: &egui::Context, now: f64) {
-        if !self.ux.move_open {
-            return;
-        }
-        let rows = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-        let me = self.shell.anchor.map(|a| a.hex()).unwrap_or_default();
-        let old: Vec<&crate::ledgerx::Row> = rows.iter().filter(|r| r.law == zikaron_glue::book::Law::One).collect();
-        let lineage = old.iter().any(|r| (r.seq == 0 && r.author.eq_ignore_ascii_case(&me)) || r.facts.to.as_deref().is_some_and(|to| to.eq_ignore_ascii_case(&me)));
-        let left_out = !old.is_empty() && !lineage;
-        let (mut go, mut close) = (false, false);
-        let mono = fields::Look::default();
-        let reg_bad = crate::addressedx::not_address(&self.ux.move_cells[1], crate::addressedx::Takes::Address);
-        let out = sheet::show(
-            ctx,
-            sheet::Spec::new("move-chain", tk::SHEET_W),
-            self,
-            |ui, me| {
-                sheet::title(ui, t(Key::ChainMoveTitle), "");
-                fields::stack(ui, |ui, st| {
-                    let [c, r, f, n] = &mut me.ux.move_cells;
-                    st.field(ui, t(Key::BasisChain), None, None, |ui, w| fields::line(ui, c, "", w, mono));
-                    st.field(ui, t(Key::SetRegistry), None, reg_bad.then(|| (t(Key::KitToWhyAddress), true)), |ui, w| fields::line(ui, r, "", w, fields::Look { bad: reg_bad, ..mono }));
-                    st.field(ui, t(Key::BasisFrom), None, None, |ui, w| fields::line(ui, f, "", w, mono));
-                    st.field(ui, t(Key::SetNodes), None, None, |ui, w| fields::line(ui, n, "", w, mono));
-                });
-                if left_out {
-                    card::form(ui, |ui, f| f.note(ui, t(Key::ChainOldUnread)));
-                }
-            },
-            |ui, _me| {
-                go = page::Page::new().primary_why(ui, t(Key::ChainMoveGo), !reg_bad, t(Key::KitToWhyAddress)).1.clicked() && !reg_bad;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-            },
-        );
-        if close || out.esc {
-            self.ux.move_open = false;
-        } else if go {
-            let [c, r, f, n] = self.ux.move_cells.clone();
-            let a = self.act(Action::MoveChain { chain: c, registry: r, from_block: f, nodes: n }, now);
-            if matches!(a, Applied::Moved { .. }) {
-                self.ux.move_open = false;
-                self.ux.move_cells = Default::default();
-            }
         }
     }
 
@@ -1029,53 +990,31 @@ impl Win {
     }
 
     pub(super) fn upgrade_walk(&mut self, now: f64) {
-        use crate::task::Kind;
-        use crate::upgradex::Stage;
+        use crate::upgradex::{Stage, Walk};
         if !self.ux.upgrade_auto {
             return;
         }
         let stage = self.shell.upgrade.clone().unwrap_or(Stage::Nothing);
-        if matches!(stage, Stage::Nothing | Stage::Done | Stage::Handed) {
-            self.ux.upgrade_auto = false;
-            return;
-        }
-        if [Kind::Anchor, Kind::Audit, Kind::Ledger, Kind::Gas].iter().any(|k| self.shell.tasks.in_flight(*k)) {
-            return;
-        }
-        if crate::upgradex::WALKED.iter().any(|k| self.shell.failed.get(k).is_some_and(|f| f.which() != Some(crate::fault::Known::TooEarly))) {
-            self.ux.upgrade_auto = false;
-            return;
-        }
-        let n = self.shell.sendable_now();
-        if matches!(self.send_now(), super::ledger::SendNow::Reading | super::ledger::SendNow::Out) {
-            return;
-        }
-        if n > 0 {
-            if self.shell.gas.map(|(c, _)| c) == Some(n) {
-                self.act(Action::SendBatch { count: n }, now);
-            } else {
+        match crate::upgradex::walk(&crate::action::upgrade_seen(&self.shell, stage)) {
+            Walk::Stop => self.ux.upgrade_auto = false,
+            Walk::Hold => {}
+            Walk::Estimate(n) => {
                 self.act(Action::EstimateGas { count: n }, now);
             }
-            return;
-        }
-        match stage {
-            Stage::Anchor { .. } | Stage::Close | Stage::Genesis => {
+            Walk::Send(n) => {
+                self.act(Action::SendBatch { count: n }, now);
+            }
+            Walk::Upgrade => {
                 if let Applied::Trouble(_) = self.act(Action::Upgrade, now) {
                     self.ux.upgrade_auto = false;
                 }
             }
-            Stage::Closing { id } | Stage::Continuing { id } if !self.shell.queue.items.iter().any(|q| q.id.eq_ignore_ascii_case(&id)) => {
-                if let Applied::Trouble(_) = self.act(Action::Upgrade, now) {
-                    self.ux.upgrade_auto = false;
-                }
-            }
-            Stage::Closing { .. } | Stage::Continuing { .. } => {
+            Walk::Audit => {
                 if now - self.ux.upgrade_read_at > 5.0 {
                     self.ux.upgrade_read_at = now;
                     let _ = self.act(Action::Audit, now);
                 }
             }
-            Stage::Nothing | Stage::Done | Stage::Handed => {}
         }
     }
 
@@ -1359,6 +1298,7 @@ impl Win {
                 self.ux.u3.confirm = self.shell.failed.get(&crate::task::Kind::Anchor).filter(|_| landed).map(|f| not_sent(count, f));
                 if self.ux.u3.confirm.is_some() {
                     self.ux.u3.follow = None;
+                    self.ux.u3.card_step = None;
                 }
                 return;
             }
@@ -1385,6 +1325,10 @@ impl Win {
         };
         let first = fill1(Key::U3FirstN, &count.to_string());
         let then = self.ux.u3.follow.clone().filter(|e| self.goes_later(e, count)).map(|e| fill1(Key::PsSendThen, &super::persona::row_named(&self.shell, &e)));
+        let title = match self.card_step() {
+            Some((k, n)) => format!("{} {k}/{n}", t(Key::U3SendTitle)),
+            None => t(Key::U3SendTitle).to_string(),
+        };
         let busy = self.busy_said(sending, &[crate::task::Kind::Gas]);
         let (mut go, mut close, mut retry) = (false, false, false);
         let step = u64::from(failed.is_some());
@@ -1395,7 +1339,7 @@ impl Win {
             self,
             |ui, _me| match &failed {
                 None => {
-                    sheet::title(ui, t(Key::U3SendTitle), "");
+                    sheet::title(ui, &title, "");
                     let gas_say = gas.map(|g| g.to_string()).unwrap_or_default();
                     card::form(ui, |ui, f| {
                         let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&first));
@@ -1438,6 +1382,7 @@ impl Win {
             self.ux.u3.confirm = None;
             self.ux.u3.send_after_estimate = None;
             self.ux.u3.follow = None;
+            self.ux.u3.card_step = None;
             return;
         }
         if retry {

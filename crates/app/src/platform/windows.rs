@@ -87,7 +87,7 @@ pub(super) fn say_without_window(line: &str, sentence: &str) {
         return;
     }
     let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
-    let (text, caption) = (wide(sentence), wide("ZIKARON"));
+    let (text, caption) = (wide(sentence), wide(crate::app_name::APP_NAME));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), DIALOG_KIND) };
 }
 

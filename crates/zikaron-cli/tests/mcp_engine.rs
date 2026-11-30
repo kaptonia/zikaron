@@ -7,7 +7,7 @@ fn told(tool: &str) -> &'static str {
 
 static T: Table = Table {
     name: "engine-test",
-    not_writes: &["init", "history", "grant", "revoke", "retract", "anchor"],
+    withheld: &["keygen"],
     reads: &[("show", &["path"]), ("scan", &["endpoint", "fixture", "basis", "proxy"]), ("kit-verify", &["ledger", "key"])],
     writes_too: &["kit-verify"],
     home_optional: &[],
@@ -56,7 +56,13 @@ fn the_tools_are_read_off_the_verb_table_and_the_table_handed_in() {
     let list = mcp::listed(&T);
     let Some(Value::Arr(all)) = list.member("tools") else { panic!("tools") };
     let names: Vec<&str> = all.iter().filter_map(|t| t.member("name").and_then(Value::as_str)).collect();
-    assert_eq!(names, ["annotate", "kit-export", "grant-package", "clean", "face-table", "face-home", "face-account", "face-key", "face-name", "face-release", "face-reroot", "face-origin", "face-joined", "show", "scan", "kit-verify"]);
+    let mut want: Vec<&str> = zikaron_cli::verbs::VERBS.iter().copied().filter(|v| !["keygen", "mcp"].contains(v) && !zikaron_cli::verbs_own::at_desk(v)).collect();
+    let mut got = names.clone();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want, "every verb but the ones the credential leaves to the desktop, the server itself and the ones withheld by name");
+    let door: Vec<&str> = names.iter().copied().take_while(|v| zikaron_cli::verbs::HOME.iter().any(|(h, _)| h == v)).collect();
+    assert_eq!(door.first(), Some(&"history"), "the desktop's rows come first, in their order");
 
     let annotate = tool(&list, "annotate");
     assert_eq!(params(annotate), ["home", "subject", "note"]);
@@ -100,7 +106,7 @@ fn a_refused_token_is_named_where_it_stands() {
 fn a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop() {
     let reads = Table {
         name: "engine-door-reads",
-        not_writes: T.not_writes,
+        withheld: T.withheld,
         reads: T.reads,
         writes_too: T.writes_too,
         home_optional: T.home_optional,

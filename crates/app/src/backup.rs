@@ -875,7 +875,7 @@ mod password_once {
 mod tests {
     #[test]
     fn the_read_networks_member_is_judged_before_anything_is_placed() {
-        let net = crate::readnets::cells("", "11155420", &format!("0x{}", "11".repeat(20)), "0", "https://read.example").expect("a row");
+        let net = crate::readnets::Net { chain_id: 11155420, registry: crate::key::Address([0x11; 20]), from_block: 0, nodes: vec!["https://read.example".into()], name: None, sites: zikaron_anchor::revoke::Sites::table(11155420) };
         let table = crate::readnets::bytes_of(&[net]);
         let package = |nets: Option<Vec<u8>>| super::Package { registry: b"{}".to_vec(), primary: None, keys: Vec::new(), machine: Vec::new(), files: Vec::new(), read_nets: nets };
         let read = |bytes: &[u8]| super::package_of(bytes).map(|p| p.read_nets.clone());

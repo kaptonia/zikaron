@@ -143,7 +143,7 @@ fn node_bounded(logs: Option<Vec<String>>, txs: Vec<([u8; 32], String)>, code: O
 }
 
 fn net(nodes: Vec<NodeAddr>) -> Net {
-    Net { chain: CHAIN, registry: REG, from_block: 0, nodes }
+    Net { chain: CHAIN, registry: REG, from_block: 0, nodes, sites: zikaron_anchor::revoke::Sites::table(CHAIN) }
 }
 
 fn holding() -> NodeAddr {
@@ -286,6 +286,25 @@ fn each_contract_passes_the_gate_on_its_own_pin_alone() {
 }
 
 #[test]
+fn each_contract_is_checked_on_its_own_and_a_mismatch_says_which_kind() {
+    use zikaron_send::fingerprint::{check, Checked};
+    let pinned = pin();
+    let coded = || node_coded(Some(Vec::new()), Vec::new(), Some(CODE));
+    assert_eq!(check(CHAIN, &REG, &urls(&[coded()]), &pinned), Checked::Pass(1), "the pinned build on the one node");
+    assert_eq!(check(CHAIN, &REG, &urls(&[coded(), coded()]), &pinned), Checked::Pass(2));
+    let other = node_coded(Some(Vec::new()), Vec::new(), Some("0x00"));
+    assert_eq!(check(CHAIN, &REG, &urls(&[coded(), other]), &pinned), Checked::NotPinned, "another build at the address on any node");
+    let empty = node_coded(Some(Vec::new()), Vec::new(), Some("0x"));
+    assert_eq!(check(CHAIN, &REG, &urls(&[empty]), &pinned), Checked::NoContract, "the address holds no code");
+    let null = node_coded(Some(Vec::new()), Vec::new(), Some("null"));
+    assert_eq!(check(CHAIN, &REG, &urls(&[null]), &pinned), Checked::NoContract, "a node answering no code at all");
+    assert_eq!(check(CHAIN + 1, &REG, &urls(&[coded()]), &pinned), Checked::OtherChain(format!("0x{CHAIN:x}")), "the node serves another chain than the one typed");
+    let Checked::Down(misses) = check(CHAIN, &REG, &["http://127.0.0.1:1".to_string()], &pinned) else { panic!("down") };
+    assert!(matches!(misses[0].why, Miss::Trouble(_)), "a node that does not answer");
+    assert!(!Checked::NoContract.passed() && Checked::Pass(1).passed());
+}
+
+#[test]
 fn a_node_answering_no_code_does_not_count_and_closes_nothing() {
     let pinned = pin();
     let coded = || node_coded(Some(Vec::new()), Vec::new(), Some(CODE));
@@ -297,7 +316,7 @@ fn a_node_answering_no_code_does_not_count_and_closes_nothing() {
     let Gate::Down(misses) = gate(CHAIN, &REG, &[urls(&[behind()])[0].clone(), "http://127.0.0.1:1".to_string()], &pinned) else { panic!("down") };
     assert_eq!(misses[0].why, Miss::NoCode);
     let nobody = [0x5b; 20];
-    let ro = Net { chain: CHAIN, registry: [0x22; 20], from_block: 0, nodes: vec![coded(), behind()] };
+    let ro = Net { chain: CHAIN, registry: [0x22; 20], from_block: 0, nodes: vec![coded(), behind()], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     assert_eq!(key_for(&nobody, vec![net(vec![node(Some(Vec::new()), Vec::new())])], &[ro], Vec::new(), &pinned), Err((Why::NotAnchored, String::new())));
 }
 
@@ -305,19 +324,19 @@ fn a_node_answering_no_code_does_not_count_and_closes_nothing() {
 fn both_ends_find_a_key_by_one_judgement() {
     let pinned = pin();
     let author = addr(&AUTHOR);
-    let empty_ro = || Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some(CODE))] };
+    let empty_ro = || Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some(CODE))], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     let k = key_for(&author, vec![net(vec![holding()])], &[empty_ro()], Vec::new(), &pinned).expect("found");
     let full = zikaron_seal::crypto::uncompressed(&k).expect("a point");
     assert_eq!(zikaron::cryptox::address_of_pubkey(&full), author);
     let nobody = [0x5b; 20];
     assert_eq!(key_for(&nobody, vec![net(vec![node(Some(Vec::new()), Vec::new())])], &[empty_ro()], Vec::new(), &pinned), Err((Why::NotAnchored, String::new())));
-    let other_build = Net { chain: CHAIN, registry: [0x22; 20], from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some("0x00"))] };
+    let other_build = Net { chain: CHAIN, registry: [0x22; 20], from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some("0x00"))], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     let r = key_for(&nobody, vec![net(vec![node(Some(Vec::new()), Vec::new())])], &[other_build], Vec::new(), &pinned);
     assert!(matches!(&r, Err((Why::ChainUnread, w)) if w.contains("fingerprint")), "{r:?}");
     assert_eq!(key_for(&nobody, Vec::new(), &[empty_ro()], Vec::new(), &pinned), Err((Why::NotAnchored, String::new())));
     let r = key_for(&nobody, Vec::new(), &[], Vec::new(), &pinned);
     assert!(matches!(&r, Err((Why::ChainUnread, w)) if w.contains("NO_NETWORK")), "{r:?}");
-    let ro_holding = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![holding_coded()] };
+    let ro_holding = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![holding_coded()], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     assert!(key_for(&author, Vec::new(), &[ro_holding], Vec::new(), &pinned).is_ok());
 }
 
@@ -326,11 +345,11 @@ fn a_copy_of_the_main_network_in_the_read_only_table_is_the_main_network() {
     let pinned = pin();
     let nobody = [0x5b; 20];
     let main = || net(vec![node(Some(Vec::new()), Vec::new())]);
-    let down = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![NodeAddr::new("http://127.0.0.1:1")] };
+    let down = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![NodeAddr::new("http://127.0.0.1:1")], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     assert_eq!(key_for(&nobody, vec![main()], &[down], Vec::new(), &pinned), Err((Why::NotAnchored, String::new())));
-    let other_build = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some("0x00"))] };
+    let other_build = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![node_coded(Some(Vec::new()), Vec::new(), Some("0x00"))], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     assert_eq!(key_for(&nobody, vec![main()], &[other_build], Vec::new(), &pinned), Err((Why::NotAnchored, String::new())));
-    let holding_copy = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![holding_coded()] };
+    let holding_copy = Net { chain: CHAIN, registry: REG, from_block: 0, nodes: vec![holding_coded()], sites: zikaron_anchor::revoke::Sites::table(CHAIN) };
     assert!(key_for(&addr(&AUTHOR), vec![main()], &[holding_copy], Vec::new(), &pinned).is_ok());
 }
 
@@ -453,7 +472,7 @@ fn a_root_whose_book_does_not_read_is_refused_never_sealed_to_the_key_held_here(
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes());
         }
     });
-    let wrong_book = Net { chain: BOOK_CHAIN, registry: REG, from_block: 0, nodes: vec![NodeAddr::new(format!("http://127.0.0.1:{port}"))] };
+    let wrong_book = Net { chain: BOOK_CHAIN, registry: REG, from_block: 0, nodes: vec![NodeAddr::new(format!("http://127.0.0.1:{port}"))], sites: zikaron_anchor::revoke::Sites::table(BOOK_CHAIN) };
     let got = key_for_root(&addr(&AUTHOR), Some(addr(&OTHER)), vec![wrong_book], &[], Vec::new(), &pinned, None);
     assert!(matches!(&got, Err((Why::ChainUnread, w)) if w.contains("BOOK_CODE")), "the book not read: refused, not sealed to the key held: {got:?}");
 }

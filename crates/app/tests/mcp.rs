@@ -197,13 +197,13 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         })
         .collect();
     let want: Vec<(&str, &[&str], bool)> = vec![
-        ("history", &["home", "file", "note"], false),
-        ("grant", &["home", "grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream", "supersedes"], false),
+        ("history", &["home", "file", "note", "dir", "repo", "for-app", "for-identity", "for-ref", "for-seat"], false),
+        ("grant", &["home", "grantee", "work", "terms", "history", "window-from", "window-to", "scope", "upstream", "supersedes", "exclusive", "terms-file"], false),
         ("revoke", &["home", "grant", "case"], false),
         ("annotate", &["home", "subject", "note"], false),
         ("retract", &["home", "subject", "note"], false),
         ("anchor", &["home"], false),
-        ("kit-export", &["home", "entry", "note", "out", "as", "to", "to-key", "originals"], false),
+        ("kit-export", &["home", "entry", "note", "out", "as", "to", "to-key", "originals", "since", "until", "companion", "leave-out"], false),
         ("grant-package", &["home", "grant", "originals", "to", "out"], false),
         ("clean", &["home", "yes"], false),
         ("face-table", &["home"], true),
@@ -215,13 +215,15 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         ("face-reroot", &["home", "to"], false),
         ("face-origin", &["home", "from"], false),
         ("face-joined", &["home", "root", "to"], true),
+        ("adopt", &["home", "dir"], false),
+        ("mirror-export", &["home", "out"], false),
         ("show", &["ledger", "entry", "path"], true),
         ("audit", &["ledger", "root", "input", "fragment"], true),
         ("scan", &["home"], true),
         ("check-grant", &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint"], true),
         ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint"], true),
         ("badge", &["decode"], true),
-        ("kit-verify", &["kit", "fragment", "originals-to", "home"], false),
+        ("kit-verify", &["kit", "fragment", "originals-to", "work", "home"], false),
         ("contract", &[], true),
     ];
     let want: Vec<(String, Vec<String>, bool)> = want
@@ -232,11 +234,21 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
             (n.to_string(), ps, ro)
         })
         .collect();
-    assert_eq!(got, want);
+    let kept: Vec<(String, Vec<String>, bool)> = got.iter().filter(|(n, _, _)| want.iter().any(|(w, _, _)| w == n)).cloned().collect();
+    assert_eq!(kept, want, "the tools offered before keep their parameters and their reading");
     for (name, _, _) in &got {
         assert!(zikaron_cli::verbs::VERBS.contains(&name.as_str()), "{name} is a verb");
     }
-    for withheld in ["keygen", "init", "migrate", "hand-over", "take-over", "mcp", "adopt", "depth"] {
+    let mut names: Vec<&str> = got.iter().map(|(n, _, _)| n.as_str()).collect();
+    names.sort_unstable();
+    let mut every: Vec<&str> = zikaron_cli::verbs::VERBS.iter().copied().filter(|v| !["keygen", "mcp"].contains(v) && !zikaron_cli::verbs_own::at_desk(v)).collect();
+    every.sort_unstable();
+    assert_eq!(names, every, "every verb the credential can do is a tool");
+    for (name, ro) in [("hand-over", false), ("take-over", false), ("key-export", false), ("vault-backup", false), ("vault-status", true), ("chain-list", true), ("chain-add", false), ("face-consent", true), ("ledger-fetch", false), ("home-move", false)] {
+        assert_eq!(got.iter().find(|(n, _, _)| n == name).map(|(_, _, r)| *r), Some(ro), "{name}");
+    }
+    assert_eq!(got.iter().find(|(n, _, _)| n == "migrate").map(|(_, _, r)| *r), Some(false), "migrate, out of the hand list, is a tool that writes");
+    for withheld in ["keygen", "init", "key-words", "key-primary", "vault-reseal", "mcp", "depth"] {
         assert!(!got.iter().any(|(n, _, _)| n == withheld), "{withheld} is withheld");
         let e = s.call(9, withheld, "{}");
         assert!(e.member("error").is_some(), "{withheld}: {e:?}");
@@ -249,7 +261,12 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     let branches = |xs: &[&str]| {
         Some(Value::Arr(xs.iter().map(|x| Value::Obj(vec![("required".to_string(), Value::Arr(vec![Value::Str(x.to_string())]))])).collect()))
     };
-    assert_eq!(schema("kit-export", "required"), names(&["home"]));
+    assert_eq!(schema("kit-export", "required"), names(&["home", "out"]));
+    assert_eq!(schema("grant-package", "required"), names(&["home", "out"]));
+    assert_eq!((schema("history", "required"), schema("history", "oneOf")), (names(&["home"]), branches(&["file", "dir", "repo"])));
+    assert_eq!(schema("diligence", "required"), names(&["home", "address"]));
+    assert_eq!(schema("adopt", "required"), names(&["home", "dir"]));
+    assert_eq!(schema("mirror-export", "required"), names(&["home", "out"]));
     assert_eq!(schema("kit-verify", "required"), names(&["kit"]));
     assert_eq!(schema("check-grant", "required"), names(&["grant"]));
     assert_eq!(schema("scan", "required"), names(&["home"]));
@@ -463,7 +480,7 @@ fn mcp_given_a_flag_is_misuse() {
 
 #[test]
 fn the_module_listens_on_nothing_writes_nothing_and_opens_no_key() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mcp.rs")).expect("source");
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../zikaron-cli/src/mcp.rs")).expect("source");
     let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     for w in ["Listener", "bind(", "fs::write", "File::create", "OpenOptions", "keybox", "credential::open", "sealed::", "envelope::open", "read_label", "stdout()", "println!", "print!", "PASS_ENV", "ZIKARON_CLI_PASS", "env_clear", "env_remove"] {
         assert!(!code.contains(w), "mcp.rs has {w}");
@@ -501,7 +518,7 @@ fn messages_are_refused_by_what_and_where() {
 fn parameters_are_laid_out_as_the_table_says() {
     let b = Bench::new("params");
     let home = b.home.display().to_string();
-    let (closer, rx) = desktop(&b.door(), |_| Some(Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 0, dropped: vec![], originals: vec![], left_out: vec![] }.to_bytes()));
+    let (closer, rx) = desktop(&b.door(), |_| Some(Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 0, dropped: vec![], originals: vec![], left_out: vec![], companion: None }.to_bytes()));
     let mut s = b.session(EN);
     let r = s.call(1, "chain-check", r#"{"hop":["/a.grant=rel/input.json"]}"#);
     assert_eq!(text_of(result(&r)).lines().next(), Some("E_ARGS --hop"));
@@ -575,7 +592,8 @@ fn a_write_tool_goes_with_the_key_the_server_was_started_with() {
     let mut s = b.session_with(&["mcp", "--key-file", &key_s, "--endpoint", "11155111=http://127.0.0.1:9"], EN);
     let list = s.ask(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
     let listed = String::from_utf8(zikaron::json::canon_bytes(&list)).expect("text");
-    assert!(!listed.contains("key-file") && !listed.contains(&key_s), "the key file is no tool's parameter");
+    let params: Vec<String> = list.member("result").and_then(|r| r.member("tools")).and_then(Value::as_arr).map(|t| t.iter().filter_map(|x| x.member("inputSchema").and_then(|i| i.member("properties"))).flat_map(|p| match p { Value::Obj(m) => m.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), _ => Vec::new() }).collect()).unwrap_or_default();
+    assert!(!params.iter().any(|p| p == "key-file" || p == "key") && !listed.contains(&key_s), "the key file is no tool's parameter");
     let r = s.call(2, "annotate", &format!(r#"{{"home":"{ledger_s}","note":"by the key road"}}"#));
     let r = result(&r);
     assert_eq!(exit_of(r), Some(0), "written with the key: {}", text_of(r));

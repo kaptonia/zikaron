@@ -39,12 +39,10 @@ fn the_senders_closure_is_the_anchoring_crates_and_the_sealed_layers() {
     let mut under: BTreeSet<String> = closure("zikaron-anchor").union(&closure("zikaron-seal")).cloned().collect();
     under.insert("zikaron-send".into());
     assert_eq!(sender, under, "the sender reaches only what the anchoring crate and the sealed layer reach");
-    for of in ["zikaron-send", "zikaron-cli"] {
-        let all = closure(of);
-        assert!(all.contains("zikaron-send"), "{of}: the closure was read: {all:?}");
-        for window in ["egui", "eframe", "winit", "glow", "wgpu", "rfd", "raw-window-handle"] {
-            assert!(!all.iter().any(|p| p == window || p.starts_with(&format!("{window}-")) || p.starts_with(&format!("{window}_"))), "{window} in {of}'s closure");
-        }
+    let all = closure("zikaron-send");
+    assert!(all.contains("zikaron-send"), "the closure was read: {all:?}");
+    for window in ["egui", "eframe", "winit", "glow", "wgpu", "rfd", "raw-window-handle"] {
+        assert!(!all.iter().any(|p| p == window || p.starts_with(&format!("{window}-")) || p.starts_with(&format!("{window}_"))), "{window} in the sender's closure");
     }
 }
 

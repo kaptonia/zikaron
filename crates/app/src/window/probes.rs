@@ -819,17 +819,18 @@ pub fn probe_network_reading(ctx: &egui::Context, shell: Shell, width: f32, heig
         }
         out
     };
-    let under = |out: &egui::FullOutput| texts_of(out).iter().find(|d| d.text == t(Key::NetGroup)).map(|d| d.rect.top());
+    let under = |out: &egui::FullOutput| texts_of(out).iter().find(|d| d.text == t(Key::NetReadAnchor)).map(|d| d.rect.top());
     let before = under(&settle(&mut win));
     let (hold, wait) = std::sync::mpsc::channel::<()>();
-    let _ = win.shell.tasks.spawn_turnless(crate::task::Kind::Chain, move || {
+    let read = win.own_net_task();
+    let _ = win.shell.tasks.spawn_turnless(read, move || {
         let _ = wait.recv();
         Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
     });
-    win.ux.asked.push(crate::task::Kind::Chain);
+    win.ux.asked.push(read);
     let out = settle(&mut win);
     let during = under(&out);
-    let said = fill1(Key::NavDoing, t(Key::TaskChain));
+    let said = fill1(Key::NavDoing, t(super::own::task_key(read)));
     let reported = texts_of(&out).iter().any(|d| d.text == said);
     drop(hold);
     (win.shell, before, during, reported)
@@ -849,13 +850,15 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Network), role));
     ux.wizard_asked = true;
     let mut typed = Typed::default();
-    match &press {
-        NetPress::AddRpc(text) => typed.rpc_new = text.clone(),
-        NetPress::AddRest(base, key) => {
-            typed.rest_base = base.clone();
-            typed.rest_key = crate::secret::Secret::of(key);
+    let first = crate::chainpages::order(shell.settings.chains.iter().map(|c| (c.chain_id, c.standing)).collect(), |c| c.1 as u8).first().map(|c| c.0);
+    match (&press, first) {
+        (NetPress::AddRpc(text), Some(c)) => {
+            typed.node_new.insert(c, text.clone());
         }
-        NetPress::AtRowEnd(_) | NetPress::Key(_) => {}
+        (NetPress::AddRest(base, key), Some(c)) => {
+            typed.rest_new.insert(c, (base.clone(), crate::secret::Secret::of(key)));
+        }
+        _ => {}
     }
     let mut win = fresh_win(shell, typed, ux);
     win.faults_told = usize::MAX;
@@ -895,6 +898,78 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     }
     let after = texts_of(&out).into_iter().map(|d| d.text).collect();
     (win.shell, before, after)
+}
+
+#[derive(Clone, Debug)]
+pub enum Walk {
+    Press(String),
+    PressLast(String),
+    RowEnd(String),
+    Cells(Vec<String>),
+    WizCells(Vec<String>),
+    Land(crate::task::Kind),
+}
+
+pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Option<crate::nav::Step>, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    ux.wizard = wizard;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    let mut out = run(&mut win, Vec::new());
+    for _ in 0..8 {
+        out = run(&mut win, Vec::new());
+    }
+    let mut said: Vec<Vec<String>> = Vec::new();
+    for step in walk {
+        match step {
+            Walk::Press(words) | Walk::PressLast(words) => {
+                let drawn = texts_of(&out);
+                let hits = drawn.iter().filter(|d| d.text == *words);
+                let at = if matches!(step, Walk::PressLast(_)) { hits.max_by(|a, b| a.rect.top().total_cmp(&b.rect.top())) } else { hits.min_by(|a, b| a.rect.top().total_cmp(&b.rect.top())) }.map(|d| d.rect.center());
+                if let Some(at) = at {
+                    let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(true)]);
+                    let _ = run(&mut win, vec![click(false)]);
+                }
+            }
+            Walk::RowEnd(words) => {
+                let drawn = texts_of(&out);
+                let at = drawn.iter().find(|d| d.text == *words).map(|d| d.rect).and_then(|r| {
+                    let keys = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, ws)| ws.iter().filter(|w| w.sense.senses_click() && w.rect.width() < 80.0 && w.rect.height() < 60.0).map(|w| w.rect).collect::<Vec<_>>()).collect::<Vec<_>>());
+                    keys.into_iter().filter(|k| k.top() <= r.center().y && k.bottom() >= r.center().y && k.left() > r.left()).max_by(|a, b| a.left().total_cmp(&b.left())).map(|k| k.center())
+                });
+                if let Some(at) = at {
+                    let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(true)]);
+                    let _ = run(&mut win, vec![click(false)]);
+                }
+            }
+            Walk::Cells(cells) => win.typed.chain_cells = cells.clone(),
+            Walk::WizCells(cells) => win.typed.wiz_cells = cells.clone(),
+            Walk::Land(kind) => {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                while win.shell.tasks.in_flight(*kind) && std::time::Instant::now() < until {
+                    let _ = run(&mut win, Vec::new());
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        for _ in 0..6 {
+            out = run(&mut win, Vec::new());
+        }
+        said.push(texts_of(&out).into_iter().map(|d| d.text).collect());
+    }
+    (win.shell, said)
 }
 
 pub fn probe_proxy_cells(ctx: &egui::Context, shell: Shell, cells: crate::proxycells::Cells, width: f32, height: f32) -> (Shell, crate::proxycells::Cells, Vec<String>) {
@@ -1156,6 +1231,7 @@ pub enum DataScene {
     KitExportSealedTo,
     KitExportSealedKey,
     KeysDetails,
+    VerifyNotAdded,
 }
 
 pub const LONG_RELEASE: &str = "name \u{b7} The Quite Long Registered Name Of A Studio Whose Binding Is Let Go Here, Read Whole On Its Sheet";
@@ -1193,8 +1269,6 @@ pub enum SheetScene {
     WizExit,
     CreateLedger,
     WizardAdopt,
-    NetEdit,
-    ReadNet,
     PublishCheck,
     DataFolder,
     Snapshot,
@@ -1214,7 +1288,6 @@ pub enum SheetScene {
     RotateConfirm,
     RotateDeclared,
     RotateTakenUp,
-    MoveChain,
     Clean,
     Consent,
     ConsentMade,
@@ -1227,15 +1300,20 @@ pub enum SheetScene {
     PersonaKeyBad,
     ConsentBad,
     RotateGivenBad,
-    MoveChainBad,
-    NetEditBad,
-    ReadNetBad,
     PersonaRelease,
     PersonaReleaseLong,
     PersonaHome,
     IdPrimary,
     IdDeleteLedgers,
     RestoreNewPin,
+    AddChain,
+    AddChainCustom,
+    AddChainFailed,
+    AddChainOtherChain,
+    MoveChain,
+    MoveChainBare,
+    WizNetTest,
+    WizNetCustom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1297,16 +1375,10 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         (keys, SheetScene::IdName),
         (keys, SheetScene::IdDelete),
         (keys, SheetScene::Rotate),
-        (Place::Settings(Section::Network), SheetScene::MoveChain),
         (data, SheetScene::Clean),
         (Place::Home, SheetScene::WizExit),
         (Place::Home, SheetScene::CreateLedger),
         (Place::Home, SheetScene::WizardAdopt),
-        (Place::Settings(Section::Network), SheetScene::NetEdit),
-        (Place::Settings(Section::Network), SheetScene::ReadNet),
-        (Place::Settings(Section::Network), SheetScene::NetEditBad),
-        (Place::Settings(Section::Network), SheetScene::MoveChainBad),
-        (Place::Settings(Section::Network), SheetScene::ReadNetBad),
         (Place::Settings(Section::Network), SheetScene::PublishCheck),
         (Place::Settings(Section::Network), SheetScene::PublishEdit),
         (Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), SheetScene::ExtractOriginals),
@@ -1327,6 +1399,14 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         (keys, SheetScene::IdPrimary),
         (keys, SheetScene::IdDeleteLedgers),
         (data, SheetScene::RestoreNewPin),
+        (Place::Settings(Section::Network), SheetScene::AddChain),
+        (Place::Settings(Section::Network), SheetScene::AddChainCustom),
+        (Place::Settings(Section::Network), SheetScene::AddChainFailed),
+        (Place::Settings(Section::Network), SheetScene::AddChainOtherChain),
+        (Place::Settings(Section::Network), SheetScene::MoveChain),
+        (Place::Settings(Section::Network), SheetScene::MoveChainBare),
+        (Place::Home, SheetScene::WizNetTest),
+        (Place::Home, SheetScene::WizNetCustom),
     ];
     match role {
         Role::Author => sheets.extend([
@@ -1370,6 +1450,7 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
     out.extend([
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyKit),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyGrant),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyNotAdded),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersRead),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersList),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OtherEntry),
@@ -1424,6 +1505,31 @@ pub struct Geometry {
     pub grey_keys: Vec<(bool, String)>,
     pub cut_short: Vec<(bool, String)>,
     pub whole_on_hover: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TwoLaws {
+    pub works: Vec<String>,
+    pub others: Vec<String>,
+    pub opened: Vec<(String, Option<String>)>,
+    pub head: Option<String>,
+}
+
+pub fn probe_two_laws(ctx: &egui::Context, shell: Shell) -> (Shell, TwoLaws) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    let _ = ctx;
+    let works = win.work_lines().into_iter().map(|w| w.id).collect();
+    stage_others(&mut win);
+    let held = win.other_held();
+    let (others, opened, head) = match held.as_ref().as_ref() {
+        Some(v) => {
+            let order = super::others::newest_first(&v.timeline);
+            let opened = order.iter().map(|r| (r.id.clone(), win.other_face(&r.id).as_ref().as_ref().map(|(x, _, _, _)| x.id.clone()))).collect();
+            (order.into_iter().map(|r| r.id).collect(), opened, super::others::others_head(&v.timeline))
+        }
+        None => (Vec::new(), Vec::new(), None),
+    };
+    (win.shell, TwoLaws { works, others, opened, head })
 }
 
 pub fn probe_geometry(ctx: &egui::Context, shell: Shell, scene: Scene, width: f32, height: f32) -> (Shell, Geometry) {
@@ -1620,6 +1726,12 @@ fn stage_data(win: &mut Win, d: DataScene) {
                 filed: None,
             });
         }
+        DataScene::VerifyNotAdded => {
+            stage_data(win, DataScene::VerifyKit);
+            if let Some(v) = win.shell.verified.as_mut() {
+                v.not_added = Some(crate::kitsindex::AnchoredOn { chain_id: 8453, from_block: 1_200_000, registry: format!("0x{}", "36".repeat(20)) });
+            }
+        }
         DataScene::VerifyGrant => {
             stage_data(win, DataScene::VerifyKit);
             if let Some(v) = win.shell.verified.as_mut() {
@@ -1639,8 +1751,8 @@ fn stage_data(win: &mut Win, d: DataScene) {
         }
         DataScene::OtherEntry => {
             stage_others(win);
-            let seq = win.shell.rows.as_ref().and_then(|(r, _)| r.iter().find(|x| x.kind == zikaron_glue::book::Kind::History).map(|x| x.seq)).unwrap_or(0);
-            win.push(Route::Other(seq), 0.0);
+            let id = win.shell.rows.as_ref().and_then(|(r, _)| r.iter().find(|x| x.kind == zikaron_glue::book::Kind::History).map(|x| x.id.clone())).unwrap_or_default();
+            win.push(Route::Other(id), 0.0);
         }
         DataScene::NewRecordBatch => {
             win.u3_new_anchor_open();
@@ -1861,7 +1973,7 @@ fn stage(win: &mut Win, scene: Scene) {
                             }
                         }
                     }
-                    let chain = win.shell.settings.chain_id.unwrap_or(1);
+                    let chain = win.shell.settings.chain_id().unwrap_or(1);
                     let root = win.shell.anchor.map(|a| a.0).unwrap_or([0; 20]);
                     let of_root = crate::action::ledger_root(&win.shell).map(|a| a.0).unwrap_or(root);
                     win.shell.rotation = Some(vec![crate::rotatex::Chain { chain, book: crate::rotatex::Book::Read { pending: next, current: root, root: of_root, own: next } }]);
@@ -1935,14 +2047,6 @@ fn stage(win: &mut Win, scene: Scene) {
                     if matches!(s, SheetScene::RotateConfirm) {
                         win.shell.rot_vetted = crate::key::Address::parse(&win.ux.rot_addr);
                     }
-                }
-                SheetScene::MoveChainBad => {
-                    win.ux.move_open = true;
-                    win.ux.move_cells = ["31338".into(), BAD_CELL.into(), "0".into(), "https://node.example".into()];
-                }
-                SheetScene::MoveChain => {
-                    win.ux.move_open = true;
-                    win.ux.move_cells = ["31338".into(), format!("0x{}", "36".repeat(20)), "0".into(), "https://node.example".into()];
                 }
                 SheetScene::Cli => win.cli_open(),
                 SheetScene::NewRecord => win.u3_new_anchor_open(),
@@ -2040,15 +2144,50 @@ fn stage(win: &mut Win, scene: Scene) {
                     win.wizard_open(Step::Genesis);
                     win.ux.confirm_adopt = true;
                 }
-                SheetScene::NetEdit => win.net_edit_open(),
-                SheetScene::ReadNet => win.read_net_new_open(),
-                SheetScene::NetEditBad => {
-                    win.net_edit_open();
-                    win.ux.basis_registry = BAD_CELL.into();
+                SheetScene::AddChain => win.chain_sheet_open(None),
+                SheetScene::AddChainCustom | SheetScene::AddChainFailed | SheetScene::AddChainOtherChain => {
+                    win.chain_sheet_open(None);
+                    let presets = win.own_chain_presets();
+                    win.ux.chain_tab = presets.len();
+                    let mut cells = crate::chainpages::blank(&win.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+                    cells[crate::chainpages::NAME] = "Another chain".into();
+                    cells[crate::chainpages::CHAIN] = "12345".into();
+                    cells[crate::chainpages::FROM] = "1000000".into();
+                    cells[crate::chainpages::NODES] = "https://rpc.another.example".into();
+                    if s == SheetScene::AddChainFailed {
+                        let mut each: crate::own::Verdicts = crate::own::Contract::ALL.iter().map(|k| (*k, crate::chainx::Checked::Pass(1))).collect();
+                        if let Some(last) = each.last_mut() {
+                            last.1 = crate::chainx::Checked::NoContract;
+                        }
+                        win.shell.chain_check = Some(crate::chainpages::Judged { cells: cells.clone(), each });
+                    }
+                    if s == SheetScene::AddChainOtherChain {
+                        let each: crate::own::Verdicts = crate::own::Contract::ALL.iter().map(|k| (*k, crate::chainx::Checked::OtherChain("0x7a69".into()))).collect();
+                        win.shell.chain_check = Some(crate::chainpages::Judged { cells: cells.clone(), each });
+                    }
+                    win.typed.chain_cells = cells;
                 }
-                SheetScene::ReadNetBad => {
-                    win.read_net_new_open();
-                    win.read_net_registry_typed(BAD_CELL);
+                SheetScene::MoveChain | SheetScene::MoveChainBare => {
+                    win.sheets_clear();
+                    let target = match win.shell.settings.chains.iter().find(|c| c.standing != zikaron_seal::ground::Standing::Write) {
+                        Some(c) => c.chain_id,
+                        None => {
+                            let mut c = zikaron_seal::ground::Chain::new(10, zikaron_seal::ground::Standing::Watch, [0x36; 20], 1);
+                            c.nodes = vec!["https://mainnet.optimism.io".into()];
+                            win.shell.settings.put_chain(c);
+                            10
+                        }
+                    };
+                    win.ux.chain_move = Some((target, (s == SheetScene::MoveChain).then_some(2)));
+                }
+                SheetScene::WizNetTest => {
+                    win.wizard_open(Step::Network);
+                    win.ux.wiz_network = crate::deploy::test_row().map(|d| d.name.to_string());
+                }
+                SheetScene::WizNetCustom => {
+                    win.wizard_open(Step::Network);
+                    win.ux.wiz_network = Some(crate::deploy::CUSTOM.to_string());
+                    let _ = win.own_wiz_next(crate::own::OwnStep::Network);
                 }
                 SheetScene::PublishCheck => win.ux.publish_sheet = true,
                 SheetScene::PublishEdit => win.ux.publish_edit = true,
@@ -2332,10 +2471,11 @@ fn held_book(shell: &crate::shell::Shell) -> crate::rotatex::Book {
 
 fn probe_rotation(win: &mut Win, unanchored: &[&str], book: crate::rotatex::Book) {
     use zikaron::json::Value;
-    let chain = win.shell.settings.chain_id.unwrap_or(1);
-    win.shell.settings.chain_id = Some(chain);
-    win.shell.settings.registry = win.shell.settings.registry.or(Some(crate::key::Address([0x11; 20])));
-    win.shell.settings.earlier.clear();
+    let chain = win.shell.settings.chain_id().unwrap_or(1);
+    let registry = win.shell.settings.registry().unwrap_or(crate::key::Address([0x11; 20]));
+    let nodes = win.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default();
+    win.shell.settings.chains.retain(|c| c.standing != zikaron_seal::ground::Standing::Earlier);
+    win.shell.settings.put_write(chain, registry, win.shell.settings.from_block(), nodes);
     win.shell.queue.items.clear();
     let report = Value::Obj(vec![("unanchored".to_string(), Value::Arr(unanchored.iter().map(|x| Value::Str(x.to_string())).collect()))]);
     win.shell.audit = Some(crate::shell::AuditRead {
@@ -2707,6 +2847,48 @@ pub fn probe_drop_untaken(ctx: &egui::Context, shell: Shell, over_sheet: bool, p
     (win.shell, reading)
 }
 
+#[derive(Clone, Debug)]
+pub enum NameStep {
+    Take(String),
+    Type(String),
+    Takes(Vec<String>),
+}
+
+pub fn probe_record_name(ctx: &egui::Context, shell: Shell, steps: &[NameStep], width: f32, height: f32) -> (Shell, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let mut run = |win: &mut Win| {
+        t += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| win.draw(ui));
+    };
+    run(&mut win);
+    let mut names = Vec::new();
+    for step in steps {
+        match step {
+            NameStep::Take(p) => win.take_for_record(vec![p.clone()], 0.0),
+            NameStep::Type(x) => win.typed.work_note = x.clone(),
+            NameStep::Takes(ps) => win.take_for_record(ps.clone(), 0.0),
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while win.shell.tasks.in_flight(crate::task::Kind::Take) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            run(&mut win);
+        }
+        for _ in 0..3 {
+            run(&mut win);
+        }
+        names.push(win.typed.work_note.clone());
+    }
+    (win.shell, names)
+}
+
 pub fn probe_feed_drops(hovering: bool, dropped: Vec<std::path::PathBuf>, already: Vec<std::path::PathBuf>) -> (usize, Vec<std::path::PathBuf>) {
     let mut raw = egui::RawInput { dropped_files: already.into_iter().map(|p| egui::DroppedFile { path: Some(p), ..Default::default() }).collect(), ..Default::default() };
     super::feed_drops(&mut raw, hovering, dropped);
@@ -2797,7 +2979,7 @@ pub fn probe_each_sheet_is_one(shell: Shell) -> (Shell, Vec<(&'static str, bool,
         ("wizardLeave", |w| w.ux.wiz_exit_ask = true),
         ("commandLine", |w| w.ux.cli_sheet = true),
         ("takeOut", |w| w.ux.extract_sheet = true),
-        ("network", |w| w.ux.net_sheet = true),
+        ("network", |w| w.ux.publish_edit = true),
     ];
     for (name, set) in sets {
         set(&mut win);

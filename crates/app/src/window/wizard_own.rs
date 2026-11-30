@@ -1,30 +1,41 @@
 use super::*;
 use crate::own::OwnStep;
-use zikaron_ui::sheetparts as parts;
 
 impl Win {
     pub(super) fn own_wiz_card(&mut self, ui: &mut egui::Ui, st: &mut fields::Stack, o: OwnStep, now: f64) {
-        let _ = now;
         match o {
+            OwnStep::Network if self.ux.wiz_own_page => {
+                let tabs = self.wiz_tabs();
+                let tab = self.ux.wiz_tab.min(tabs.len() - 1);
+                let checking = self.own_chain_checking();
+                let trouble = self.ux.wiz_trouble.clone();
+                let o = self.chain_cells(ui, super::chainpages::CellsAt::Wizard, &tabs.iter().map(|(l, _)| l.clone()).collect::<Vec<_>>(), tab, checking, trouble.as_ref());
+                if let Some(i) = o.tab {
+                    self.ux.wiz_tab = i;
+                    self.ux.wiz_trouble = None;
+                    self.ux.wiz_empty.clear();
+                    self.typed.wiz_cells = tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default();
+                } else if o.changed {
+                    self.ux.wiz_trouble = None;
+                    self.ux.wiz_empty.clear();
+                }
+            }
             OwnStep::Network => {
-                let picked = self.wiz_network_pick();
-                let mut rows: Vec<(String, String)> = crate::deploy::KNOWN
-                    .iter()
-                    .filter(|d| d.name == crate::deploy::DEFAULT || d.name == picked)
-                    .map(|d| (d.name.to_string(), t(d.label).to_string()))
-                    .collect();
-                rows.push((crate::deploy::CUSTOM.to_string(), t(Key::U3Custom).to_string()));
-                zikaron_ui::fields::rows(ui, |ui, f| {
-                    for (name, title) in rows {
-                        let on = picked == name;
-                        let (resp, _) = f.line(ui, None, &title, "", false, false, c(C::Ink), |ui| parts::radio(ui, &format!("wiz-network-{name}"), on));
-                        let hit = ui.interact(resp.rect, egui::Id::new(("wiz-network", name.as_str())), egui::Sense::click());
-                        if hit.clicked() {
-                            self.ux.wiz_network = Some(name);
-                        }
-                        let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let pick = self.wiz_pick();
+                let rows = [t(Key::DeployMainnet).to_string(), t(Key::U3Custom).to_string()];
+                let at = usize::from(pick == crate::own::NetPick::Custom);
+                match self.chain_pick(ui, &rows, at, pick == crate::own::NetPick::Test) {
+                    Some(super::chainpages::PickHit::Row(i)) => {
+                        let p = if i == 1 { crate::own::NetPick::Custom } else { crate::own::NetPick::Main };
+                        self.ux.wiz_network = Some(p.name().to_string());
                     }
-                });
+                    Some(super::chainpages::PickHit::Test(on)) => {
+                        let p = if on { crate::own::NetPick::Test } else { crate::own::NetPick::Main };
+                        self.ux.wiz_network = Some(p.name().to_string());
+                        self.act(Action::ChooseNetwork { name: p.name().to_string() }, now);
+                    }
+                    None => {}
+                }
             }
             OwnStep::Genesis => {
                 match self.marked_title() {
@@ -43,9 +54,33 @@ impl Win {
 
     pub(super) fn own_wiz_keys(&mut self, ui: &mut egui::Ui, o: OwnStep) -> (Option<Action>, bool) {
         match o {
+            OwnStep::Network if self.ux.wiz_own_page => {
+                let checking = self.own_chain_checking();
+                let failed = self.chain_marks(super::chainpages::CellsAt::Wizard).is_some_and(|m| m.iter().any(Option::is_some));
+                if self.long_key(ui, t(Key::WizardNext), Role::Primary, crate::chainpages::may_next(failed, checking), crate::task::Kind::ChainCheck) {
+                    let empty = self.own_chain_wanted(&self.typed.wiz_cells);
+                    if !empty.is_empty() {
+                        self.ux.wiz_empty = empty;
+                        return (None, false);
+                    }
+                    let a = self.own_chain_write(&self.typed.wiz_cells);
+                    match self.act(a, self.ux.now) {
+                        Applied::Started(_) => self.ux.wiz_asked = true,
+                        Applied::Trouble(f) => self.ux.wiz_trouble = Some(f),
+                        _ => {}
+                    }
+                }
+                (None, false)
+            }
             OwnStep::Network => {
                 if page::Page::new().primary(ui, t(Key::WizardNext)).1.clicked() {
-                    return (Some(Action::ChooseNetwork { name: self.wiz_network_pick() }), true);
+                    return match self.wiz_pick() {
+                        crate::own::NetPick::Custom => {
+                            self.wiz_custom_open();
+                            (None, false)
+                        }
+                        p => (Some(Action::ChooseNetwork { name: p.name().to_string() }), true),
+                    };
                 }
                 (None, false)
             }
@@ -66,8 +101,45 @@ impl Win {
         }
     }
 
-    pub(super) fn own_wiz_next(&self, o: OwnStep) -> Option<Action> {
-        (o == OwnStep::Network && self.wiz_network_chosen().as_deref() != Some(self.wiz_network_pick().as_str())).then(|| Action::ChooseNetwork { name: self.wiz_network_pick() })
+    pub(super) fn own_wiz_next(&mut self, o: OwnStep) -> (Option<Action>, bool) {
+        if o != OwnStep::Network {
+            return (None, true);
+        }
+        let shown = self.wiz_pick();
+        if shown == crate::own::NetPick::Custom && self.ux.wiz_network.as_deref() == Some(crate::deploy::CUSTOM) {
+            self.wiz_custom_open();
+            return (None, false);
+        }
+        let held = crate::own::net_pick(self.shell.home.as_ref().map(|_| &self.shell.settings), None, &self.wiz_chosen_raw());
+        ((shown != held).then(|| Action::ChooseNetwork { name: shown.name().to_string() }), true)
+    }
+
+    fn wiz_chosen_raw(&self) -> String {
+        self.wiz_network_chosen().unwrap_or_else(|| crate::machine::pick(&self.shell.machine))
+    }
+
+    pub(super) fn wiz_pick(&self) -> crate::own::NetPick {
+        crate::own::net_pick(self.shell.home.as_ref().map(|_| &self.shell.settings), self.ux.wiz_network.as_deref(), &self.wiz_chosen_raw())
+    }
+
+    fn wiz_tabs(&self) -> Vec<(String, Vec<String>)> {
+        let mut tabs: Vec<(String, Vec<String>)> = crate::deploy::of_kind(crate::deploy::Kind::Preset)
+            .map(|d| (t(d.label).to_string(), crate::own::preset_cells(d)))
+            .collect();
+        let own = self.shell.settings.write_chain().filter(|w| crate::own::NetPick::of_chain(w.chain_id) == crate::own::NetPick::Custom).and_then(|w| self.own_chain_record(w.chain_id));
+        let blank = crate::chainpages::blank(&self.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+        tabs.push((t(Key::WizFillIn).to_string(), own.unwrap_or(blank)));
+        tabs
+    }
+
+    fn wiz_custom_open(&mut self) {
+        let tabs = self.wiz_tabs();
+        self.ux.wiz_own_page = true;
+        self.ux.wiz_asked = false;
+        self.ux.wiz_trouble = None;
+        self.ux.wiz_empty.clear();
+        self.ux.wiz_tab = tabs.len() - 1;
+        self.typed.wiz_cells = tabs.last().map(|(_, c)| c.clone()).unwrap_or_default();
     }
 
     pub(super) fn own_wiz_readable(&self, o: OwnStep) -> bool {
@@ -82,6 +154,16 @@ impl Win {
     }
 
     pub(super) fn own_wiz_turn(&mut self, ctx: &egui::Context, step: crate::nav::Step, done: bool, now: f64) -> bool {
+        if step == crate::nav::Step::Network && self.ux.wiz_own_page && self.ux.wiz_asked && !self.own_chain_checking() {
+            let chain = self.typed.wiz_cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
+            let passed = self.own_chain_judged(&self.typed.wiz_cells).is_some_and(|v| v.iter().all(Option::is_none));
+            self.ux.wiz_asked = false;
+            if passed && chain.is_some() && self.shell.settings.chain_id() == chain {
+                self.ux.wiz_own_page = false;
+                self.ux.wiz_network = None;
+                return true;
+            }
+        }
         self.gas_step_turn(ctx, step == crate::nav::Step::Gas, done, now)
     }
 

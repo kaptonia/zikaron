@@ -138,6 +138,6 @@ fn a_service_serving_two_chains_is_a_node_of_each_and_an_instance_of_one_is_left
     let (kept, left) = node::serving(&[row(multi, B), row(inst, B)], B).expect("B through the service");
     assert_eq!((kept.len(), left.len()), (1, 1), "the instance left out beside the service: {left:?}");
 
-    let nets: Vec<Net> = [A, B].iter().map(|c| Net { chain: *c, registry: [0x11; 20], from_block: 0x10, nodes: vec![NodeAddr::rest(&format!("https://localhost:{keyed}/api"), *c)] }).collect();
+    let nets: Vec<Net> = [A, B].iter().map(|c| Net { chain: *c, registry: [0x11; 20], from_block: 0x10, nodes: vec![NodeAddr::rest(&format!("https://localhost:{keyed}/api"), *c)], sites: zikaron_anchor::revoke::Sites::table(*c) }).collect();
     assert_eq!(key_of(&nets, &[0x22; 20]), Found::NoAnchor, "both networks read through by the one service");
 }

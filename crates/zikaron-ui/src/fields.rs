@@ -238,6 +238,25 @@ pub fn joined<R>(ui: &mut egui::Ui, text: &mut String, hint: &str, w: f32, look:
     (resp, answer)
 }
 
+pub fn marked(ui: &mut egui::Ui, label: &str, label_w: f32, text: &mut String, hint: &str, look: Look, mark: Option<crate::mark::Mark>) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(w, tokens::INPUT_H), egui::Sense::hover());
+    let p = ui.painter().clone();
+    let g = crate::paint::galley(ui, label, Type::Note, c(C::Ink2));
+    p.galley(pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, c(C::Ink2));
+    let mark_w = tokens::MARK + tokens::S2;
+    let field = Rect::from_min_max(pos2(rect.left() + label_w, rect.top()), pos2(rect.right() - mark_w, rect.bottom()));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let resp = line(&mut child, text, hint, field.width(), look);
+    if let Some(m) = mark {
+        crate::mark::paint_mark(ui.ctx(), &p, pos2(rect.right() - tokens::MARK / 2.0, rect.center().y), m, tokens::MARK);
+        if m.spins() {
+            ui.ctx().request_repaint();
+        }
+    }
+    resp
+}
+
 pub fn off<R>(ui: &mut egui::Ui, off: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
         if off {

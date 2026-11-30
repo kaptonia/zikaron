@@ -357,7 +357,7 @@ impl Audit {
 
 pub fn as_shown(x: &Checked, audit: &crate::sendx::behind::State<Audit, Fault>) -> Checked {
     match audit {
-        crate::sendx::behind::State::Done(a) => audited(x, a).unwrap_or_else(|| x.clone()),
+        crate::sendx::behind::State::Done(a) | crate::sendx::behind::State::Partial(a) => audited(x, a).unwrap_or_else(|| x.clone()),
         _ => x.clone(),
     }
 }
@@ -412,10 +412,7 @@ pub type Audits = crate::sendx::behind::Audits<Audit, Fault>;
 
 pub fn audit_key(hops: &[Vec<u8>], roots: &[Option<String>], piles: &[Option<Vec<Vec<u8>>>], ground: Option<&crate::auditx::Ground>, nets: &[crate::readnets::Net]) -> crate::sendx::behind::Key {
     let root: Vec<u8> = roots.iter().map(|r| r.clone().unwrap_or_default()).collect::<Vec<_>>().join(",").into_bytes();
-    let window = |chain: u64, registry: String, from: u64| Value::Obj(vec![("chainId".to_string(), Value::Int(chain)), ("fromBlock".to_string(), Value::Int(from)), ("registry".to_string(), Value::Str(registry))]);
-    let mut chains: Vec<Value> = ground.map(|g| window(g.chain, g.registry.hex(), g.from_block)).into_iter().collect();
-    chains.extend(nets.iter().map(|n| window(n.chain_id, n.registry.hex(), n.from_block)));
-    let basis = zikaron::json::canon_bytes(&Value::Arr(chains));
+    let basis = crate::widex::basis_key(ground, nets);
     let hex = |b: &[u8]| Value::Str(zikaron::hexfmt::encode(b));
     let pile = zikaron::json::canon_bytes(&Value::Arr(
         hops.iter().zip(piles).map(|(g, p)| Value::Arr(std::iter::once(hex(g)).chain(p.iter().flatten().map(|e| hex(e))).collect())).collect(),
@@ -571,13 +568,19 @@ fn anchors_in(fragment: &Value) -> usize {
 }
 
 pub fn run(hops: Hops, shelf: crate::supplyx::Shelf, eps: Vec<crate::chainx::Endpoint>, ground: Result<crate::auditx::Ground, Fault>, injected: Option<u64>, chain: Option<u64>) -> Checked {
-    run_as(hops, shelf, eps, ground, injected, chain, Reading::Fast)
+    run_as(hops, shelf, eps, ground, injected, chain, Reading::Fast, &mut |_| {})
 }
 
 pub fn run_whole(hops: Hops, shelf: crate::supplyx::Shelf, eps: Vec<crate::chainx::Endpoint>, ground: Result<crate::auditx::Ground, Fault>, injected: Option<u64>, chain: Option<u64>) -> Checked {
-    run_as(hops, shelf, eps, ground, injected, chain, Reading::Whole)
+    run_as(hops, shelf, eps, ground, injected, chain, Reading::Whole, &mut |_| {})
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn run_whole_landing(hops: Hops, shelf: crate::supplyx::Shelf, eps: Vec<crate::chainx::Endpoint>, ground: Result<crate::auditx::Ground, Fault>, injected: Option<u64>, chain: Option<u64>, part: &mut dyn FnMut(Checked)) -> Checked {
+    run_as(hops, shelf, eps, ground, injected, chain, Reading::Whole, part)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn run_as(
     hops: Hops,
     mut shelf: crate::supplyx::Shelf,
@@ -586,6 +589,7 @@ pub fn run_as(
     injected: Option<u64>,
     chain: Option<u64>,
     reading: Reading,
+    part: &mut dyn FnMut(Checked),
 ) -> Checked {
     crate::trace::mark(crate::feature::Feature::P1);
     let chain_id: Option<u64> = ground.as_ref().ok().map(|g| g.chain).or(chain);
@@ -620,7 +624,7 @@ pub fn run_as(
     }
     let all_eps = crate::readnets::all_endpoints(&eps, &shelf.reads);
     let grants: Vec<&[u8]> = hops.hops.iter().map(|h| h.as_slice()).collect();
-    let notes = crate::noticex::for_grants(&grants, &all_eps);
+    let notes = crate::noticex::for_grants(&grants, &all_eps, &|c| crate::readnets::sites_in(ground.as_ref().ok(), &shelf.reads, c));
     let mut behind: Vec<bool> = vec![false; hops.hops.len()];
     let roots: Vec<Option<String>> = hops
         .hops
@@ -675,8 +679,18 @@ pub fn run_as(
                 }
             }
         }
-        let read = |pick: &zikaron_anchor::scan::Pick| -> Result<(Basis, Value, Vec<crate::widex::Missed>), (Fault, bool)> {
-            read_basis(&ground, &eps, &shelf.reads, &senders, pick, reading == Reading::Fast)
+        let (hops_at, piles_at, froms_at, found_at, refused_at, notes_at, behind_at, stated_at, undecided_at) = (&hops, &piles, &froms, &found, &refused, &notes, &behind, &stated, &undecided);
+        let mut landing = |p: crate::widex::Part<'_>| {
+            if reading != Reading::Whole {
+                return;
+            }
+            let main = ground.as_ref().ok();
+            let b = basis_of_wide(main, &shelf.reads, senders.clone(), p.wide);
+            let x = finish(hops_at.clone(), piles_at.clone(), froms_at.clone(), found_at.clone(), refused_at.clone(), notes_at.clone(), behind_at.clone(), stated_at.clone(), undecided_at.clone(), audit_key, reading, (Ok(b), None, p.wide.fragment.clone(), p.unread.to_vec()), (now, now_from));
+            part(x);
+        };
+        let mut read = |pick: &zikaron_anchor::scan::Pick| -> Result<(Basis, Value, Vec<crate::widex::Missed>), (Fault, bool)> {
+            read_basis(&ground, &eps, &shelf.reads, &senders, pick, reading == Reading::Fast, &mut landing)
         };
         loop {
             let pick = match reading {
@@ -712,6 +726,7 @@ fn read_basis(
     senders: &[String],
     pick: &zikaron_anchor::scan::Pick,
     staged: bool,
+    part: &mut dyn FnMut(crate::widex::Part<'_>),
 ) -> Result<(Basis, Value, Vec<crate::widex::Missed>), (Fault, bool)> {
     let senders: Vec<String> = senders.to_vec();
     let stage = |at: u8| {
@@ -719,70 +734,44 @@ fn read_basis(
             crate::task::stage_at(crate::task::Kind::Check, at);
         }
     };
-    {
-        if !reads.is_empty() {
-            let main = match ground {
-                Ok(g) => Some(g),
-                Err(f) if f.which() == Some(Known::NoRegistry) || (f.which() == Some(Known::NoChainId) && f.tail().is_empty()) => None,
-                Err(f) => return Err((f.clone(), false)),
-            };
-            stage(1);
-            let w = crate::widex::scan_picked(main.map(|g| (eps, g)), reads, &senders, crate::widex::Ask::Agreed, pick).map_err(|f| (f, true))?;
-            let g = crate::widex::carrier(main, reads);
-            let to_block = match w.fragment.member("basis").and_then(|b| b.member("chains")) {
-                Some(Value::Arr(c)) => c
-                    .iter()
-                    .filter(|x| x.member("chainId") == Some(&Value::Int(g.chain)))
-                    .filter_map(|x| match x.member("toBlock") {
-                        Some(Value::Int(n)) => Some(*n),
-                        _ => None,
-                    })
-                    .max()
-                    .unwrap_or(g.from_block),
-                _ => g.from_block,
-            };
-            return Ok((
-                Basis {
-                    chain: g.chain,
-                    registry: g.registry.hex(),
-                    from_block: g.from_block,
-                    to_block,
-                    senders,
-                    asked: w.asked,
-                    single_source: w.single_source,
-                    unanswered: w.unanswered,
-                    anchors: anchors_in(&w.fragment),
-                },
-                w.fragment,
-                w.missed,
-            ));
-        }
-        let mut g = ground.clone().map_err(|f| (f, false))?;
-        if eps.is_empty() {
-            return Err((Fault::known(Known::NoEndpoint, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail103))), false));
-        }
-        let (head, _) = crate::chainx::head_block(eps, g.chain).map_err(|f| (f, true))?;
-        g.to_block = head.max(g.from_block);
-        g.senders = senders;
-        stage(1);
-        match crate::auditx::scan_agreed_picked(eps, &g, crate::auditx::Facts::Bare, pick).map_err(|f| (f, true))? {
-            crate::auditx::Scan::Basis(a) => Ok((
-                Basis {
-                    chain: g.chain,
-                    registry: g.registry.hex(),
-                    from_block: g.from_block,
-                    to_block: g.to_block,
-                    senders: g.senders.clone(),
-                    asked: a.asked,
-                    single_source: a.single_source,
-                    unanswered: a.unanswered,
-                    anchors: anchors_in(&a.fragment),
-                },
-                a.fragment,
-                Vec::new(),
-            )),
-            crate::auditx::Scan::NoLabel { .. } => Err((Fault::known(Known::AuditInput, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail083))), false)),
-        }
+    let main = match ground {
+        Ok(g) => Some(g),
+        Err(f) if !reads.is_empty() && (f.which() == Some(Known::NoRegistry) || (f.which() == Some(Known::NoChainId) && f.tail().is_empty())) => None,
+        Err(f) => return Err((f.clone(), false)),
+    };
+    if reads.is_empty() && eps.is_empty() {
+        return Err((Fault::known(Known::NoEndpoint, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail103))), false));
+    }
+    stage(1);
+    let w = crate::widex::scan_landing(main.map(|g| (eps, g)), reads, &senders, crate::widex::Ask::Agreed, pick, part).map_err(|f| (f, true))?;
+    let b = basis_of_wide(main, reads, senders, &w);
+    Ok((b, w.fragment, w.missed))
+}
+
+fn basis_of_wide(main: Option<&crate::auditx::Ground>, reads: &[crate::readnets::Net], senders: Vec<String>, w: &crate::widex::Wide) -> Basis {
+    let g = crate::widex::carrier(main, reads);
+    let to_block = match w.fragment.member("basis").and_then(|b| b.member("chains")) {
+        Some(Value::Arr(c)) => c
+            .iter()
+            .filter(|x| x.member("chainId") == Some(&Value::Int(g.chain)))
+            .filter_map(|x| match x.member("toBlock") {
+                Some(Value::Int(n)) => Some(*n),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(g.from_block),
+        _ => g.from_block,
+    };
+    Basis {
+        chain: g.chain,
+        registry: g.registry.hex(),
+        from_block: g.from_block,
+        to_block,
+        senders,
+        asked: w.asked,
+        single_source: w.single_source,
+        unanswered: w.unanswered.clone(),
+        anchors: anchors_in(&w.fragment),
     }
 }
 
@@ -869,10 +858,18 @@ fn finish(
         crate::task::stage_at(crate::task::Kind::Check, 2);
     }
     let mut judged = judge_with(&hops.hops, &inputs, &notes.per, &froms, now);
-    for (hop, pile) in judged.hops.iter_mut().zip(piles.iter()) {
-        let Some(items) = pile else { continue };
-        hop.anchored_at = crate::auditx::first_anchored(items, &fragment)
-            .and_then(|at| at.into_iter().find(|(id, _)| id.eq_ignore_ascii_case(&hop.id)).map(|(_, t)| t));
+    for (i, (hop, pile)) in judged.hops.iter_mut().zip(piles.iter()).enumerate() {
+        let g = &hops.hops[i];
+        let first = match pile {
+            Some(items) if zikaron_glue::notices::carries(g) => crate::auditx::hop_root(g, stated[i].as_deref(), notes.per.get(i).cloned().flatten().as_ref()).ok().and_then(|root| crate::auditx::first_anchored_under(&root, items, &fragment)),
+            Some(items) => crate::auditx::first_anchored(items, &fragment),
+            None => None,
+        };
+        hop.anchored_at = match first {
+            Some(at) => at.into_iter().find(|(id, _)| id.eq_ignore_ascii_case(&hop.id)).map(|(_, t)| t),
+            None if pile.is_none() => crate::auditx::first_anchor_by(&fragment, &hop.id, &hop.author),
+            None => None,
+        };
     }
     let takes = hops.file.as_ref().filter(|(_, o)| !o.contents.is_empty()).map(|(p, _)| (p.display().to_string(), originals_of_file(p)));
     let record = judged.hops.last().zip(piles.last()).and_then(|(h, p)| p.as_deref().and_then(|items| crate::vaultx::names_in(items, &h.work).0));

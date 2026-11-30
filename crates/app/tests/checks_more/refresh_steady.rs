@@ -277,9 +277,7 @@ fn an_upgrade_step_queues_without_the_send_card() {
     settle(&mut shell);
     shell
         .commit_settings(|s| {
-            s.chain_id = Some(31337);
-            s.registry = Some(app::key::Address([0x11; 20]));
-            s.endpoints = vec!["31337=http://127.0.0.1:9".into()];
+            s.put_write_specs(31337, app::key::Address([0x11; 20]), 0, &["31337=http://127.0.0.1:9".to_string()]);
             s.auto_anchor = true;
         })
         .expect("the settings");

@@ -194,18 +194,6 @@ impl Win {
         f.info(ui, t(Key::SendTx), card::Show::Copy(&format!("{} \u{b7} {}", b.chain, b.tx)))
     }
 
-    pub(super) fn last_batch_card(&self, ui: &mut egui::Ui, close: bool) {
-        use super::home::tiles_close_up;
-        if crate::queue::last_batch(&self.shell.queue, self.shell.sent.as_ref()).is_none() {
-            return;
-        }
-        if close {
-            tiles_close_up(ui);
-        }
-        let copied = card::form(ui, |ui, f| self.last_batch_rows(ui, f));
-        tell_copied(ui.ctx(), copied);
-    }
-
     pub(super) fn work_label(&self, work: &str) -> String {
         self.shell
             .rows
@@ -318,8 +306,7 @@ pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
         Kind::ChainTime => &[Key::StageReadChain],
         Kind::Rotate => &[Key::StageReadChain],
         Kind::Gate => &[Key::StageReadChain],
-        Kind::ReadNet => &[Key::StageConnect],
-        Kind::Basis => &[Key::StageConnect],
+        Kind::ChainCheck => &[Key::StageConnect],
         _ => &[],
     }
 }
@@ -445,17 +432,8 @@ pub(super) fn pin_field_why(st: &mut fields::Stack, ui: &mut egui::Ui, label: &s
 }
 
 pub(super) fn file_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path: &str) {
-    let named = ui.painter().layout_no_wrap(label.to_string(), card::title_font(), c(C::Ink)).size().x;
-    let room = (ui.available_width() - named - 32.0).max(40.0);
-    let _ = f.line(ui, Some(card::Lead::Glyph(Glyph::File)), label, "", false, false, c(C::Ink), |ui| {
-        if path.trim().is_empty() {
-            paint::line(ui, t(Key::PickNone), Type::Note, c(C::Ink3), room);
-        } else {
-            let name = width::file_name(path);
-            let r = paint::line(ui, &name, Type::Note, c(C::Ink), room);
-            let _ = zikaron_ui::layer::tip(r, path);
-        }
-    });
+    let name = if path.trim().is_empty() { String::new() } else { width::file_name(path) };
+    f.file(ui, label, &name, path, t(Key::PickNone));
 }
 
 pub(super) fn still_needs(items: &[(bool, Key)]) -> String {

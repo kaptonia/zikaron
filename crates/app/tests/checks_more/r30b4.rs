@@ -303,11 +303,10 @@ fn creating_the_ledger_can_wait_and_the_upgrade_waits_for_a_chain() {
     shell.upgrade = Some(app::upgradex::Stage::Anchor { owed: 1 });
     let (mut shell, up) = app::window::probe_upgrade_comes_up(&ctx, shell, 1180.0, 760.0);
     assert!(!up, "no chain set: the sheet waits");
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.endpoints = app::chainx::nodes_of(&{
         let mut s = shell.settings.clone();
-        s.endpoints = vec!["31337=http://127.0.0.1:9".into()];
+        super::nodes_on(&mut s, vec!["31337=http://127.0.0.1:9".into()]);
         s
     });
     assert!(shell.chain_set());
@@ -321,11 +320,11 @@ fn the_gas_step_says_why_there_is_no_code() {
     let ctx = zikaron_ui::egui::Context::default();
     let mut shell = window_shell(&ctx);
     shell.anchor = Some(app::key::Address([0x42; 20]));
-    shell.settings.chain_id = None;
+    super::chain_alone(&mut shell.settings, None);
     let say = t(Key::WizGasNoCode).to_string();
     let (mut shell, texts, _) = app::window::probe_wizard_step(&ctx, shell, app::nav::Place::Home, app::nav::Step::Gas, 1180.0, 760.0);
     assert!(texts.iter().any(|d| d.text == say), "said: {:?}", texts.iter().map(|d| &d.text).collect::<Vec<_>>());
-    shell.settings.chain_id = Some(11155111);
+    super::chain_alone(&mut shell.settings, Some(11155111));
     let (_, texts, _) = app::window::probe_wizard_step(&ctx, shell, app::nav::Place::Home, app::nav::Step::Gas, 1180.0, 760.0);
     assert!(!texts.iter().any(|d| d.text == say), "a code: no line");
 }
@@ -478,9 +477,8 @@ fn a_home_without_genesis_takes_its_mark_back_when_its_chain_moves() {
     open(&mut s);
     let set = |s: &mut app::shell::Shell, on: On| {
         s.commit_settings(|x| {
-            x.chain_id = Some(on.chain);
-            x.registry = Some(app::key::Address(on.registry));
-            x.endpoints = vec![format!("{}=http://127.0.0.1:9", on.chain)];
+            super::write_on(x, on.chain, Some(app::key::Address(on.registry)));
+            super::nodes_on(x, vec![format!("{}=http://127.0.0.1:9", on.chain)]);
         })
         .expect("saved")
     };
@@ -492,7 +490,12 @@ fn a_home_without_genesis_takes_its_mark_back_when_its_chain_moves() {
     assert!(!s.take_unwritten_due(), "once a home a process");
     let home = app::home::Home::bare(s.home.as_ref().expect("open").root().to_path_buf());
     passed_on(&home, A).expect("recorded");
-    s.commit_settings(|x| x.from_block = 5).expect("saved");
+    s.commit_settings(|x| {
+        if let Some(w) = x.chains.iter_mut().find(|c| c.standing == zikaron_seal::ground::Standing::Write) {
+            w.from_block = 5;
+        }
+    })
+    .expect("saved");
     assert_eq!(s.unfetched, None, "the same chain and registry");
     set(&mut s, B);
     assert_eq!(s.unfetched, Some(MarkState::Unfetched), "taken back in the same save");
@@ -508,9 +511,7 @@ fn a_home_without_genesis_takes_its_mark_back_when_its_chain_moves() {
     s.endpoints = app::chainx::nodes_of(&s.settings);
     passed_on(&home, A).expect("recorded");
     s.commit_settings(|x| {
-        x.chain_id = None;
-        x.registry = None;
-        x.endpoints.clear();
+        x.drop_write();
     })
     .expect("cleared");
     s.endpoints = app::chainx::nodes_of(&s.settings);
@@ -553,9 +554,8 @@ fn the_mark_comes_off_only_on_the_chain_the_home_names_then() {
     assert!(matches!(apply(&mut s, Action::OpenHome { root: dir.display().to_string() }), Applied::Homed { .. }));
     let set = |s: &mut app::shell::Shell, on: On| {
         s.commit_settings(|x| {
-            x.chain_id = Some(on.chain);
-            x.registry = Some(app::key::Address(on.registry));
-            x.endpoints = vec![format!("{}=http://127.0.0.1:9", on.chain)];
+            super::write_on(x, on.chain, Some(app::key::Address(on.registry)));
+            super::nodes_on(x, vec![format!("{}=http://127.0.0.1:9", on.chain)]);
         })
         .expect("saved")
     };

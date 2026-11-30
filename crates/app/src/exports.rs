@@ -43,6 +43,7 @@ pub fn clean(machine: &Path) -> Result<Plan, Fault> {
             crate::home::put_at(&machine.join(crate::kitsindex::DIR), crate::kitsindex::FILE, &next)?;
         }
     }
+    crate::kitsindex::forget_links(machine, &gone)?;
     let rows: Vec<Row> = read(machine)?.into_iter().filter(|r| !gone.contains(&r.path)).collect();
     write(machine, &rows)?;
     Ok(done)

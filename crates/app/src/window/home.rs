@@ -100,7 +100,6 @@ impl Win {
                     }
                 }
             });
-            self.last_batch_card(ui, true);
         });
         let dash = t(Key::None_).to_string();
         let total = self.shell.rows.as_ref().map(|(r, _)| r.len());
@@ -256,7 +255,6 @@ impl Win {
                     }
                 }
             });
-            self.last_batch_card(ui, true);
         });
         let dash = t(Key::None_).to_string();
         let green = zikaron_kit::tokens::CheckVerdict::Green.as_str();
@@ -276,7 +274,7 @@ impl Win {
         let need_red = need.parse::<usize>().map(|n| n > 0).unwrap_or(false);
         let (live, live_sub) = match (self.shell.cards.as_ref(), self.shell.held.as_ref()) {
             (Some((cards, _)), _) => {
-                let n = cards.iter().filter(|x| matches!(x.countdown, crate::vaultx::Countdown::Live { .. })).count();
+                let n = cards.iter().filter(|x| matches!(x.countdown, crate::vaultx::Countdown::Live { .. }) && !x.revoked()).count();
                 let mut a: Vec<String> = cards.iter().map(|x| x.author.to_ascii_lowercase()).collect();
                 a.sort();
                 a.dedup();
@@ -329,7 +327,7 @@ impl Win {
                 let ok = super::verify::verified_head(v).1 == Mark::Ok;
                 recent.push((if ok { Mark::Ok } else { Mark::Bad }, fill2(Key::U4RecentVerified, &width::file_name(&v.path), t(if ok { Key::U4NoMismatch } else { Key::U3CheckFail })), Place::View(crate::nav::View::Verify, crate::nav::tab::VERIFY_WORK), None));
             }
-            let queued = self.shell.queue.len();
+            let queued = crate::queue::density(self.shell.rows.as_ref().map(|(r, _)| r.as_slice()), self.shell.queue.len()).behind;
             if queued > 0 {
                 recent.push((Mark::Warn, fill1(Key::U4RecentQueued, &queued.to_string()), Place::View(crate::nav::View::Works, crate::nav::tab::WORKS_PENDING), None));
             }

@@ -42,12 +42,22 @@ pub fn keep(home: &Home, grant: &str, terms: &str, exclusive: bool, doc: Option<
         picked = Some(name).filter(|n| !n.is_empty());
     }
     let rec = Record { grant: grant.trim().to_ascii_lowercase(), terms, exclusive, doc: rel, name: picked };
+    keep_record(home, &rec)?;
+    Ok(rec)
+}
+
+pub fn keep_record(home: &Home, rec: &Record) -> Result<(), Fault> {
     let at = record_path(home, &rec.grant)?;
     if let Some(d) = at.parent() {
         std::fs::create_dir_all(d).map_err(|e| crate::fault::classify(&e, &d.display().to_string()))?;
     }
-    crate::local::land(&at, crate::local::Doc::TermsRecord, &record_bytes(&rec))?;
-    Ok(rec)
+    crate::local::land(&at, crate::local::Doc::TermsRecord, &record_bytes(rec))
+}
+
+pub fn drop_record(home: &Home, grant: &str) {
+    if let Ok(at) = record_path(home, &grant.trim().to_ascii_lowercase()) {
+        let _ = std::fs::remove_file(at);
+    }
 }
 
 pub fn records(home: &Home) -> Result<Vec<Record>, crate::fault::Fault> {

@@ -17,20 +17,27 @@ pub fn said(u: &Unread) -> String {
     }
 }
 
-pub fn for_grants(grants: &[&[u8]], eps: &[crate::chainx::Endpoint]) -> Notes {
-    let mut read: Vec<(u64, Result<Value, String>)> = Vec::new();
+pub fn for_grants(grants: &[&[u8]], eps: &[crate::chainx::Endpoint], sites: &dyn Fn(u64) -> zikaron_anchor::revoke::Sites) -> Notes {
+    let chains: Vec<Option<u64>> = grants.iter().map(|g| zikaron_glue::notices::chain_of(g)).collect();
+    let mut wanted: Vec<u64> = chains.iter().flatten().copied().collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let on_chain = |c: u64| -> Vec<Vec<u8>> { grants.iter().zip(&chains).filter(|(_, x)| **x == Some(c)).map(|(g, _)| g.to_vec()).collect() };
+    let each: Vec<zikaron_anchor::endpoints::Each<(Vec<crate::chainx::Endpoint>, zikaron_anchor::revoke::Sites, Vec<Vec<u8>>)>> = wanted.iter().map(|c| zikaron_anchor::endpoints::Each::new(*c, (eps.to_vec(), sites(*c), on_chain(*c)), None)).collect();
+    let read: Vec<(u64, Result<Value, String>)> = zikaron_anchor::endpoints::each_chain(each, |chain, (eps, sites, on): (Vec<crate::chainx::Endpoint>, zikaron_anchor::revoke::Sites, Vec<Vec<u8>>)| crate::chainx::notices(&eps, chain, sites, &on.iter().map(Vec::as_slice).collect::<Vec<_>>()).map(|r| r.value).map_err(|u| format!("{} {chain}: {}", crate::lang::t(crate::lang::Key::NoticesUnread), said(&u))), |_, _| {})
+        .into_iter()
+        .map(|(chain, got)| {
+            let r = match got {
+                zikaron_anchor::endpoints::Got::Read(v) => Ok(v),
+                zikaron_anchor::endpoints::Got::Failed(w) => Err(w),
+                zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => Err(format!("{} {chain}: {}", crate::lang::t(crate::lang::Key::NoticesUnread), crate::chainx::late(chain).evidence())),
+            };
+            (chain, r)
+        })
+        .collect();
     let mut notes = Notes::default();
-    for g in grants {
-        let Some(chain) = zikaron_glue::notices::chain_of(g) else {
-            notes.per.push(None);
-            notes.said.push(None);
-            continue;
-        };
-        if !read.iter().any(|(c, _)| *c == chain) {
-            let got = crate::chainx::notices(eps, chain).map(|r| r.value).map_err(|u| format!("{} {chain}: {}", crate::lang::t(crate::lang::Key::NoticesUnread), said(&u)));
-            read.push((chain, got));
-        }
-        let got = read.iter().find(|(c, _)| *c == chain).map(|(_, v)| v.clone());
+    for chain in chains {
+        let got = chain.and_then(|c| read.iter().find(|(x, _)| *x == c).map(|(_, v)| v.clone()));
         notes.per.push(got.clone().and_then(Result::ok));
         notes.said.push(got.and_then(Result::err));
     }

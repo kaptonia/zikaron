@@ -10,8 +10,8 @@ pub enum State {
     At([u8; 20]),
 }
 
-pub fn state(eps: &[Endpoint], chain: u64) -> Result<State, Trouble> {
-    let Some(at) = book::at(chain) else { return Ok(State::Off) };
+pub fn state(eps: &[Endpoint], chain: u64, at: Option<[u8; 20]>) -> Result<State, Trouble> {
+    let Some(at) = at else { return Ok(State::Off) };
     let _read = node::OneRead::open();
     let eps = serving(eps, chain)?;
     let (height, _) = node::head_block(&eps, chain)?;
@@ -20,8 +20,8 @@ pub fn state(eps: &[Endpoint], chain: u64) -> Result<State, Trouble> {
     Ok(if book::is_the_book(&code) { State::At(at) } else { State::Wrong })
 }
 
-pub fn ahead(eps: &[Endpoint], chain: u64, views: &[(Call, [u8; 20])], more: &(dyn Fn(u64) -> Vec<zikaron_anchor::rpc::Ask<'static>> + Sync)) {
-    let Some(at) = book::at(chain) else { return };
+pub fn ahead(eps: &[Endpoint], chain: u64, at: Option<[u8; 20]>, views: &[(Call, [u8; 20])], more: &(dyn Fn(u64) -> Vec<zikaron_anchor::rpc::Ask<'static>> + Sync)) {
+    let Some(at) = at else { return };
     node::ask_ahead(eps, chain, &|_, lowest, _| {
         let h = format!("0x{lowest:x}");
         let mut asks: Vec<zikaron_anchor::rpc::Ask<'static>> = vec![("eth_getCode", Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(&at)), Value::Str(h.clone())]))];
@@ -73,9 +73,9 @@ pub fn held(eps: &[Endpoint], chain: u64, at: &[u8; 20], root: &[u8; 20]) -> Res
     Ok(Held { root: address(eps, chain, at, Call::Root, root)?, current: address(eps, chain, at, Call::Current, root)? })
 }
 
-pub fn seated(eps: &[Endpoint], chain: u64, root: &[u8; 20], key: &[u8; 20], lineage: &[[u8; 20]]) -> Result<(), Trouble> {
-    ahead(eps, chain, &[(Call::Root, *root), (Call::Current, *root)], &|_| Vec::new());
-    let at = match state(eps, chain)? {
+pub fn seated(eps: &[Endpoint], chain: u64, book: Option<[u8; 20]>, root: &[u8; 20], key: &[u8; 20], lineage: &[[u8; 20]]) -> Result<(), Trouble> {
+    ahead(eps, chain, book, &[(Call::Root, *root), (Call::Current, *root)], &|_| Vec::new());
+    let at = match state(eps, chain, book)? {
         State::At(at) => at,
         _ => return Err(Trouble::text(Code::BookCode, chain.to_string())),
     };

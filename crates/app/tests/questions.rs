@@ -510,7 +510,7 @@ fn send_queued(home: &Home, urls: &[&String]) -> zikaron_send::batch::Sent {
 }
 
 fn gate_ask(home: &Home, urls: &[&String]) -> zikaron_send::gate::Ask {
-    zikaron_send::gate::Ask { root: home.machine.clone(), lanes: vec![zikaron_send::gate::Lane { chain: CHAIN, registry: REGISTRY, from_block: 0, eps: eps(urls) }], own: Some(zikaron::hexfmt::encode(&sender())) }
+    zikaron_send::gate::Ask { root: home.machine.clone(), lanes: vec![zikaron_send::gate::Lane { chain: CHAIN, registry: REGISTRY, from_block: 0, eps: eps(urls), sites: zikaron_anchor::revoke::Sites::table(CHAIN) }], own: Some(zikaron::hexfmt::encode(&sender())) }
 }
 
 fn queued(home: &Home, urls: &[&String]) -> Result<zikaron_send::batch::Sent, Fail> {
@@ -520,7 +520,7 @@ fn queued(home: &Home, urls: &[&String]) -> Result<zikaron_send::batch::Sent, Fa
     let call = zikaron_anchor::send::estimate_call(&sender(), &REGISTRY, &data);
     let est = zikaron_send::batch::estimate(&zikaron_send::batch::GasAsk { chain: CHAIN, call, data, eps: eps(urls) }).expect("an estimate");
     let ask = gate_ask(home, urls);
-    let b = zikaron_send::batch::Batch { ids, hashes, chain: CHAIN, registry: REGISTRY, urls: urls.iter().map(|u| NodeAddr::new(u.as_str())).collect(), backoff: Vec::new(), basis: Vec::new(), carried: None };
+    let b = zikaron_send::batch::Batch { ids, hashes, chain: CHAIN, registry: REGISTRY, sites: zikaron_anchor::revoke::Sites::table(CHAIN), urls: urls.iter().map(|u| NodeAddr::new(u.as_str())).collect(), backoff: Vec::new(), basis: Vec::new(), carried: None };
     zikaron_send::batch::anchor(home, b, &Signs, Some(est.gas), est.fees, ask)
 }
 
@@ -812,7 +812,7 @@ fn a_queued_anchors_receipt_is_polled_at_one_node_and_its_facts_kept_for_the_nex
     take(&asked_a);
     take(&asked_b);
     let _action = zikaron_anchor::action::open(None);
-    let ask = zikaron_send::gate::Ask { root: home.machine.clone(), lanes: vec![zikaron_send::gate::Lane { chain: CHAIN, registry: REGISTRY, from_block: 0, eps: eps(&[&a, &b]) }], own: Some(zikaron::hexfmt::encode(&sender())) };
+    let ask = zikaron_send::gate::Ask { root: home.machine.clone(), lanes: vec![zikaron_send::gate::Lane { chain: CHAIN, registry: REGISTRY, from_block: 0, eps: eps(&[&a, &b]), sites: zikaron_anchor::revoke::Sites::table(CHAIN) }], own: Some(zikaron::hexfmt::encode(&sender())) };
     let r = zikaron_send::gate::read(&ask, &home).expect("the gate's reading");
     assert_eq!(r.anchored.len(), 1, "{r:?}");
     for (n, asked) in [("a", &asked_a), ("b", &asked_b)] {

@@ -52,11 +52,11 @@ fn a_seat_on_the_three_chains_is_read_and_passes_with_its_rows_member() {
         let eps = vec![Endpoint::at(chain, NodeAddr::new(a.1.as_str()))];
         let root = zikaron::cryptox::address_of_privkey(&[0x42; 32]).expect("a key");
         let seat = zikaron_send::issue::Seat { root, office: root, lineage: vec![root] };
-        let refused = zikaron_send::issue::check(&eps, chain, &seat).unwrap_err();
+        let refused = zikaron_send::issue::check(&eps, chain, zikaron_anchor::revoke::Sites::table(chain), &seat).unwrap_err();
         assert_eq!(refused.code, Code::NoticeContract, "chain {chain}: no code at the row's address, refused as that contract: {refused:?}");
         set_code(&a.1, &v.contract, REVOCATION_CODE);
         set_code(&a.1, &v.book, BOOK_CODE);
-        let m = zikaron_send::issue::check(&eps, chain, &seat).unwrap_or_else(|t| panic!("chain {chain}: {t:?}"));
+        let m = zikaron_send::issue::check(&eps, chain, zikaron_anchor::revoke::Sites::table(chain), &seat).unwrap_or_else(|t| panic!("chain {chain}: {t:?}"));
         assert_eq!((m.chain, m.at), (chain, v.contract), "chain {chain}: the member names the row's contract");
         assert_eq!(zikaron::hexfmt::encode(&m.at), "0x0af771f809358fcc2afd13bdff98fb7cd6c9fe42");
     }

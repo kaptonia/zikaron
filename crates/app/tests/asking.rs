@@ -71,6 +71,12 @@ fn node_at_128(m: &str) -> Option<String> {
         other => return node_at_256(other),
     })
 }
+fn node_at_240_late(m: &str) -> Option<String> {
+    if m == "eth_blockNumber" {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    node_at_240(m)
+}
 fn node_of_chain_1(m: &str) -> Option<String> {
     Some(match m {
         "eth_chainId" => "\"0x1\"".into(),
@@ -91,6 +97,13 @@ fn the_head_is_the_smallest_and_a_node_too_far_behind_is_named() {
     let gone = dead();
     assert_eq!(chainx::head_block(&eps(&[&gone, &high]), 31337).expect("a head"), (0x100, 1));
     assert_eq!(chainx::head_time(&eps(&[&near, &high]), 31337).expect("a time"), (0x64, 0x100, 2));
+}
+
+#[test]
+fn the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers() {
+    quick();
+    let (high, late) = (rpc_node(node_at_256), rpc_node(node_at_240_late));
+    assert_eq!(chainx::head_block(&eps(&[&high, &late]), 31337).expect("a head"), (0xf0, 2), "the node a few blocks behind and later to answer still sets the head");
 }
 
 #[test]

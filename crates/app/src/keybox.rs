@@ -94,7 +94,9 @@ pub fn recoverable() -> Result<bool, Fault> {
 }
 
 pub fn reset_empty() -> Result<(), Fault> {
-    Ok(vault::reset_empty(&may_write()?)?)
+    vault::reset_empty(&may_write()?)?;
+    drop_credential()?;
+    Ok(())
 }
 
 pub fn has_recovery(id: &str) -> Result<bool, Fault> {
@@ -191,6 +193,31 @@ pub fn add_pass(note: &str, now: u64) -> Result<(crate::secret::Secret, zikaron_
 pub fn drop_pass(tag: &str) -> Result<(), Fault> {
     let v = may_write()?;
     Ok(zikaron_seal::credential::drop_row(v.dir(), crate::places::key_account(), tag)?)
+}
+
+#[derive(Debug)]
+pub struct Opened(());
+
+pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, zikaron_seal::Trouble> {
+    use zikaron_seal::{Code, Trouble};
+    let dir = crate::home::machine_dir().map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
+    let account = crate::places::key_account();
+    let held = zikaron_seal::credential::open(&dir, account, now, pass)?;
+    let mk: [u8; 32] = held.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.to_string()))?;
+    vault::hold_master(&mk);
+    let at = vault::Vault::new(dir.clone(), crate::places::keybox_file(), crate::places::keybox_lock_file());
+    match vault::master_is_this(&at) {
+        Ok(true) => Ok(Opened(())),
+        Ok(false) => {
+            vault::lock();
+            zikaron_seal::credential::remove(&dir, account)?;
+            Err(Trouble::new(Code::CredentialShape, format!("{} master", zikaron_seal::credential::path(&dir, account).display())))
+        }
+        Err(t) => {
+            vault::lock();
+            Err(t)
+        }
+    }
 }
 
 pub fn drop_credential() -> Result<bool, Fault> {

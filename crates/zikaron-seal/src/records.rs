@@ -69,13 +69,20 @@ pub fn render(rows: &[Row]) -> Vec<u8> {
     json::canon_bytes(&v)
 }
 
-pub fn originals_for(rows: &[Row], root: &str, ids: &[String]) -> Vec<Row> {
+pub fn originals_for(rows: &[Row], root: &str, ids: &[String], items: &[Vec<u8>]) -> Vec<Row> {
+    let place: std::collections::BTreeMap<String, (zikaron_glue::book::Law, u64)> =
+        items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).map(|e| (e.id_hex().to_ascii_lowercase(), (e.law, e.seq))).collect();
+    originals_placed(rows, root, ids, |id| place.get(&id.to_ascii_lowercase()).copied())
+}
+
+fn originals_placed(rows: &[Row], root: &str, ids: &[String], place: impl Fn(&str) -> Option<(zikaron_glue::book::Law, u64)>) -> Vec<Row> {
+    let at = |r: &Row| place(&r.id).unwrap_or((zikaron_glue::book::Law::One, r.seq));
     let mut out: Vec<Row> = rows
         .iter()
         .filter(|r| r.root.eq_ignore_ascii_case(root) && ids.iter().any(|i| i.eq_ignore_ascii_case(&r.id)))
         .cloned()
         .collect();
-    out.sort_by(|a, b| a.seq.cmp(&b.seq).then(a.path.cmp(&b.path)));
+    out.sort_by(|a, b| at(a).cmp(&at(b)).then(a.seq.cmp(&b.seq)).then(a.path.cmp(&b.path)));
     out.dedup_by(|a, b| a.id == b.id && a.path == b.path);
     out
 }
@@ -104,7 +111,7 @@ pub fn take(rows: &[Row], items: &[Vec<u8>], work: &str) -> Took {
         .collect();
     let is_work = |d: [u8; 32]| zikaron::hexfmt::encode(&d).eq_ignore_ascii_case(&w);
     let mut out = Took::default();
-    for row in originals_for(rows, &root, &ids) {
+    for row in originals_for(rows, &root, &ids, items) {
         let at = std::path::Path::new(&row.path);
         let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let got = match std::fs::symlink_metadata(at) {
@@ -142,7 +149,24 @@ mod tests {
         assert_eq!(parse(&render(&rows)), Ok(rows.clone()));
         assert!(parse(br#"{"form":"x","rows":[]}"#).is_err());
         assert!(parse(br#"{"form":"zikaron-desk/records/1","rows":[{"id":"0x1"}]}"#).is_err());
-        let picked = originals_for(&rows, "0xr", &["0xa".into(), "0xB".into()]);
+        let picked = originals_for(&rows, "0xr", &["0xa".into(), "0xB".into()], &[]);
         assert_eq!(picked.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["/a", "/b"], "只这一本账、只所选条目、按序");
+    }
+
+    #[test]
+    fn the_originals_of_a_ledger_in_two_segments_come_in_its_order() {
+        use zikaron_glue::book::Law;
+        let row = |id: &str, seq: u64, path: &str| Row { root: "0xr".into(), content: "0xc".into(), id: id.into(), seq, name: "n".into(), path: path.into() };
+        let rows = vec![row("0xb1", 1, "/new1"), row("0xa2", 2, "/old2"), row("0xa1", 1, "/old1"), row("0xb2", 2, "/new2")];
+        let place = |id: &str| match id {
+            "0xa1" => Some((Law::One, 1)),
+            "0xa2" => Some((Law::One, 2)),
+            "0xb1" => Some((Law::Two, 1)),
+            "0xb2" => Some((Law::Two, 2)),
+            _ => None,
+        };
+        let ids: Vec<String> = ["0xa1", "0xa2", "0xb1", "0xb2"].iter().map(|x| x.to_string()).collect();
+        let picked = originals_placed(&rows, "0xr", &ids, place);
+        assert_eq!(picked.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["/old1", "/old2", "/new1", "/new2"], "the old segment, then the new, each by its number, though both segments number 1 and 2");
     }
 }

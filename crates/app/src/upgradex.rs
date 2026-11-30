@@ -59,16 +59,17 @@ pub fn leg(stage: &Stage, queue: &crate::queue::Queue) -> Option<Leg> {
     Some(if out { Leg::Out } else { Leg::Unsent })
 }
 
-pub fn sends_from(stage: &Stage, chains: usize, leg: Option<Leg>) -> Vec<(usize, usize)> {
+pub fn sends_from(stage: &Stage, chains: &[u64], writing: u64, leg: Option<Leg>) -> Vec<(usize, u64)> {
     let out = leg == Some(Leg::Out);
+    let every = |n: usize| chains.iter().map(move |c| (n, *c));
     match stage {
-        Stage::Anchor { owed } => vec![(*owed, 1), (1, chains), (1, 1)],
-        Stage::Close => vec![(1, chains), (1, 1)],
-        Stage::Closing { .. } if out => vec![(1, 1)],
-        Stage::Closing { .. } => vec![(1, chains), (1, 1)],
-        Stage::Genesis => vec![(1, 1)],
+        Stage::Anchor { owed } => std::iter::once((*owed, writing)).chain(every(1)).chain(std::iter::once((1, writing))).collect(),
+        Stage::Close => every(1).chain(std::iter::once((1, writing))).collect(),
+        Stage::Closing { .. } if out => vec![(1, writing)],
+        Stage::Closing { .. } => every(1).chain(std::iter::once((1, writing))).collect(),
+        Stage::Genesis => vec![(1, writing)],
         Stage::Continuing { .. } if out => Vec::new(),
-        Stage::Continuing { .. } => vec![(1, 1)],
+        Stage::Continuing { .. } => vec![(1, writing)],
         Stage::Nothing | Stage::Handed | Stage::Done => Vec::new(),
     }
 }
@@ -170,6 +171,66 @@ pub fn owed(items: &[Vec<u8>], fragment: Option<&Value>, me: &str, queue: &crate
 
 pub const WALKED: [crate::task::Kind; 3] = [crate::task::Kind::Gas, crate::task::Kind::Anchor, crate::task::Kind::Audit];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub stage: Stage,
+    pub busy: bool,
+    pub failed: bool,
+    pub out: bool,
+    pub sendable: usize,
+    pub priced: bool,
+    pub queued: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    Stop,
+    Hold,
+    Estimate(usize),
+    Send(usize),
+    Upgrade,
+    Audit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cli {
+    Do(Walk),
+    Stop { wait: bool },
+}
+
+pub fn on_cli(w: Walk, early: bool, sends: bool) -> Cli {
+    match w {
+        Walk::Stop => Cli::Stop { wait: false },
+        Walk::Estimate(_) | Walk::Send(_) if early => Cli::Stop { wait: true },
+        Walk::Estimate(_) | Walk::Send(_) if !sends => Cli::Stop { wait: false },
+        other => Cli::Do(other),
+    }
+}
+
+pub fn walk(s: &Seen) -> Walk {
+    if matches!(s.stage, Stage::Nothing | Stage::Done | Stage::Handed) {
+        return Walk::Stop;
+    }
+    if s.busy {
+        return Walk::Hold;
+    }
+    if s.failed {
+        return Walk::Stop;
+    }
+    if s.out {
+        return Walk::Hold;
+    }
+    if s.sendable > 0 {
+        return if s.priced { Walk::Send(s.sendable) } else { Walk::Estimate(s.sendable) };
+    }
+    match &s.stage {
+        Stage::Anchor { .. } | Stage::Close | Stage::Genesis => Walk::Upgrade,
+        Stage::Closing { .. } | Stage::Continuing { .. } if !s.queued => Walk::Upgrade,
+        Stage::Closing { .. } | Stage::Continuing { .. } => Walk::Audit,
+        Stage::Nothing | Stage::Done | Stage::Handed => Walk::Stop,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,8 +238,8 @@ mod tests {
     #[test]
     fn what_an_upgrade_still_sends_is_its_stages_own() {
         let id = || "0xab".to_string();
-        let count = |s: &Stage, leg: Option<Leg>| sends_from(s, 2, leg).iter().map(|(_, n)| n).sum::<usize>();
-        assert_eq!(sends_from(&Stage::Anchor { owed: 4 }, 2, None), [(4, 1), (1, 2), (1, 1)]);
+        let count = |s: &Stage, leg: Option<Leg>| sends_from(s, &[7, 9], 9, leg).len();
+        assert_eq!(sends_from(&Stage::Anchor { owed: 4 }, &[7, 9], 9, None), [(4, 9), (1, 7), (1, 9), (1, 9)], "the succession on each chain, its fee by that chain");
         assert_eq!(count(&Stage::Anchor { owed: 4 }, None), 4);
         assert_eq!(count(&Stage::Close, None), 3);
         assert_eq!(count(&Stage::Closing { id: id() }, Some(Leg::Unsent)), 3, "the closing succession not sent: it and the genesis");
@@ -252,5 +313,34 @@ mod tests {
         let mut recorded = empty.clone();
         recorded.anchored.push((id.clone(), 7));
         assert_eq!(stage(&items, None, Some(&me), &recorded), Stage::Close);
+    }
+
+    #[test]
+    fn the_next_step_of_an_upgrade_is_read_in_one_place() {
+        let id = || "0xab".to_string();
+        let seen = |stage: Stage| Seen { stage, busy: false, failed: false, out: false, sendable: 0, priced: false, queued: false };
+        for s in [Stage::Nothing, Stage::Done, Stage::Handed] {
+            assert_eq!(walk(&seen(s.clone())), Walk::Stop, "{s:?}: nothing more to do");
+        }
+        assert_eq!(walk(&Seen { busy: true, failed: true, ..seen(Stage::Close) }), Walk::Hold, "a task in flight is waited on before a failure is read");
+        assert_eq!(walk(&Seen { failed: true, ..seen(Stage::Close) }), Walk::Stop, "a step that failed stops the walk");
+        assert_eq!(walk(&Seen { out: true, sendable: 2, ..seen(Stage::Close) }), Walk::Hold, "a send in flight is waited on");
+        assert_eq!(walk(&Seen { sendable: 2, ..seen(Stage::Close) }), Walk::Estimate(2), "a fee first");
+        assert_eq!(walk(&Seen { sendable: 2, priced: true, ..seen(Stage::Close) }), Walk::Send(2), "then the send");
+        for s in [Stage::Anchor { owed: 3 }, Stage::Close, Stage::Genesis] {
+            assert_eq!(walk(&seen(s.clone())), Walk::Upgrade, "{s:?}: the stage's own step");
+        }
+        assert_eq!(walk(&seen(Stage::Closing { id: id() })), Walk::Upgrade, "the closing succession not queued: queue it again");
+        assert_eq!(walk(&Seen { queued: true, ..seen(Stage::Continuing { id: id() }) }), Walk::Audit, "queued and out: read the chain");
+    }
+
+    #[test]
+    fn on_the_command_line_too_early_is_a_wait_and_queue_only_a_stop() {
+        assert_eq!(on_cli(Walk::Send(2), true, true), Cli::Stop { wait: true }, "too early: wait, not a failure");
+        assert_eq!(on_cli(Walk::Estimate(2), true, true), Cli::Stop { wait: true });
+        assert_eq!(on_cli(Walk::Send(2), false, false), Cli::Stop { wait: false }, "queue only: stop where it is");
+        assert_eq!(on_cli(Walk::Send(2), false, true), Cli::Do(Walk::Send(2)), "sending: send");
+        assert_eq!(on_cli(Walk::Upgrade, true, false), Cli::Do(Walk::Upgrade), "writing the next entry waits on nothing");
+        assert_eq!(on_cli(Walk::Stop, false, true), Cli::Stop { wait: false });
     }
 }

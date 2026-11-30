@@ -71,12 +71,27 @@ struct Unlocked {
     names: NameKey,
 }
 
-fn unlock(now: u64) -> Result<Unlocked, Trouble> {
+fn unlock(now: u64, open: &mut dyn FnMut(u64, Option<&str>)) {
+    let pass = std::env::var_os(zikaron_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
+    open(now, pass.as_deref());
+    drop(pass);
+}
+
+pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result<T, Trouble>) -> Result<T, Trouble> {
+    let mut open = Some(open);
+    let mut got = None;
+    unlock(now, &mut |now, pass| {
+        if let Some(o) = open.take() {
+            got = Some(o(now, pass));
+        }
+    });
+    got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
+}
+
+fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
     let machine = zikaron_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
     let account = zikaron_seal::credential::find(&machine)?;
-    let pass = std::env::var_os(zikaron_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
-    let mk = zikaron_seal::credential::open(&machine, &account, now, pass.as_deref())?;
-    drop(pass);
+    let mk = by_credential(now, |now, pass| zikaron_seal::credential::open(&machine, &account, now, pass))?;
     let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
     keybox::hold_master(&mk);
     let vault = Vault::new(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
@@ -104,7 +119,7 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     crate::seam();
     let ledger_dir = PathBuf::from(ledger);
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlock(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
     let lock = take_lock(&home, &machine)?;
     if let Some(u) = zikaron_os::user_home() {
         let _ = zikaron_os::machine::settle_pointer(&u, &machine);
@@ -198,7 +213,7 @@ pub struct Reading {
 pub fn read(ledger: &str, now: u64) -> Result<Reading, Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, local, names, .. } = unlock(now)?;
+    let Unlocked { machine, account, local, names, .. } = unlocked(now)?;
     this_machines(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let items = zikaron_seal::ledger::Ledger::open(Path::new(ledger))?.pile(&keys(&local, &names, &label.number))?.items;
@@ -238,7 +253,7 @@ fn key_in(vault: &Vault, account: &str, author: &str) -> Result<Option<[u8; 32]>
 pub fn identity_keys(ledger: &str, now: u64) -> Result<(Vec<[u8; 32]>, Option<Trouble>), Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlock(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
     this_machines(&home, &machine)?;
     let book = register_of(&machine, &account, &local, &names)?;
     let (mut keys, mut passed) = (Vec::new(), None);
@@ -280,32 +295,46 @@ fn sealed_at(local: &LocalKey, names: &NameKey, dir: &Path, rel: &str, doc: Doc,
 }
 
 fn hold_rest_keys(g: &zikaron_seal::ground::Ground, read: impl FnOnce() -> Result<zikaron_seal::machine::Cli, Trouble>) -> Result<(), Trouble> {
-    if !g.rest_asked().is_empty() {
+    if g.all().iter().any(|c| !g.rest_asked(c.chain_id).is_empty()) {
         zikaron_anchor::rest::hold_keys(read()?.rest_keys.0);
     }
     Ok(())
 }
 
-fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str) -> Result<zikaron_seal::ground::Ground, Trouble> {
+fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str, machine: &Path) -> Result<zikaron_seal::ground::Ground, Trouble> {
     let rel = format!("{}/{}", env::SETTINGS_DIR, zikaron_seal::ground::SETTINGS_FILE);
     match sealed_at(local, names, home, &rel, Doc::Settings, Owner::Home(number.to_string()))? {
         None => Ok(zikaron_seal::ground::Ground::default()),
         Some(plain) => {
             let v = zikaron::json::parse(&plain).map_err(|t| Trouble::new(Code::SettingsShape, format!("{rel}: {t:?}")))?;
-            let g = zikaron_seal::ground::of_settings(&v);
+            let rows = if zikaron_seal::ground::has_chains(&v) { Vec::new() } else { zikaron_seal::readnets::read(machine).unwrap_or_default() };
+            let g = zikaron_seal::ground::of_settings_on(&v, &rows);
             zikaron_anchor::action::take_asks_cap(g.log_asks.unwrap_or(zikaron_anchor::action::ASKS_DEFAULT));
             Ok(g)
         }
     }
 }
 
+fn queue_at(local: &LocalKey, names: &NameKey, home: &Path, number: &str, chain: u64) -> Result<zikaron_seal::queue::Queue, Trouble> {
+    use zikaron_seal::queue::{Queue, FILE};
+    let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
+    match sealed_at(local, names, home, &rel, Doc::Queue, Owner::Home(number.to_string()))? {
+        Some(plain) => Queue::parse(&plain, chain).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
+        None => Ok(Queue { chain, ..Queue::default() }),
+    }
+}
+
 impl Reading {
+    pub fn read_queue(&self) -> Result<zikaron_seal::queue::Queue, Trouble> {
+        queue_at(&self.local, &self.names, &self.home, &self.number, self.ground()?.chain_id().unwrap_or(0))
+    }
+
     fn sealed(&self, dir: &Path, rel: &str, doc: Doc, owner: Owner) -> Result<Option<Vec<u8>>, Trouble> {
         sealed_at(&self.local, &self.names, dir, rel, doc, owner)
     }
 
     pub fn ground(&self) -> Result<zikaron_seal::ground::Ground, Trouble> {
-        let g = ground_of(&self.local, &self.names, &self.home, &self.number)?;
+        let g = ground_of(&self.local, &self.names, &self.home, &self.number, &self.machine)?;
         hold_rest_keys(&g, || self.machine_settings())?;
         Ok(g)
     }
@@ -373,10 +402,6 @@ impl Reading {
         let seats: Vec<([u8; 20], [u8; 20])> = book.lines.iter().flat_map(|l| env::SEATS.iter().filter_map(move |seat| Some((l.address(seat)?, l.office(seat)?.current)))).collect();
         let kept = kept_ledgers_at(&self.local, &self.names, &self.home, &self.number)?;
         Ok(zikaron_send::recipient::held(root, &seats, &kept))
-    }
-
-    pub fn read_networks(&self) -> Result<Vec<zikaron_seal::readnets::Row>, Trouble> {
-        zikaron_seal::readnets::read(&self.machine)
     }
 
     pub fn held(&self) -> Result<Vec<Vec<u8>>, Trouble> {
@@ -482,12 +507,7 @@ impl Opened {
     }
 
     pub fn read_queue(&self) -> Result<zikaron_seal::queue::Queue, Trouble> {
-        use zikaron_seal::queue::{Queue, FILE};
-        let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
-        match sealed_at(&self.local, &self.names, &self.home, &rel, Doc::Queue, Owner::Home(self.number.clone()))? {
-            Some(plain) => Queue::parse(&plain, self.ground()?.chain_id.unwrap_or(0)).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
-            None => Ok(Queue { chain: self.ground()?.chain_id.unwrap_or(0), ..Queue::default() }),
-        }
+        queue_at(&self.local, &self.names, &self.home, &self.number, self.ground()?.chain_id().unwrap_or(0))
     }
 
     pub fn write_queue(&self, q: &zikaron_seal::queue::Queue) -> Result<(), Trouble> {
@@ -522,7 +542,7 @@ impl Opened {
     }
 
     pub fn ground(&self) -> Result<zikaron_seal::ground::Ground, Trouble> {
-        let g = ground_of(&self.local, &self.names, &self.home, &self.number)?;
+        let g = ground_of(&self.local, &self.names, &self.home, &self.number, &self.machine)?;
         hold_rest_keys(&g, || self.machine_settings())?;
         Ok(g)
     }

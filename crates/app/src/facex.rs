@@ -46,10 +46,10 @@ fn state_of(r: Result<Built, NotRead>) -> State {
     }
 }
 
-pub fn own(eps: &[crate::chainx::Endpoint], chains: &[(u64, crate::key::Address, u64)], items: &[Vec<u8>]) -> State {
+pub fn own(eps: &[crate::chainx::Endpoint], chains: &[(u64, crate::key::Address, u64, zikaron_anchor::revoke::Sites)], items: &[Vec<u8>]) -> State {
     crate::trace::mark(crate::feature::Feature::H2);
     let Some(root) = zikaron_glue::book::root_of(items).ok().and_then(|r| crate::key::Address::parse(&r)) else { return State::NotRead(Missing::NoRoot) };
-    let lanes: Vec<Lane> = chains.iter().map(|(chain, registry, from_block)| Lane { chain: *chain, registry: registry.0, from_block: *from_block }).collect();
+    let lanes: Vec<Lane> = chains.iter().map(|(chain, registry, from_block, sites)| Lane { chain: *chain, registry: registry.0, from_block: *from_block, sites: *sites }).collect();
     state_of(crate::chainx::face_input(eps, &root.0, &lanes, items, &crate::sendx::Local))
 }
 
@@ -66,8 +66,9 @@ pub fn other(
 }
 
 fn other_lanes(eps: &[crate::chainx::Endpoint], ground: &crate::auditx::Ground, nets: &[crate::readnets::Net], missed: &[crate::widex::Missed]) -> (Vec<crate::chainx::Endpoint>, Vec<Lane>) {
-    let mut lanes = vec![Lane { chain: ground.chain, registry: ground.registry.0, from_block: ground.from_block }];
-    lanes.extend(nets.iter().map(|n| Lane { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block }));
+    let mut lanes = vec![Lane { chain: ground.chain, registry: ground.registry.0, from_block: ground.from_block, sites: ground.sites }];
+    lanes.extend(ground.earlier.iter().filter(|w| w.chain != ground.chain).map(|w| Lane { chain: w.chain, registry: w.registry.0, from_block: w.from_block, sites: w.sites }));
+    lanes.extend(nets.iter().map(|n| Lane { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, sites: n.sites }));
     lanes.retain(|l| !missed.iter().any(|m| m.chain_id == l.chain && m.registry.0 == l.registry));
     (crate::readnets::all_endpoints(eps, nets), lanes)
 }
@@ -178,7 +179,7 @@ pub fn other_of(table: Option<&zikaron_glue::face::Table>, items: &[Vec<u8>], ro
     mine.reroot_of.and_then(|o| with(Side::New, o))
 }
 
-pub fn pair_read(eps: &[crate::chainx::Endpoint], chains: &[(u64, crate::key::Address, u64)], side: Side, other: crate::key::Address, other_id: Option<String>) -> Pair {
+pub fn pair_read(eps: &[crate::chainx::Endpoint], chains: &[(u64, crate::key::Address, u64, zikaron_anchor::revoke::Sites)], side: Side, other: crate::key::Address, other_id: Option<String>) -> Pair {
     let home = other_id.as_deref().and_then(|_| {
         let reg = crate::register::view().ok()?;
         let row = reg.rows.iter().find(|r| r.address(crate::roles::Role::Author) == Some(other))?;
@@ -188,17 +189,17 @@ pub fn pair_read(eps: &[crate::chainx::Endpoint], chains: &[(u64, crate::key::Ad
     let (lanes, nodes, other_chain): (Vec<Lane>, Vec<crate::chainx::Endpoint>, Option<u64>) = match &home {
         Some(s) => {
             let mut lanes: Vec<Lane> = Vec::new();
-            if let (Some(c), Some(r)) = (s.chain_id, s.registry) {
-                lanes.push(Lane { chain: c, registry: r.0, from_block: s.from_block });
+            if let (Some(c), Some(r)) = (s.chain_id(), s.registry()) {
+                lanes.push(Lane { chain: c, registry: r.0, from_block: s.from_block(), sites: s.sites(c) });
             }
-            for e in &s.earlier {
+            for e in &s.earlier() {
                 if !lanes.iter().any(|l| l.chain == e.chain_id) {
-                    lanes.push(Lane { chain: e.chain_id, registry: e.registry, from_block: e.from_block });
+                    lanes.push(Lane { chain: e.chain_id, registry: e.registry, from_block: e.from_block, sites: s.sites(e.chain_id) });
                 }
             }
-            (lanes, crate::chainx::nodes_of(s), s.chain_id)
+            (lanes, crate::chainx::nodes_of(s), s.chain_id())
         }
-        None => (chains.iter().map(|(chain, registry, from_block)| Lane { chain: *chain, registry: registry.0, from_block: *from_block }).collect(), eps.to_vec(), None),
+        None => (chains.iter().map(|(chain, registry, from_block, sites)| Lane { chain: *chain, registry: registry.0, from_block: *from_block, sites: *sites }).collect(), eps.to_vec(), None),
     };
     let state = if lanes.is_empty() { State::NotRead(Missing::NoChain(Vec::new())) } else { state_of(crate::chainx::face_input(&nodes, &other.0, &lanes, &[], &crate::sendx::Local)) };
     Pair { side, other, other_id, other_chain, state }
@@ -245,7 +246,7 @@ mod tests {
     #[test]
     fn no_root_and_no_chain_read_are_no_table_said_by_name() {
         assert_eq!(own(&[], &[], &[]), State::NotRead(Missing::NoRoot));
-        let st = state_of(crate::chainx::face_input(&[], &[0x11; 20], &[Lane { chain: 31_337, registry: [0x22; 20], from_block: 0 }], &[], &crate::sendx::Local));
+        let st = state_of(crate::chainx::face_input(&[], &[0x11; 20], &[Lane { chain: 31_337, registry: [0x22; 20], from_block: 0, sites: zikaron_anchor::revoke::Sites::table(31_337) }], &[], &crate::sendx::Local));
         assert_eq!(st, State::NotRead(Missing::NoChain(vec![(31_337, Left::NoBook)])));
         assert_eq!(missing_said(&Missing::NoRoot), crate::lang::t(crate::lang::Key::FaceNoRoot));
         assert_eq!(left_said(&Left::NoBook), crate::lang::t(crate::lang::Key::FaceLeftNoBook));

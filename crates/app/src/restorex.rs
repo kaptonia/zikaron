@@ -51,7 +51,7 @@ pub struct On {
 
 impl On {
     pub fn of(s: &crate::settings::Settings) -> Option<On> {
-        Some(On { chain: s.chain_id?, registry: s.registry?.0 })
+        Some(On { chain: s.chain_id()?, registry: s.registry()?.0 })
     }
 
     pub fn asked(ask: &crate::exitgate::Ask) -> On {

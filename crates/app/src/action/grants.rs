@@ -34,7 +34,7 @@ pub(super) fn queue_entry(shell: &mut Shell, id: &str) -> Result<(String, Enqueu
     if shell.queue.has(&id) {
         return Ok((id, Enqueued { queued: shell.queue.len(), next: Next::Held }));
     }
-    let n = queue_it(shell, &id);
+    let n = super::ledger::queue_said(shell, &id)?;
     Ok((id, n))
 }
 

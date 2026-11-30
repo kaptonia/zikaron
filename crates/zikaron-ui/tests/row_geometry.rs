@@ -527,3 +527,27 @@ fn what_follows_a_small_or_a_joined_field_starts_outside_its_box() {
     }
     assert!(inside.is_empty(), "{inside:#?}");
 }
+
+#[test]
+fn a_file_row_in_a_narrow_form_says_its_whole_head_and_cuts_the_file_name() {
+    let ctx = dressed();
+    let head = "备份文件";
+    let name = "zikaron-machine-backup-2026-11-29T08-15-42Z-a1b2c3d4.zkbackup";
+    let mut out = None;
+    for _ in 0..2 {
+        out = Some(frame(&ctx, Vec::new(), |ui| {
+            ui.allocate_ui(egui::vec2(360.0, 200.0), |ui| {
+                ui.set_max_width(360.0);
+                card::form(ui, |ui, f| f.file(ui, head, name, name, "未选"));
+            });
+        }));
+    }
+    let mut texts: Vec<String> = Vec::new();
+    for s in out.expect("drawn").shapes {
+        if let egui::epaint::Shape::Text(t) = s.shape {
+            texts.push(t.galley.text().to_string());
+        }
+    }
+    assert!(texts.iter().any(|x| x == head), "the head is whole: {texts:?}");
+    assert!(texts.iter().any(|x| x != name && x.starts_with("zikaron-machine")), "the file name is the one cut: {texts:?}");
+}

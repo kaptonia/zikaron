@@ -24,7 +24,7 @@ fn given_chains(a: &Args) -> Chains {
         let Some((row, registry)) = zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == c).and_then(|r| Some((r, zikaron_seal::identities::address(r.registry)?))) else {
             out::misuse(Reason::Args, out::Subject::flag("endpoint"), Said::ChainNotDeployed);
         };
-        lanes.push(Lane { chain: c, registry, from_block: row.from_block });
+        lanes.push(Lane { chain: c, registry, from_block: row.from_block, sites: zikaron_anchor::revoke::Sites::table(c) });
     }
     let eps = specs.iter().map(|(c, u)| Endpoint::at(*c, NodeAddr::new(u.as_str()))).collect();
     verbs::proxy_from(a);
@@ -43,9 +43,9 @@ fn home_chains(a: &Args, ground: &zikaron_seal::ground::Ground, cli: Result<zika
         zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     }
     let mut lanes = Vec::new();
-    if let (Some(chain), Some(registry)) = (ground.chain_id, ground.registry) {
-        lanes.push(Lane { chain, registry, from_block: ground.from_block });
-        lanes.extend(ground.other_chains().into_iter().filter(|c| *c != chain).filter_map(|c| ground.window_of(c).map(|(registry, from_block)| Lane { chain: c, registry, from_block })));
+    if let (Some(chain), Some(registry)) = (ground.chain_id(), ground.registry()) {
+        lanes.push(Lane { chain, registry, from_block: ground.from_block(), sites: zikaron_send::sites::of(ground, chain) });
+        lanes.extend(ground.other_chains().into_iter().filter(|c| *c != chain).filter_map(|c| ground.window_of(c).map(|(registry, from_block)| Lane { chain: c, registry, from_block, sites: zikaron_send::sites::of(ground, c) })));
     }
     let eps = lanes.iter().flat_map(|l| crate::sealedsend::nodes_of(ground, l.chain)).collect();
     Ok(Chains { lanes, eps })
@@ -54,9 +54,9 @@ fn home_chains(a: &Args, ground: &zikaron_seal::ground::Ground, cli: Result<zika
 pub(crate) fn sealed_here(home: &crate::sealed::Opened, ground: &zikaron_seal::ground::Ground) -> Option<Answer> {
     let root = root_of(&home.items)?;
     let mut lanes = Vec::new();
-    if let (Some(chain), Some(registry)) = (ground.chain_id, ground.registry) {
-        lanes.push(Lane { chain, registry, from_block: ground.from_block });
-        lanes.extend(ground.other_chains().into_iter().filter(|c| *c != chain).filter_map(|c| ground.window_of(c).map(|(registry, from_block)| Lane { chain: c, registry, from_block })));
+    if let (Some(chain), Some(registry)) = (ground.chain_id(), ground.registry()) {
+        lanes.push(Lane { chain, registry, from_block: ground.from_block(), sites: zikaron_send::sites::of(ground, chain) });
+        lanes.extend(ground.other_chains().into_iter().filter(|c| *c != chain).filter_map(|c| ground.window_of(c).map(|(registry, from_block)| Lane { chain: c, registry, from_block, sites: zikaron_send::sites::of(ground, c) })));
     }
     let eps: Vec<Endpoint> = lanes.iter().flat_map(|l| crate::sealedsend::nodes_of(ground, l.chain)).collect();
     let b = zikaron_send::face::input(&eps, &root, &lanes, &home.items, &home.checked()).ok()?;
@@ -234,15 +234,16 @@ pub(crate) fn joined_answer(joined: bool, read_to: &[(String, u64, Vec<String>)]
     out::affirmed(vec![(Key::Joined, Value::Bool(joined)), (Key::ReadTo, Value::Arr(read_to.iter().map(one).collect()))])
 }
 
-fn gated(w: &Write, items: Vec<Vec<u8>>, table: Result<zikaron_glue::face::Table, String>, key: &[u8; 20], chains: &Chains, sent: Vec<String>) -> Result<Value, Answer> {
-    let r = gate::ready(items, table, &zikaron::hexfmt::encode(key)).map_err(barred)?.with_sent(sent);
+fn gated(w: &Write, items: Vec<Vec<u8>>, table: Result<zikaron_glue::face::Table, String>, key: &[u8; 20], chains: &Chains, (sent, queued): (Vec<String>, Vec<String>)) -> Result<Value, Answer> {
+    let r = gate::ready(items, table, &zikaron::hexfmt::encode(key)).map_err(barred)?.with_sent(sent).with_queued(queued);
     match w {
         Write::Home(chain) => {
             let basis: Vec<u64> = chains.lanes.iter().map(|l| l.chain).collect();
             let body = r.opening(*chain, &basis).map_err(barred)?;
             let root: [u8; 20] = zikaron::hexfmt::decode(r.writer.root()).and_then(|b| b.try_into().ok()).unwrap_or([0; 20]);
             let eps: Vec<Endpoint> = chains.eps.iter().filter(|e| e.chain == *chain).cloned().collect();
-            zikaron_send::book::seated(&eps, *chain, &root, key, &gate::lineage_of(&r.items)).map_err(|t| crate::named::of_trouble(Own::Face, &t, ""))?;
+            let book = chains.lanes.iter().find(|l| l.chain == *chain).map_or_else(|| zikaron_anchor::revoke::Sites::table(*chain), |l| l.sites).book;
+            zikaron_send::book::seated(&eps, *chain, book, &root, key, &gate::lineage_of(&r.items)).map_err(|t| crate::named::of_trouble(Own::Face, &t, ""))?;
             Ok(body)
         }
         Write::Account { platform, handle, note } => r.account(platform, handle, note).map_err(barred),
@@ -268,7 +269,7 @@ fn folder_sent(chains: &Chains, items: &[Vec<u8>], table: &Result<zikaron_glue::
     }
     let (Some(lane), Some(hash)) = (chains.lanes.iter().find(|l| l.chain == chain), zikaron::hexfmt::decode(&entry).and_then(|b| <[u8; 32]>::try_from(b).ok())) else { return Vec::new() };
     let urls: Vec<NodeAddr> = chains.eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
-    match zikaron_send::batch::on_chain(&urls, chain, &lane.registry, signer, &[hash], lane.from_block, &gate::lineage_of(items)) {
+    match zikaron_send::batch::on_chain(&urls, chain, &lane.registry, lane.sites, signer, &[hash], lane.from_block, &gate::lineage_of(items)) {
         Err(t) if t.code == zikaron_send::Code::OnChain => vec![entry],
         _ => Vec::new(),
     }
@@ -301,11 +302,11 @@ fn face_write(a: &Args, w: Write) -> Answer {
         };
         let table = table_for(&chains, &home.items, &home.checked());
         let key = zikaron::cryptox::address_of_privkey(&home.key).unwrap_or([0; 20]);
-        let sent = match home.read_queue() {
-            Ok(q) => q.sent_ids(),
+        let way = match home.read_queue() {
+            Ok(q) => (q.sent_ids(), q.items.iter().map(|x| x.id.clone()).collect()),
             Err(t) => return crate::sealed::refused(&t),
         };
-        let body = match gated(&w, home.items.clone(), table, &key, &chains, sent) {
+        let body = match gated(&w, home.items.clone(), table, &key, &chains, way) {
             Ok(b) => b,
             Err(answer) => return answer,
         };
@@ -334,7 +335,7 @@ fn face_write(a: &Args, w: Write) -> Answer {
     let table = table_for(&chains, &items, facts);
     let signer = zikaron::cryptox::address_of_privkey(&key).unwrap_or([0; 20]);
     let sent = folder_sent(&chains, &items, &table, &signer);
-    let body = match gated(&w, items.clone(), table, &signer, &chains, sent) {
+    let body = match gated(&w, items.clone(), table, &signer, &chains, (sent, Vec::new())) {
         Ok(b) => b,
         Err(answer) => return answer,
     };

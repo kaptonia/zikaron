@@ -296,7 +296,7 @@ fn scanned(node: &mut Node, offered: Option<Vec<AnchorProof>>) -> (Vec<u8>, Stri
         crate::ahead::offer(p);
     }
     let b = basis(&node.world);
-    let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, node)];
+    let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, node)];
     let (s, _, seen) = crate::scan::run_knowing(&b, &mut eps, &crate::scan::Known::default()).expect("scanned").expect("a basis");
     (zikaron::json::canon_bytes(&crate::scan::fragment(&s)), format!("{seen:?}"), crate::ahead::tally())
 }
@@ -350,7 +350,7 @@ fn the_seats_proofs_are_read_only_as_a_scan_tests_an_anchor() {
     {
         let _action = crate::action::open(None);
         offer(Some(wd.proof()));
-        let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut node)];
+        let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut node)];
         let none = crate::scan::Pick::only(|_| false);
         let (s, _, _, _) = crate::scan::run_picked(&b, &mut eps, &crate::scan::Known::default(), &[], &none).expect("scanned").expect("a basis");
         assert_eq!(s.candidates.len(), 1, "the anchor left untested");
@@ -360,7 +360,7 @@ fn the_seats_proofs_are_read_only_as_a_scan_tests_an_anchor() {
         let _action = crate::action::open(None);
         offer(Some(wd.proof()));
         offer(None);
-        let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut node)];
+        let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut node)];
         let (_, _, seen) = crate::scan::run_knowing(&b, &mut eps, &crate::scan::Known::default()).expect("scanned").expect("a basis");
         assert_eq!(crate::ahead::tally().loads, 1, "the one document that holds it read");
         assert_eq!(crate::ahead::tally().used, 1);
@@ -371,7 +371,7 @@ fn the_seats_proofs_are_read_only_as_a_scan_tests_an_anchor() {
     let known = crate::scan::Known(seen.into_iter().collect(), Default::default());
     let _action = crate::action::open(None);
     offer(Some(wd.proof()));
-    let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut node)];
+    let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut node)];
     let _ = crate::scan::run_knowing(&b, &mut eps, &known).expect("scanned").expect("a basis");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "a warm read reads none");
     assert_eq!(crate::ahead::tally().loads, 0);
@@ -390,7 +390,7 @@ fn an_anchor_read_from_proofs_is_marked_proved_and_one_read_of_a_nodes_word_is_n
         node.proofs = proofs;
         node.place = if proofs { "world" } else { "world-without-proofs" };
         let _action = crate::action::open(None);
-        let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut node)];
+        let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut node)];
         let (_, _, seen) = crate::scan::run_knowing(&b, &mut eps, &crate::scan::Known::default()).expect("scanned").expect("a basis");
         assert_eq!(seen.len(), 1, "the anchor read");
         assert_eq!(crate::ahead::fact_proved(&fact_key(&wd)), marked, "account proofs given: {proofs}");
@@ -405,13 +405,13 @@ fn an_anchor_held_proved_but_for_its_receipt_is_asked_its_receipt_alone() {
     let (anchors, facts, _) = scanned(&mut cold, None);
     let read = {
         let _action = crate::action::open(None);
-        let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut cold)];
+        let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut cold)];
         crate::scan::run_knowing(&b, &mut eps, &crate::scan::Known::default()).expect("scanned").expect("a basis").2
     };
     let known = crate::scan::Known(Default::default(), read.into_iter().collect());
     let mut node = Node::new(&wd);
     let _action = crate::action::open(None);
-    let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, &mut node)];
+    let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, &mut node)];
     let (s, _, seen) = crate::scan::run_knowing(&b, &mut eps, &known).expect("scanned").expect("a basis");
     assert_eq!((zikaron::json::canon_bytes(&crate::scan::fragment(&s)), format!("{seen:?}")), (anchors, facts), "read as read cold");
     assert_eq!(node.of(&["eth_getTransactionReceipt"]), 1, "its receipt, once");

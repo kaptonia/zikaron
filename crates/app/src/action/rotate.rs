@@ -247,8 +247,15 @@ fn read_left(eps: &[crate::chainx::Endpoint], basis: &[(u64, Address)], old: Add
 }
 
 #[allow(clippy::type_complexity)]
-fn read_after(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, root: Address, before: Address, office: Address, old: Option<(String, Address, Address)>, kept: &[(u64, crate::rotatex::Settled)], out: Option<u64>) -> Result<(Vec<crate::rotatex::Chain>, Option<crate::rotatex::LeftRead>, Vec<(String, u64, crate::rotatex::Settled)>, Option<crate::fault::Fault>), crate::fault::Fault> {
-    let chains = read_chains(eps.clone(), basis.clone(), root, before, office)?;
+type Books = Vec<(u64, Option<[u8; 20]>)>;
+
+fn book_of(books: &Books, chain: u64) -> Option<[u8; 20]> {
+    books.iter().find(|(c, _)| *c == chain).and_then(|(_, b)| *b)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_after(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, books: &Books, root: Address, before: Address, office: Address, old: Option<(String, Address, Address)>, kept: &[(u64, crate::rotatex::Settled)], out: Option<u64>) -> Result<(Vec<crate::rotatex::Chain>, Option<crate::rotatex::LeftRead>, Vec<(String, u64, crate::rotatex::Settled)>, Option<crate::fault::Fault>), crate::fault::Fault> {
+    let chains = read_chains(eps.clone(), basis.clone(), books, root, before, office)?;
     let Some((id, old, to)) = old else { return Ok((chains, None, Vec::new(), None)) };
     match read_left(&eps, &basis, old, to) {
         Ok(left) => {
@@ -355,13 +362,13 @@ fn owed_fault(n: usize) -> crate::fault::Fault {
     crate::fault::Fault::known(crate::fault::Known::RotateOwed, n.to_string())
 }
 
-fn read_chains(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, root: Address, before: Address, office: Address) -> Result<Vec<crate::rotatex::Chain>, crate::fault::Fault> {
+fn read_chains(eps: Vec<crate::chainx::Endpoint>, basis: Vec<(u64, Address)>, books: &Books, root: Address, before: Address, office: Address) -> Result<Vec<crate::rotatex::Chain>, crate::fault::Fault> {
     use crate::rotatex::{Book, Chain};
     crate::chainx::speak();
     let mut out = Vec::new();
     for (chain, _) in basis {
         let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-        let book = match zikaron_send::book::state(&mine, chain)? {
+        let book = match zikaron_send::book::state(&mine, chain, book_of(books, chain))? {
             zikaron_send::book::State::Off => Book::Off,
             zikaron_send::book::State::Wrong => Book::Wrong,
             zikaron_send::book::State::At(at) => {
@@ -418,6 +425,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
     let s = seat_now()?;
     let book_root = ledger_root(shell).unwrap_or(s.root);
     let basis: Vec<(u64, Address)> = shell.basis_chains().into_iter().map(|(c, r, _)| (c, r)).collect();
+    let books: Books = basis.iter().map(|(c, _)| (*c, shell.settings.sites(*c).book)).collect();
     let eps = shell.endpoints.clone();
     let before = crate::rotatex::holder(s.current, s.next, shell.rot_given, moved_to(shell, &s.current).as_ref());
     let spawn = |shell: &mut Shell, work: Box<dyn FnOnce() -> Result<Done, Fault> + Send>| -> Applied {
@@ -441,7 +449,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     kept.extend(fell.iter().cloned());
                     let id = old.as_ref().map(|(id, _, _)| id.clone()).unwrap_or_default();
                     let still = out.as_ref().filter(|_| fell.is_empty() && !gone).map(|(c, _, _)| *c);
-                    read_after(eps, basis, root, before, fund, old, &kept, still).map(|(chains, left, settled, unread)| {
+                    read_after(eps, basis, &books, root, before, fund, old, &kept, still).map(|(chains, left, settled, unread)| {
                         let settled = fell.into_iter().map(|(c, s)| (id.clone(), c, s)).chain(settled).collect();
                         let fresh = fresh_of(&eps_fund, &basis_fund, fund);
                         Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false }
@@ -471,7 +479,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         if seen.anchors > 0 {
                             return Err(crate::succeedx::taken(Fault::known(Known::AlreadyRooted, who.hex()), crate::lang::Key::FaultWhatGivenHasLedger));
                         }
-                        crate::succeedx::seated_in_book(&mine, chain, &who)?;
+                        crate::succeedx::seated_in_book(&mine, chain, book_of(&books, chain), &who)?;
                     }
                     Ok(Done::RotateVetted { to: who })
                 }),
@@ -520,7 +528,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 Stage::Unentered { chains } => return Err(unentered_fault(&chains)),
                 other => {
                     let (root, before) = (book_root, s.current);
-                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })));
+                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, &books, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })));
                     return Ok(Applied::Rotated { stage: other.as_str().to_string() });
                 }
             }
@@ -581,7 +589,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             let secret = signing_key(shell, crate::sign::Use::Anchor)?;
             let ask = crate::exitgate::ask_of(shell)?;
             let urls: Vec<crate::chainx::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
-            let book = zikaron_anchor::book::at(chain);
+            let book = book_of(&books, chain);
             let (call, says) = match (&step, s.next.or(shell.rot_given), book) {
                 (RotateStep::Declare { .. }, Some(next), Some(at)) => (zikaron_send::one::Call::book(chain, at, zikaron_anchor::book::Call::Declare, &next.0), crate::rotatex::Fell::Declared { next }),
                 (RotateStep::Accede { .. }, None, Some(at)) => (zikaron_send::one::Call::book(chain, at, zikaron_anchor::book::Call::Accede, &before.0), crate::rotatex::Fell::Acceded { current: s.current }),
@@ -599,7 +607,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 Box::new(move || {
                     crate::chainx::speak();
                     let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-                    if !call.data.is_empty() && zikaron_send::book::state(&mine, chain)? != zikaron_send::book::State::At(call.to) {
+                    if !call.data.is_empty() && zikaron_send::book::state(&mine, chain, book)? != zikaron_send::book::State::At(call.to) {
                         return Err(Fault::known(Known::BookCode, chain.to_string()));
                     }
                     let from = zikaron_send::one::PlainSigner::from(&secret).ok_or_else(|| Fault::known(Known::KeyMalformed, String::new()))?;
@@ -607,7 +615,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     let limit = fees.gas_limit;
                     let pass = crate::exitgate::pass(&ask)?;
                     let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &call, &secret, fees, wait)?;
-                    let read = read_after(eps, basis, root, before, fund, old, &kept, None);
+                    let read = read_after(eps, basis, &books, root, before, fund, old, &kept, None);
                     let (left, settled, left_unread) = match &read {
                         Ok((_, l, s, u)) => (l.clone(), s.clone(), u.clone()),
                         Err(_) => (None, Vec::new(), None),
@@ -665,7 +673,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         Ok(fees) => fees,
                         Err(need) => {
                             let unread = Fault::known(Known::InsufficientFunds, crate::action::funds_tail_of(need, held, &old));
-                            let (chains, left, settled, _) = read_after(eps, basis, root, before, fund, Some((id, old, to)), &kept, None)?;
+                            let (chains, left, settled, _) = read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None)?;
                             return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false });
                         }
                     };
@@ -678,7 +686,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     }
                     let mut kept = kept;
                     kept.extend(settled.iter().map(|(_, c, s)| (*c, s.clone())));
-                    match read_after(eps, basis, root, before, fund, Some((id, old, to)), &kept, None) {
+                    match read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None) {
                         Ok((chains, left, more, unread)) => {
                             settled.extend(more);
                             Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false })
@@ -774,7 +782,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
         RotateStep::Enroll { chain } => {
             let current = signing_key(shell, crate::sign::Use::Anchor)?;
             let root_key = crate::key::load(Some(&crate::places::key_slot(&book_root)))?.ok_or_else(|| Fault::known(Known::RootKeyAbsent, book_root.hex()))?;
-            let at = zikaron_anchor::book::at(chain).ok_or_else(|| Fault::known(Known::BookCode, chain.to_string()))?;
+            let at = book_of(&books, chain).ok_or_else(|| Fault::known(Known::BookCode, chain.to_string()))?;
             let ask = crate::exitgate::ask_of(shell)?;
             let urls: Vec<crate::chainx::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
             let (root, office) = (book_root, s.current);
@@ -785,7 +793,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     use zikaron_anchor::book::Call as B;
                     crate::chainx::speak();
                     let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-                    if zikaron_send::book::state(&mine, chain)? != zikaron_send::book::State::At(at) {
+                    if zikaron_send::book::state(&mine, chain, Some(at))? != zikaron_send::book::State::At(at) {
                         return Err(Fault::known(Known::BookCode, chain.to_string()));
                     }
                     let pass = crate::exitgate::pass(&ask)?;
@@ -822,7 +830,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         said.push(fell_said(&fell));
                     }
                     let basis_here: Vec<(u64, Address)> = basis.iter().filter(|(c, _)| *c == chain).copied().collect();
-                    read_chains(eps, basis_here, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })
+                    read_chains(eps, basis_here, &books, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })
                 }),
             ))
         }

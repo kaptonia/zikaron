@@ -112,6 +112,23 @@ fn run(args: &[String]) -> Result<String, String> {
             };
             Ok(zikaron_pack::windows::encoded_flags(&root, &target_dir))
         }
+        Some("elf-needed") if args.len() > 1 => {
+            let mut said = Vec::new();
+            let mut over = Vec::new();
+            for f in &args[1..] {
+                let program = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let b = read(f)?;
+                let all = zikaron_pack::elf::needed(&b).map_err(|e| format!("{f}: {e}"))?;
+                let extra = zikaron_pack::elf::beyond(&program, &b).map_err(|e| format!("{f}: {e}"))?;
+                said.push(format!("{f}: {}", all.join(" ")));
+                over.extend(extra.into_iter().map(|x| format!("{f}: {x}")));
+            }
+            if over.is_empty() {
+                Ok(format!("elf-needed: {}", said.join("; ")))
+            } else {
+                Err(format!("elf-needed: libraries past the table:\n{}", over.join("\n")))
+            }
+        }
         Some("no-paths") if args.len() > 1 => {
             let cwd = std::env::current_dir().ok().map(|p| p.display().to_string());
             let needles = zikaron_pack::paths::needles(|k| std::env::var(k).ok(), cwd);
@@ -127,6 +144,6 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("no-paths: {} places carry this machine's paths:\n{}", hits.len(), hits.join("\n")))
             }
         }
-        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|windows|appimage-runtime|no-paths ...".into()),
+        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|windows|appimage-runtime|no-paths ...".into()),
     }
 }

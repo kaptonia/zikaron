@@ -217,19 +217,13 @@ fn landed(shell: &mut app::shell::Shell, kind: app::task::Kind) -> Vec<app::task
 fn on_chain(shell: &mut app::shell::Shell) {
     let nodes = std::env::var(NODE).expect("nodes");
     let specs = nodes.split(' ').map(|u| format!("{CHAIN}={u}")).collect::<Vec<_>>().join(" ");
+    let registry = app::key::Address::parse(&std::env::var(REGISTRY).expect("the registry")).expect("an address");
+    shell.commit_settings(|s| s.put_write(CHAIN, registry, 0, Vec::new())).expect("the writing chain");
     assert!(matches!(apply(shell, Action::SetEndpoints { specs }), Applied::Endpoints(2)));
     if shell.tasks.in_flight(app::task::Kind::Chain) {
         landed(shell, app::task::Kind::Chain);
     }
-    let registry = std::env::var(REGISTRY).expect("the registry");
-    match apply(shell, Action::SetBasis { chain: CHAIN.to_string(), registry, from_block: "0".into() }) {
-        Applied::Started(app::task::Kind::Basis) => {
-            landed(shell, app::task::Kind::Basis);
-        }
-        Applied::Basis { .. } => {}
-        other => panic!("the basis: {other:?} {:?}", shell.faults),
-    }
-    assert!(shell.settings.registry.is_some(), "the basis kept: {:?}", shell.faults);
+    assert!(shell.settings.registry().is_some(), "the basis kept: {:?}", shell.faults);
 }
 
 fn anchor_all(shell: &mut app::shell::Shell) {
@@ -250,7 +244,7 @@ fn answers_gas(a: Applied, shell: &app::shell::Shell) {
 
 fn export(shell: &mut app::shell::Shell, out: &Path) {
     let lacks = app::exitgate::ask_of(shell).and_then(|ask| app::exitgate::read(&ask)).map(|r| r.missing.join(",")).unwrap_or_else(|f| format!("unread {}", f.said()));
-    let asked = apply(shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "copied".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true });
+    let asked = apply(shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "copied".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true, since: String::new(), until: String::new(), leave_out: Vec::new() });
     let said = match asked {
         Applied::Started(app::task::Kind::Kit) => match landed(shell, app::task::Kind::Kit).pop().map(|o| o.result) {
             Some(Ok(_)) => "ok".to_string(),

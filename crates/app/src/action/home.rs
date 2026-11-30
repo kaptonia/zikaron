@@ -223,9 +223,12 @@ pub(super) fn opening(root: &str, pointer: bool, ask: &OpeningAsk) -> Result<Ope
     if mode.writable() && !old_data {
         writes = true;
         crate::home::sweep_temps(home.root());
-        let bare = read.settings.chain_id.is_none() && read.settings.registry.is_none() && read.settings.endpoints.is_empty();
+        if let Err(f) = settle_old_form(&home, &mut read) {
+            read.troubles.push(f);
+        }
+        let bare = read.settings.bare();
         match take_identity_network(&home, &mut read) {
-            Ok(()) => took_network = bare && read.settings.chain_id.is_some(),
+            Ok(()) => took_network = bare && read.settings.chain_id().is_some(),
             Err(f) => network_trouble = Some(f),
         }
         retook = retake_on_opening(&home, &mut read);
@@ -257,7 +260,7 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
     shell.tasks.forget(Kind::Held);
     let _ = list_held(shell);
     backfill_root(shell);
-    resume(shell);
+    let _ = resume(shell);
     mode
 }
 
@@ -278,15 +281,25 @@ fn retake_on_opening(home: &crate::home::Home, read: &mut crate::shell::Hydrated
     true
 }
 
+fn settle_old_form(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
+    if !read.settings.old_form {
+        return Ok(());
+    }
+    read.settings.write(home)?;
+    read.settings.old_form = false;
+    Ok(())
+}
+
 fn take_identity_network(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
     let s = &read.settings;
-    if s.chain_id.is_some() || s.registry.is_some() || !s.endpoints.is_empty() {
+    if !s.bare() {
         return Ok(());
     }
     let Some(reg) = crate::register::read()? else { return Ok(()) };
     let Some((row, _)) = crate::identity::owner_of(&reg, home.root()) else { return Ok(()) };
     let Some(n) = row.network_now() else { return Ok(()) };
     let mut next = read.settings.clone();
+    next.testing = matches!(&n, crate::deploy::Network::Known(d) if crate::deploy::is_test_row(d.name));
     network_into(&mut next, n);
     next.write(home)?;
     crate::chainx::forget_serving();

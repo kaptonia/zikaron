@@ -64,6 +64,17 @@ impl zikaron_send::End for Desk {
         f.worded(None, Some(crate::lang::Key::ExitRetryLater))
     }
 
+    fn unread_on(&self, chains: &[u64], f: Fault) -> Fault {
+        let f = self.unread(f);
+        if f.which() != Some(crate::fault::Known::Unreachable) || chains.is_empty() {
+            return f;
+        }
+        let settings = crate::settings::Settings::read(&self.home).ok();
+        let named = |c: u64| crate::readnets::chain_name(c, settings.as_ref().and_then(|s| s.chain(c)).and_then(|x| x.name.as_deref()));
+        let words = crate::lang::both_of(|| crate::lang::fill1(crate::lang::Key::RotUnread, &chains.iter().map(|c| named(*c)).collect::<Vec<_>>().join(crate::lang::t(crate::lang::Key::ListJoin))));
+        f.said_as(Some(words))
+    }
+
     fn mark(&self) -> Result<Option<crate::restorex::State>, Fault> {
         crate::restorex::read(&self.home)
     }
@@ -107,8 +118,8 @@ pub use zikaron_send::withdraw::standing;
 pub use zikaron_send::withdraw::{judged, Back};
 pub use zikaron_send::withdraw::unsettled;
 
-pub fn keep_noticed(eps: &[crate::chainx::Endpoint], pile: &[Vec<u8>]) -> usize {
-    let found = zikaron_send::withdraw::unrecorded(eps, pile, &record::noticed());
+pub fn keep_noticed(eps: &[crate::chainx::Endpoint], sites: &dyn Fn(u64) -> zikaron_anchor::revoke::Sites, pile: &[Vec<u8>]) -> usize {
+    let found = zikaron_send::withdraw::unrecorded(eps, sites, pile, &record::noticed());
     found.into_iter().filter(|n| record::add_noticed(n.clone()).unwrap_or(false)).count()
 }
 

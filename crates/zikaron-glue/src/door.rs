@@ -16,6 +16,10 @@ pub fn place(machine: &Path, home: &Path) -> PathBuf {
 }
 
 mod member {
+    pub const COMPANION: &str = "companion";
+    pub const WORK: &str = "work";
+    pub const FOUND: &str = "found";
+    pub const MISMATCHES: &str = "mismatches";
     pub const FORM: &str = "form";
     pub const VERB: &str = "verb";
     pub const HOME: &str = "home";
@@ -71,6 +75,7 @@ mod member {
     pub const JOINED: &str = "joined";
     pub const READ_TO: &str = "readTo";
     pub const ROOT_OF: &str = "root";
+    pub const ANSWER: &str = "answer";
 }
 
 pub use crate::doorrules::{desk_reason, Own, Rule, DESK, RETRACT_NOT_AUDITED, TIP_NOT_MOVED};
@@ -124,8 +129,8 @@ pub enum Reply {
     Unheard { tx: String, detail: String },
     Voided { tx: String },
     OnChain { names: Vec<String>, tx: String, block: u64 },
-    Kit { kit_id: String, path: String, entries: u64, files: u64, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String> },
-    Verified { kit_id: String, entries: u64, records: Vec<Record>, taken: Option<Taken>, unanswered: Vec<String> },
+    Kit { kit_id: String, path: String, entries: u64, files: u64, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, companion: Option<String> },
+    Verified { kit_id: String, entries: u64, records: Vec<Record>, taken: Option<Taken>, unanswered: Vec<String>, work: Option<WorkSeen> },
     KitRefused { verdict: String, subject: Option<String> },
     Queued { count: u64 },
     OnDesktop,
@@ -136,6 +141,9 @@ pub enum Reply {
     Cleaned { done: bool, removed: Vec<Cleared>, kept: Vec<Cleared> },
     Face { table: String, moment: u64, omitted: Vec<String> },
     Joined { joined: bool, read: Vec<ReadOf> },
+    Done { answer: String },
+    Unchecked { answer: String, unread: u64 },
+    Judged { answer: String, code: String, network: bool, zh: String, en: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +168,12 @@ pub struct Record {
     pub original: crate::recordcheck::Original,
     pub chain: crate::recordcheck::OnChain,
     pub deleted: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkSeen {
+    pub found: bool,
+    pub mismatches: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,6 +203,9 @@ mod kind {
     pub const GRANT_PACKAGE: &str = "grantPackage";
     pub const FACE: &str = "face";
     pub const JOINED: &str = "joined";
+    pub const DONE: &str = "done";
+    pub const UNCHECKED: &str = "unchecked";
+    pub const JUDGED: &str = "judged";
 }
 
 impl Reply {
@@ -241,7 +258,7 @@ impl Reply {
                 put(member::TX, s(tx));
                 put(member::BLOCK, Value::Int(*block));
             }
-            Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out } => {
+            Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out, companion } => {
                 put(member::REPLY, s(kind::KIT));
                 put(member::KIT_ID, s(kit_id));
                 put(member::PATH, s(path));
@@ -250,8 +267,11 @@ impl Reply {
                 put(member::DROPPED, Value::Arr(dropped.iter().map(|x| s(x)).collect()));
                 put(member::ORIGINALS, Value::Arr(originals.iter().map(|x| s(x)).collect()));
                 put(member::LEFT_OUT, Value::Arr(left_out.iter().map(|x| s(x)).collect()));
+                if let Some(c) = companion {
+                    put(member::COMPANION, s(c));
+                }
             }
-            Reply::Verified { kit_id, entries, records, taken, unanswered } => {
+            Reply::Verified { kit_id, entries, records, taken, unanswered, work } => {
                 put(member::REPLY, s(kind::VERIFIED));
                 put(member::KIT_ID, s(kit_id));
                 put(member::ENTRIES, Value::Int(*entries));
@@ -275,6 +295,9 @@ impl Reply {
                     put(member::TAKEN, Value::Obj(vec![(member::NAMES.to_string(), Value::Arr(t.names.iter().map(|x| s(x)).collect())), (member::PATH.to_string(), s(&t.path))]));
                 }
                 put(member::UNANSWERED, Value::Arr(unanswered.iter().map(|x| s(x)).collect()));
+                if let Some(w) = work {
+                    put(member::WORK, Value::Obj(vec![(member::FOUND.to_string(), Value::Bool(w.found)), (member::MISMATCHES.to_string(), Value::Arr(w.mismatches.iter().map(|x| s(x)).collect()))]));
+                }
             }
             Reply::KitRefused { verdict, subject } => {
                 put(member::REPLY, s(kind::KIT_REFUSED));
@@ -342,6 +365,23 @@ impl Reply {
                 };
                 put(member::READ_TO, Value::Arr(read.iter().map(one).collect()));
             }
+            Reply::Done { answer } => {
+                put(member::REPLY, s(kind::DONE));
+                put(member::ANSWER, s(answer));
+            }
+            Reply::Unchecked { answer, unread } => {
+                put(member::REPLY, s(kind::UNCHECKED));
+                put(member::ANSWER, s(answer));
+                put(member::COUNT, Value::Int(*unread));
+            }
+            Reply::Judged { answer, code, network, zh, en } => {
+                put(member::REPLY, s(kind::JUDGED));
+                put(member::ANSWER, s(answer));
+                put(member::CODE, s(code));
+                put(member::NETWORK, Value::Bool(*network));
+                put(member::ZH, s(zh));
+                put(member::EN, s(en));
+            }
             Reply::Cleaned { done, removed, kept } => {
                 let row = |c: &Cleared| {
                     let mut m = vec![(member::KIND.to_string(), s(&c.kind))];
@@ -401,6 +441,11 @@ impl Reply {
                 dropped: v.member(member::DROPPED)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
                 originals: v.member(member::ORIGINALS)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
                 left_out: v.member(member::LEFT_OUT)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?,
+                companion: match v.member(member::COMPANION) {
+                    None => None,
+                    Some(Value::Str(c)) => Some(c.clone()),
+                    Some(_) => return None,
+                },
             },
             kind::VERIFIED => {
                 let strs = |v: &Value| v.as_arr().and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>());
@@ -434,6 +479,16 @@ impl Reply {
                     records: v.member(member::RECORDS)?.as_arr()?.iter().map(record).collect::<Option<Vec<_>>>()?,
                     taken,
                     unanswered: strs(v.member(member::UNANSWERED)?)?,
+                    work: match v.member(member::WORK) {
+                        None => None,
+                        Some(w) => Some(WorkSeen {
+                            found: match w.member(member::FOUND)? {
+                                Value::Bool(b) => *b,
+                                _ => return None,
+                            },
+                            mismatches: strs(w.member(member::MISMATCHES)?)?,
+                        }),
+                    },
                 }
             }
             kind::KIT_REFUSED => Reply::KitRefused { verdict: s(member::VERDICT)?, subject: s(member::SUBJECT) },
@@ -465,6 +520,18 @@ impl Reply {
                 en: s(member::EN)?,
             },
             kind::CLOSED => Reply::Closed,
+            kind::DONE => Reply::Done { answer: s(member::ANSWER)? },
+            kind::UNCHECKED => Reply::Unchecked { answer: s(member::ANSWER)?, unread: n(member::COUNT)? },
+            kind::JUDGED => Reply::Judged {
+                answer: s(member::ANSWER)?,
+                code: s(member::CODE)?,
+                network: match v.member(member::NETWORK)? {
+                    Value::Bool(b) => *b,
+                    _ => return None,
+                },
+                zh: s(member::ZH)?,
+                en: s(member::EN)?,
+            },
             kind::GRANT_PACKAGE => {
                 let b = |k: &str| match v.member(k) {
                     Some(Value::Bool(x)) => Some(*x),
@@ -580,7 +647,8 @@ mod tests {
             Reply::Unheard { tx: "t".into(), detail: "no node".into() },
             Reply::Voided { tx: "t".into() },
             Reply::OnChain { names: vec!["h1".into(), "h2".into()], tx: "t".into(), block: 7 },
-            Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![".DS_Store".into()], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()] },
+            Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![".DS_Store".into()], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()], companion: None },
+            Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: Vec::new(), originals: Vec::new(), left_out: Vec::new(), companion: Some("/o-kit1.zkit".into()) },
             Reply::Verified {
                 kit_id: "k".into(),
                 entries: 3,
@@ -590,8 +658,9 @@ mod tests {
                 ],
                 taken: Some(Taken { path: "/t".into(), names: vec!["a 原件.pdf".into()] }),
                 unanswered: vec!["eth_getLogs · 节点 a 答:范围过宽".into()],
+                work: Some(WorkSeen { found: false, mismatches: vec!["0xe".into()] }),
             },
-            Reply::Verified { kit_id: "k".into(), entries: 0, records: Vec::new(), taken: None, unanswered: Vec::new() },
+            Reply::Verified { kit_id: "k".into(), entries: 0, records: Vec::new(), taken: None, unanswered: Vec::new(), work: None },
             Reply::KitRefused { verdict: "v1".into(), subject: Some("a".into()) },
             Reply::KitRefused { verdict: "v2".into(), subject: None },
             Reply::Queued { count: 4 },

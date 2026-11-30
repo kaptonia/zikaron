@@ -39,10 +39,19 @@ pub fn for_export<R: Room + ?Sized>(room: &R, senders: &[[u8; 20]], ground: &zik
             out.push(p);
             continue;
         }
-        let built = nodes.iter().filter(|e| e.chain == key.0).find_map(|e| {
-            let mut ep = open(e.url.for_transport())?;
-            zikaron_anchor::proofs::build(ep.as_mut(), key.0, &key.1, &key.2, &fact.sender, &fact.hash, &fact.emitter).ok()
-        });
+        let eps: Vec<Box<dyn Endpoint + Send>> = nodes.iter().filter(|e| e.chain == key.0).filter_map(|e| open(e.url.for_transport())).collect();
+        let (k, f) = (key, fact);
+        let built = zikaron_anchor::endpoints::until_enough(
+            eps,
+            move |mut ep| zikaron_anchor::proofs::build(ep.as_mut(), k.0, &k.1, &k.2, &f.sender, &f.hash, &f.emitter).ok(),
+            || None,
+            |slots: &[Option<Option<AnchorProof>>]| slots.iter().flatten().any(Option::is_some),
+            |p: &Option<AnchorProof>| p.is_some(),
+        )
+        .into_iter()
+        .flatten()
+        .flatten()
+        .next();
         if let Some(p) = built {
             let _ = room.put(&proof_file(&key), &zikaron::json::canon_bytes(&p.to_value()));
             out.push(p);

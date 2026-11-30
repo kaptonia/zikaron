@@ -72,6 +72,10 @@ impl Drop for OneRead {
     }
 }
 
+pub fn is_open() -> bool {
+    READ.with(|r| r.borrow().is_some())
+}
+
 pub fn one_read<R>(read: impl FnOnce() -> R) -> R {
     let _read = OneRead::open();
     read()

@@ -100,6 +100,7 @@ pub fn draft(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub id: String,
+    pub law: zikaron_glue::book::Law,
     pub seq: u64,
     pub grantee: String,
     pub work: String,
@@ -150,6 +151,12 @@ impl Undecided {
             Undecided::Uncounted(c) => on(crate::lang::Key::NoticesUncounted, Some(*c)),
             Undecided::NotApplying(c) => on(crate::lang::Key::NoticesNotApplying, *c),
         }
+    }
+}
+
+impl Row {
+    pub fn pos(&self) -> u64 {
+        crate::ledgerx::pos(self.law, self.seq)
     }
 }
 
@@ -263,12 +270,13 @@ pub fn table(home: &Home) -> Result<Vec<Row>, Fault> {
                 member: e.body.member(zikaron_kit::v2::tokens::Key::Revocation.as_str()).is_some(),
                 superseded: superseded.contains(&id),
                 undecided: None,
+                law: e.law,
                 seq: e.seq,
                 id,
             }
         })
         .collect();
-    rows.sort_by(|a, b| (b.seq, &a.id).cmp(&(a.seq, &b.id)));
+    rows.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     Ok(rows)
 }
 

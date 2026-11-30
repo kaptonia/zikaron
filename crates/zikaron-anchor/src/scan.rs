@@ -238,6 +238,15 @@ fn claim_value(c: &Claim) -> Value {
     ])
 }
 
+pub fn basis_of_chains(mut chains: Vec<Value>) -> Value {
+    let at = |c: &Value, k: &str| match c.member(k) {
+        Some(Value::Int(n)) => *n,
+        _ => 0,
+    };
+    chains.sort_by_key(|c| (at(c, "chainId"), at(c, "fromBlock")));
+    Value::Obj(vec![("chains".to_string(), Value::Arr(chains))])
+}
+
 pub fn joined(parts: &[Value], basis: Value) -> Value {
     let mut anchors = Vec::new();
     let mut candidates = Vec::new();
@@ -428,7 +437,7 @@ pub fn code_at(ep: &mut dyn Endpoint, chain: u64, who: &[u8; 20], block: u64) ->
 
 pub fn run(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
 ) -> Result<Result<Scanned, Value>, Refusal> {
     crate::seam();
     noting(basis_bytes, endpoints, &Known::default(), &[], &mut Vec::new(), &Pick::All).map(|r| r.map(|(s, _, _)| s))
@@ -467,7 +476,7 @@ pub fn record_key(a: &AnchorRec) -> RecordKey {
 
 pub fn run_noting(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
 ) -> Result<Result<(Scanned, Emitters), Value>, Refusal> {
     crate::seam();
     noting(basis_bytes, endpoints, &Known::default(), &[], &mut Vec::new(), &Pick::All).map(|r| r.map(|(s, e, _)| (s, e)))
@@ -475,7 +484,7 @@ pub fn run_noting(
 
 pub fn run_knowing(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
     known: &Known,
 ) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
     crate::seam();
@@ -484,7 +493,7 @@ pub fn run_knowing(
 
 pub fn run_knowing_picked(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
     known: &Known,
     pick: &Pick,
 ) -> Result<Result<(Scanned, Emitters, Sightings), Value>, Refusal> {
@@ -494,7 +503,7 @@ pub fn run_knowing_picked(
 
 pub fn run_settling(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
     known: &Known,
     nodes: &[(u64, String)],
 ) -> Result<Result<(Scanned, Emitters, Sightings, Vec<crate::settled::Settling>), Value>, Refusal> {
@@ -503,7 +512,7 @@ pub fn run_settling(
 
 pub fn run_picked(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
     known: &Known,
     nodes: &[(u64, String)],
     pick: &Pick,
@@ -515,7 +524,7 @@ pub fn run_picked(
 
 fn noting(
     basis_bytes: &[u8],
-    endpoints: &mut Vec<(u64, &mut dyn Endpoint)>,
+    endpoints: &mut Vec<(u64, &mut (dyn Endpoint + Send))>,
     known: &Known,
     nodes: &[(u64, String)],
     settling: &mut Vec<crate::settled::Settling>,
@@ -530,63 +539,35 @@ fn noting(
     chains.sort_unstable();
     chains.dedup();
 
+    let t0 = topic0();
+    let mut handed: Vec<(u64, &mut (dyn Endpoint + Send))> = Vec::new();
+    for (c, ep) in endpoints.iter_mut() {
+        if chains.contains(c) && !handed.iter().any(|(x, _)| x == c) {
+            handed.push((*c, &mut **ep));
+        }
+    }
+    if let Some(id) = chains.iter().find(|c| !handed.iter().any(|(x, _)| x == *c)) {
+        return Err(Refusal::NoEndpoint(*id));
+    }
+    handed.sort_by_key(|(c, _)| *c);
+    let read = crate::endpoints::each_chain_here(handed, |id, ep| chain_part(&basis, id, ep, known, nodes, pick, &t0), |_, _| {});
     let mut anchors: Vec<AnchorRec> = Vec::new();
     let mut candidates: Vec<Claim> = Vec::new();
     let mut emitters = Emitters::new();
     let mut seen = Sightings::new();
-    let t0 = topic0();
-
-    for id in chains {
-        let idx = endpoints
-            .iter()
-            .position(|(c, _)| *c == id)
-            .ok_or(Refusal::NoEndpoint(id))?;
-        let ep: &mut dyn Endpoint = &mut *endpoints[idx].1;
-        let mut chain = Chain { id, ep };
-
-        let served = chain.ask("eth_chainId", vec![])?;
-        if !endpoint_serves(&served, id) {
-            return Err(Refusal::ChainIdMismatch { declared: id, served: crate::wire::write(&served) });
+    for (id, got) in read {
+        let part = match got {
+            crate::endpoints::Got::Read(p) => p,
+            crate::endpoints::Got::Failed(r) => return Err(r),
+            crate::endpoints::Got::Late | crate::endpoints::Got::Lost => return Err(Refusal::Unanswered { chain: id, asked: Asked::Short }),
+        };
+        anchors.extend(part.anchors);
+        candidates.extend(part.candidates);
+        for (k, v) in part.emitters {
+            emitters.entry(k).or_default().extend(v);
         }
-
-        let list = nodes.iter().find(|(c, _)| *c == id).map(|(_, l)| l.as_str());
-        let filters: Vec<(LogFilter, u64, u64)> =
-            basis.windows.iter().filter(|w| w.chain_id == id && !w.registries.is_empty() && !w.senders.is_empty()).map(|w| (anchor_filter(w, &t0), w.from_block, w.to_block)).collect();
-        let reads: Vec<(&LogFilter, u64, u64)> = filters.iter().map(|(f, a, b)| (f, *a, *b)).collect();
-        if reads.len() >= 2 {
-            let asks = logs_ahead_asks(&*chain.ep, id, &reads, list);
-            crate::ahead::ask_ahead(&mut *chain.ep, &asks);
-        }
-
-        for w in basis.windows.iter().filter(|w| w.chain_id == id) {
-            if w.registries.is_empty() || w.senders.is_empty() {
-                continue;
-            }
-            let over = match nodes.iter().find(|(c, _)| *c == id) {
-                Some((_, list)) => Over::Agreed { nodes: list, out: &mut *settling },
-                None => Over::Alone,
-            };
-            let logs = paged(&mut chain, &anchor_filter(w, &t0), w.from_block, w.to_block, over)?;
-            let (logs, untested): (Vec<W>, Vec<W>) = logs.into_iter().partition(|l| pick.tests(id, w, l, &t0));
-            candidates.extend(untested.iter().filter_map(|l| claim_of(id, w, l, &t0)));
-            let (mut wants, mut receipts): (Vec<crate::ahead::Want>, Vec<[u8; 32]>) = (Vec::new(), Vec::new());
-            for l in &logs {
-                match wanted(chain.id, w, l, &t0, known) {
-                    Some(Wanted::All(x)) => wants.push(x),
-                    Some(Wanted::Receipt(tx)) if !receipts.contains(&tx) => receipts.push(tx),
-                    _ => {}
-                }
-            }
-            let share = crate::ahead::Share::of(&chain.ep.place(), list);
-            crate::ahead::read_ahead_receipts(&mut *chain.ep, chain.id, &wants, &receipts, share);
-            for log in &logs {
-                let Some(rec) = registry_record(&mut chain, w, log, &t0, known, &mut seen)? else { continue };
-                if let Some(at) = emitter_of(log) {
-                    emitters.entry(record_key(&rec)).or_default().insert(at);
-                }
-                anchors.push(rec);
-            }
-        }
+        seen.extend(part.seen);
+        settling.extend(part.settling);
     }
 
     let anchors = zikaron::audit::ordered(anchors, |a, b| {
@@ -597,6 +578,69 @@ fn noting(
     candidates.dedup();
 
     Ok(Ok((Scanned { anchors: deduped, basis: basis_value, candidates }, emitters, seen)))
+}
+
+struct ChainPart {
+    anchors: Vec<AnchorRec>,
+    candidates: Vec<Claim>,
+    emitters: Emitters,
+    seen: Sightings,
+    settling: Vec<crate::settled::Settling>,
+}
+
+fn chain_part(basis: &Basis, id: u64, ep: &mut (dyn Endpoint + Send), known: &Known, nodes: &[(u64, String)], pick: &Pick, t0: &[u8; 32]) -> Result<ChainPart, Refusal> {
+    let mut anchors: Vec<AnchorRec> = Vec::new();
+    let mut candidates: Vec<Claim> = Vec::new();
+    let mut emitters = Emitters::new();
+    let mut seen = Sightings::new();
+    let mut settled: Vec<crate::settled::Settling> = Vec::new();
+    let settling = &mut settled;
+    let t0 = *t0;
+    let mut chain = Chain { id, ep };
+    let served = chain.ask("eth_chainId", vec![])?;
+    if !endpoint_serves(&served, id) {
+        return Err(Refusal::ChainIdMismatch { declared: id, served: crate::wire::write(&served) });
+    }
+
+    let list = nodes.iter().find(|(c, _)| *c == id).map(|(_, l)| l.as_str());
+    let filters: Vec<(LogFilter, u64, u64)> =
+        basis.windows.iter().filter(|w| w.chain_id == id && !w.registries.is_empty() && !w.senders.is_empty()).map(|w| (anchor_filter(w, &t0), w.from_block, w.to_block)).collect();
+    let reads: Vec<(&LogFilter, u64, u64)> = filters.iter().map(|(f, a, b)| (f, *a, *b)).collect();
+    if reads.len() >= 2 {
+        let asks = logs_ahead_asks(&*chain.ep, id, &reads, list);
+        crate::ahead::ask_ahead(&mut *chain.ep, &asks);
+    }
+
+    for w in basis.windows.iter().filter(|w| w.chain_id == id) {
+        if w.registries.is_empty() || w.senders.is_empty() {
+            continue;
+        }
+        let over = match nodes.iter().find(|(c, _)| *c == id) {
+            Some((_, list)) => Over::Agreed { nodes: list, out: &mut *settling },
+            None => Over::Alone,
+        };
+        let logs = paged(&mut chain, &anchor_filter(w, &t0), w.from_block, w.to_block, over)?;
+        let (logs, untested): (Vec<W>, Vec<W>) = logs.into_iter().partition(|l| pick.tests(id, w, l, &t0));
+        candidates.extend(untested.iter().filter_map(|l| claim_of(id, w, l, &t0)));
+        let (mut wants, mut receipts): (Vec<crate::ahead::Want>, Vec<[u8; 32]>) = (Vec::new(), Vec::new());
+        for l in &logs {
+            match wanted(chain.id, w, l, &t0, known) {
+                Some(Wanted::All(x)) => wants.push(x),
+                Some(Wanted::Receipt(tx)) if !receipts.contains(&tx) => receipts.push(tx),
+                _ => {}
+            }
+        }
+        let share = crate::ahead::Share::of(&chain.ep.place(), list);
+        crate::ahead::read_ahead_receipts(&mut *chain.ep, chain.id, &wants, &receipts, share);
+        for log in &logs {
+            let Some(rec) = registry_record(&mut chain, w, log, &t0, known, &mut seen)? else { continue };
+            if let Some(at) = emitter_of(log) {
+                emitters.entry(record_key(&rec)).or_default().insert(at);
+            }
+            anchors.push(rec);
+        }
+    }
+    Ok(ChainPart { anchors, candidates, emitters, seen, settling: settled })
 }
 
 pub fn served_single_chains(basis_bytes: &[u8], nodes: &[(u64, String)]) -> Vec<u64> {
@@ -754,6 +798,7 @@ pub fn logs_ahead<'e>(nodes: &mut [&mut (dyn Endpoint + Send + 'e)], chain: u64,
         },
         String::new,
         |slots: &[Option<String>]| crate::endpoints::distinct_places(slots.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2,
+        |p: &String| !p.is_empty(),
     );
     if crate::endpoints::distinct_places(done.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2 {
         return;
@@ -839,6 +884,7 @@ pub fn logs_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, chain: u64, filter: &Lo
                 }).collect();
                 crate::judge::two_places_alike(&read) || crate::action::read_while_cut(read.iter().map(|(p, _)| *p))
             },
+            |g: &Option<Got>| matches!(g, Some((_, Ok(_)))),
         )
         .into_iter()
         .map(Option::flatten)
@@ -1109,10 +1155,10 @@ fn no_tx(tx: &[u8; 32]) -> Refusal {
     Refusal::Malformed(Shape::TxLacks { part: "transaction".into(), tx: hexfmt::encode(tx) })
 }
 
-pub fn author_key(ep: &mut dyn Endpoint, chain: u64, registry: &[u8; 20], author: &[u8; 20], from: u64, to: u64) -> Result<Option<[u8; 65]>, Refusal> {
+pub fn author_key(ep: &mut dyn Endpoint, chain: u64, emitters: &[[u8; 20]], author: &[u8; 20], from: u64, to: u64) -> Result<Option<[u8; 65]>, Refusal> {
     crate::seam();
     let t0 = topic0();
-    let emitters = crate::revoke::registries(chain, &[*registry]);
+    let emitters = emitters.to_vec();
     let filter = LogFilter { addresses: emitters.clone(), topics: vec![Topic::One(t0), Topic::One(padded(author))] };
     let mut c = Chain { id: chain, ep };
     for log in paged(&mut c, &filter, from, to, Over::Alone)? {
@@ -1322,9 +1368,9 @@ fn by_position(mut rs: Vec<((u64, u64, u64), Value)>) -> Value {
     Value::Arr(rs.into_iter().map(|(_, v)| v).collect())
 }
 
-pub fn notice_input(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64) -> Result<Value, Refusal> {
+pub fn notice_input(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, asked: &NoticesFor) -> Result<Value, Refusal> {
     crate::seam();
-    read_notices(ep, v, to, None).map(|(n, _)| n)
+    read_notices(ep, v, to, None, asked).map(|(n, _)| n)
 }
 
 pub const REVOCATIONS: &str = "revocations";
@@ -1335,7 +1381,7 @@ pub struct NoticesRead {
     pub refused: Vec<(usize, Refusal)>,
 }
 
-pub fn notices_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, v: &crate::revoke::Venue, to: u64) -> NoticesRead {
+pub fn notices_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, v: &crate::revoke::Venue, to: u64, asked: &NoticesFor) -> NoticesRead {
     crate::seam();
     let places: Vec<String> = nodes.iter().map(|ep| ep.place()).collect();
     let list = crate::settled::nodes_of(places.iter().map(String::as_str));
@@ -1345,10 +1391,10 @@ pub fn notices_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, v: &crate::revoke::V
     let spare: Vec<Option<Box<dyn Endpoint + Send>>> = nodes.iter().map(|ep| ep.another()).collect();
     let chain = v.chain;
     let ask = |nodes: Vec<Box<dyn Endpoint + Send>>, at: Vec<String>| -> Vec<Option<Got>> {
-        let (venue, list) = (v.clone(), list.clone());
+        let (venue, list, asked) = (v.clone(), list.clone(), asked.clone());
         crate::endpoints::until_enough(
             nodes,
-            move |mut ep| read_notices(ep.as_mut(), &venue, to, Some(&list)),
+            move |mut ep| read_notices(ep.as_mut(), &venue, to, Some(&list), &asked),
             move || Err(Refusal::Unanswered { chain, asked: Asked::Short }),
             move |slots: &[Option<Got>]| {
                 let read: Vec<(&str, Vec<u8>)> = at.iter().zip(slots).filter_map(|(p, g)| match g {
@@ -1357,6 +1403,7 @@ pub fn notices_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, v: &crate::revoke::V
                 }).collect();
                 crate::judge::two_places_alike(&read) || crate::action::read_while_cut(read.iter().map(|(p, _)| *p))
             },
+            |g: &Got| g.is_ok(),
         )
     };
     let mut got = ask(nodes, places.clone());
@@ -1443,7 +1490,14 @@ fn record_position(r: &Value) -> Option<(u64, u64, u64)> {
     Some((at("blockNumber")?, at("txIndex")?, at("logIndex")?))
 }
 
-fn read_notices(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, nodes: Option<&str>) -> Result<(Value, Vec<crate::settled::Settling>), Refusal> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoticesFor {
+    pub grants: Vec<[u8; 32]>,
+    pub keys: Vec<[u8; 20]>,
+    pub roots: Vec<[u8; 20]>,
+}
+
+fn read_notices(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, nodes: Option<&str>, asked: &NoticesFor) -> Result<(Value, Vec<crate::settled::Settling>), Refusal> {
     let mut chain = Chain { id: v.chain, ep };
     let served = chain.ask("eth_chainId", vec![])?;
     if !endpoint_serves(&served, v.chain) {
@@ -1456,21 +1510,50 @@ fn read_notices(ep: &mut dyn Endpoint, v: &crate::revoke::Venue, to: u64, nodes:
     let mut settling = Vec::new();
 
     let revoked = cryptox::keccak256(crate::revoke::REVOKED_SIGNATURE.as_bytes());
-    let notice_filter = LogFilter { addresses: vec![v.contract], topics: vec![Topic::One(revoked)] };
+    let notice_filter = LogFilter { addresses: vec![v.contract], topics: vec![Topic::One(revoked), Topic::Any, Topic::AnyOf(asked.grants.clone())] };
     let acceded = cryptox::keccak256(crate::revoke::ACCEDED_SIGNATURE.as_bytes());
-    let accession_filter = LogFilter { addresses: vec![v.book], topics: vec![Topic::One(acceded)] };
+    let by_key = LogFilter { addresses: vec![v.book], topics: vec![Topic::One(acceded), Topic::Any, Topic::AnyOf(asked.keys.iter().map(padded).collect())] };
 
     let place = chain.ep.place();
-    let mut asks = form_asks(&place, v.chain, &notice_filter, Form::Notice, from, to, nodes);
-    for a in form_asks(&place, v.chain, &accession_filter, Form::Accession, book_from, to, nodes) {
-        if !asks.contains(&a) {
-            asks.push(a);
+    let mut asks = if asked.grants.is_empty() { Vec::new() } else { form_asks(&place, v.chain, &notice_filter, Form::Notice, from, to, nodes) };
+    let by_root = |roots: &[[u8; 20]]| LogFilter { addresses: vec![v.book], topics: vec![Topic::One(acceded), Topic::Any, Topic::Any, Topic::AnyOf(roots.iter().map(padded).collect())] };
+    let known = by_root(&asked.roots);
+    for (on, filter) in [(!asked.keys.is_empty(), &by_key), (!asked.roots.is_empty(), &known)] {
+        if !on {
+            continue;
+        }
+        for a in form_asks(&place, v.chain, filter, Form::Accession, book_from, to, nodes) {
+            if !asks.contains(&a) {
+                asks.push(a);
+            }
         }
     }
     crate::ahead::ask_ahead(chain.ep, &asks);
 
-    let notices = judged_form(&mut chain, &notice_filter, Form::Notice, from, to, nodes, &mut settling, &mut |c, logs| notices_of(c, v, &revoked, from, to, logs))?;
-    let accessions = judged_form(&mut chain, &accession_filter, Form::Accession, book_from, to, nodes, &mut settling, &mut |c, logs| accessions_of(c, v, &acceded, book_from, to, logs))?;
+    let notices = if asked.grants.is_empty() {
+        Vec::new()
+    } else {
+        judged_form(&mut chain, &notice_filter, Form::Notice, from, to, nodes, &mut settling, &mut |c, logs| notices_of(c, v, &revoked, from, to, logs))?
+    };
+    let mut accessions = if asked.keys.is_empty() {
+        Vec::new()
+    } else {
+        judged_form(&mut chain, &by_key, Form::Accession, book_from, to, nodes, &mut settling, &mut |c, logs| accessions_of(c, v, &acceded, book_from, to, logs))?
+    };
+    let mut found: Vec<[u8; 20]> = Vec::new();
+    for (_, r) in &accessions {
+        if let Some(root) = r.member("root").and_then(Value::as_str).and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()) {
+            if !asked.roots.contains(&root) && !found.contains(&root) {
+                found.push(root);
+            }
+        }
+    }
+    found.sort_unstable();
+    for (on, filter) in [(!asked.roots.is_empty(), known), (!found.is_empty(), by_root(&found))] {
+        if on {
+            accessions.extend(judged_form(&mut chain, &filter, Form::Accession, book_from, to, nodes, &mut settling, &mut |c, logs| accessions_of(c, v, &acceded, book_from, to, logs))?);
+        }
+    }
 
     let n = Value::Obj(vec![
         ("accessions".into(), by_position(accessions)),
@@ -1834,7 +1917,7 @@ mod window_tests {
     fn a_notice_whose_transaction_is_not_given_is_no_notice_input() {
         let contract = [0x50; 20];
         let v = crate::revoke::Venue { chain: 1, contract, from_block: 0, book: [0x60; 20], book_from_block: 0 };
-        let got = notice_input(&mut NoTx { contract, sender: [0x22; 20] }, &v, 10);
+        let got = notice_input(&mut NoTx { contract, sender: [0x22; 20] }, &v, 10, &NoticesFor { grants: vec![[0x99; 32]], keys: Vec::new(), roots: Vec::new() });
         assert!(matches!(&got, Err(Refusal::Malformed(Shape::TxLacks { part, .. })) if part == "transaction"), "refused naming the transaction: {got:?}");
     }
 
@@ -2374,5 +2457,28 @@ mod face_tests {
         let got = accessions_under(&mut Book { book, root, positioned: false }, 1, &book, &root, 0, 100);
         assert!(matches!(got, Err(Refusal::Malformed(Shape::TxLacks { .. }))), "a log without its position: {got:?}");
         assert_eq!(accessions_under(&mut Book { book, root, positioned: true }, 1, &book, &root, 0, 4).map(|v| v.len()), Ok(0), "outside the range");
+    }
+}
+
+#[cfg(test)]
+mod basis_order_tests {
+    use super::*;
+
+    fn window(chain: u64) -> Value {
+        Value::Obj(vec![
+            ("chainId".to_string(), Value::Int(chain)),
+            ("fromBlock".to_string(), Value::Int(1)),
+            ("registries".to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "11".repeat(20)))])),
+            ("senders".to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "22".repeat(20)))])),
+            ("toBlock".to_string(), Value::Int(100)),
+        ])
+    }
+
+    #[test]
+    fn a_basis_whose_writing_chain_has_the_larger_id_reaches_the_core_in_its_order() {
+        let written_first = Value::Obj(vec![("chains".to_string(), Value::Arr(vec![window(11_155_111), window(560_048)]))]);
+        assert!(ask_core_about_basis(&zikaron::json::canon_bytes(&written_first)).is_none(), "the core takes chains in order only");
+        let joined = basis_of_chains(vec![window(11_155_111), window(560_048)]);
+        assert!(ask_core_about_basis(&zikaron::json::canon_bytes(&joined)).is_some(), "the writing chain first, an earlier chain of a smaller id after: read");
     }
 }

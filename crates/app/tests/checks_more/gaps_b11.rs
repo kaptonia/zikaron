@@ -63,8 +63,7 @@ fn estimate_refused_at(name: &str, address: Option<&str>, head: Option<&'static 
     std::fs::write(&probe, b"b11").expect("a file");
     let _ = apply_settled(&mut shell, Action::TakeContent { source: app::anchorx::Source::File, path: probe.display().to_string() });
     let _ = apply_settled(&mut shell, Action::RecordWork { note_md: String::new(), files: Vec::new(), for_: None });
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     let url = address.map(str::to_string).unwrap_or_else(|| node(head, estimate));
     shell.endpoints = vec![app::chainx::Endpoint::at(31337, url)];
     let said = match apply_settled(&mut shell, Action::EstimateGas { count: 1 }) {

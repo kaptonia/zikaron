@@ -4,7 +4,7 @@ use super::works::anchor_rows;
 pub(super) struct OtherView {
     who: String,
     entries: usize,
-    timeline: Vec<crate::ledgerx::Row>,
+    pub(super) timeline: Vec<crate::ledgerx::Row>,
     grants: Vec<crate::grantx::Row>,
     dil: Option<crate::diligx::Read>,
     state: crate::sendx::behind::State<crate::checkx::Audit, crate::fault::Fault>,
@@ -12,9 +12,16 @@ pub(super) struct OtherView {
 }
 
 impl OtherView {
-    fn audit(&self) -> Option<&crate::checkx::Audit> {
+    fn done(&self) -> Option<&crate::checkx::Audit> {
         match &self.state {
             crate::sendx::behind::State::Done(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    fn audit(&self) -> Option<&crate::checkx::Audit> {
+        match &self.state {
+            crate::sendx::behind::State::Done(a) | crate::sendx::behind::State::Partial(a) => Some(a),
             _ => None,
         }
     }
@@ -53,7 +60,7 @@ impl Win {
         stagger(ui, 1, |ui| {
             let dir_now = if grantee { self.typed.dg_dir.clone() } else { self.typed.rd_dir.clone() };
             let summary = if dir_now.trim().is_empty() { t(Key::Nothing).to_string() } else { width::file_name(&dir_now) };
-            let bad = crate::fetchx::is_address(&dir_now).then(|| crate::fetchx::base_of(&dir_now).err()).flatten();
+            let bad = zikaron_glue::doorverbs::is_address(&dir_now).then(|| crate::fetchx::base_of(&dir_now).err()).flatten();
             fields::card(ui, |ui, st| {
                 let shape_bad = crate::addressedx::not_address(if grantee { &self.typed.dg_address } else { &self.typed.rd_address }, crate::addressedx::Takes::Address);
                 st.field(ui, t(Key::U3AuthorAddress), None, shape_bad.then(|| (t(Key::KitToWhyAddress), true)), |ui, w| {
@@ -169,8 +176,8 @@ impl Win {
                 if self.others_overview(ui, &v) {
                     self.act(Action::AuditOthers, now);
                 }
-            } else if let Some(seq) = self.others_list(ui, &v) {
-                self.push(Route::Other(seq), now);
+            } else if let Some(id) = self.others_list(ui, &v) {
+                self.push(Route::Other(id), now);
             }
         });
     }
@@ -236,8 +243,8 @@ impl Win {
         let missed: Vec<crate::widex::Missed> = v.seen.as_ref().map(|s| s.missed.clone()).unwrap_or_default();
         let deleted = crate::retractx::read(&v.timeline);
         let works: Vec<&crate::ledgerx::Row> = v.timeline.iter().filter(|r| r.kind == zikaron_glue::book::Kind::History && !deleted.is_deleted(&r.id)).collect();
-        let last = v.seen.as_ref().and_then(|s| v.timeline.iter().filter(|r| s.row(&r.id).is_some_and(|(l, _)| l == crate::ledgerx::Lamp::Anchored)).map(|r| r.seq).max());
-        let (audit, mark) = match (v.audit(), v.entries) {
+        let last = v.seen.as_ref().and_then(|s| others_last(&v.timeline, |r| s.row(&r.id).is_some_and(|(l, _)| l == crate::ledgerx::Lamp::Anchored)));
+        let (audit, mark) = match (v.done(), v.entries) {
             (Some(_), 0) => (t(Key::OnlyAnchors).to_string(), Mark::Todo),
             (Some(a), _) => (label_human(&a.label), if a.label == zikaron::v2::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn }),
             (None, 0) => (t(Key::NotObtained).to_string(), Mark::Todo),
@@ -361,7 +368,7 @@ impl Win {
                 });
             });
         });
-        let head = v.timeline.iter().max_by_key(|r| r.seq).map(|r| r.id.clone());
+        let head = others_head(&v.timeline);
         let mut rows: Vec<(&str, Val)> = vec![(t(Key::EntryAuthor), Val::mono(v.who.clone()))];
         if let Some(h) = head {
             rows.push((t(Key::AuHead), Val::mono(h)));
@@ -369,7 +376,7 @@ impl Win {
         if let Some((_, said)) = &source {
             rows.push((t(Key::LedgerSources), Val::text(said.clone())));
         }
-        if let Some(a) = v.audit() {
+        if let Some(a) = v.done() {
             rows.push((t(Key::AuditLabel), Val::figure(a.label.clone())));
         }
         if let Some(x) = v.seen.as_ref().and_then(|s| s.diligence.as_ref()) {
@@ -382,11 +389,10 @@ impl Win {
         audit_go
     }
 
-    fn others_list(&mut self, ui: &mut egui::Ui, v: &OtherView) -> Option<u64> {
+    fn others_list(&mut self, ui: &mut egui::Ui, v: &OtherView) -> Option<String> {
         let chain_now = self.shell.chain_now();
         let (listed, generation) = kept(ui.ctx(), self.shell.moved, "others-entries", v.timeline.len(), || {
-            let mut timeline = v.timeline.clone();
-            timeline.sort_by(|a, b| b.seq.cmp(&a.seq));
+            let timeline = newest_first(&v.timeline);
             let reading = crate::retractx::read(&timeline);
             timeline
                 .iter()
@@ -401,22 +407,22 @@ impl Win {
                         gone: struck,
                         on: false,
                     };
-                    (r, row.seq.to_string())
+                    (r, row.id.clone())
                 })
                 .collect::<Listed>()
         });
         let cols = [table::SEQ, table::TYPE, table::col("", table::Col::Fr(1.0)), table::col("", table::Col::Px(200.0)), table::MARK];
         let hit = stagger(ui, 3, |ui| listed_table(ui, "others-entries", table::Spec::new(&cols, generation).empty(t(Key::OnlyAnchors)), &listed));
-        hit.and_then(|s| s.parse().ok())
+        hit
     }
 
-    pub(super) fn other_entry(&mut self, ui: &mut egui::Ui, seq: u64, _now: f64) {
+    pub(super) fn other_entry(&mut self, ui: &mut egui::Ui, id: &str, _now: f64) {
         let held = self.other_held();
         let Some(v) = held.as_ref().as_ref() else {
             states::empty(ui, Glyph::Others, t(Key::U3OthersNotRead));
             return;
         };
-        let face = self.other_face(seq);
+        let face = self.other_face(id);
         let Some((row, tag, summary, struck)) = face.as_ref().clone() else {
             states::empty(ui, Glyph::Others, t(Key::DetailGone));
             return;
@@ -445,27 +451,41 @@ impl Win {
         });
     }
 
-    pub(super) fn other_title(&self, seq: u64) -> String {
-        match self.other_face(seq).as_ref() {
+    pub(super) fn other_title(&self, id: &str) -> String {
+        match self.other_face(id).as_ref() {
             Some((r, tag, _, _)) => format!("#{} \u{b7} {tag}", r.seq),
-            None => format!("#{seq}"),
+            None => card::short(id),
         }
     }
 
-    fn other_face(&self, seq: u64) -> std::sync::Arc<Option<(crate::ledgerx::Row, &'static str, String, bool)>> {
+    pub(super) fn other_face(&self, id: &str) -> std::sync::Arc<Option<(crate::ledgerx::Row, &'static str, String, bool)>> {
         let chain_now = self.shell.chain_now();
         let grantee = self.shell.settings.role == crate::roles::Role::Grantee;
-        self.ux.other_face.get_or((self.shell.moved, grantee, seq), || {
+        self.ux.other_face.get_or((self.shell.moved, grantee, id.to_ascii_lowercase()), || {
             let held = self.other_held();
             std::sync::Arc::new(held.as_ref().as_ref().and_then(|v| {
                 let reading = crate::retractx::read(&v.timeline);
-                v.timeline.iter().find(|r| r.seq == seq).map(|r| {
+                v.timeline.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| {
                     let (tag, summary, struck) = row_face(&v.timeline, &reading, r, chain_now);
                     (r.clone(), tag, summary, struck)
                 })
             }))
         })
     }
+}
+
+pub(super) fn newest_first(rows: &[crate::ledgerx::Row]) -> Vec<crate::ledgerx::Row> {
+    let mut out = rows.to_vec();
+    out.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
+    out
+}
+
+pub(super) fn others_head(rows: &[crate::ledgerx::Row]) -> Option<String> {
+    rows.iter().max_by_key(|r| r.pos()).map(|r| r.id.clone())
+}
+
+pub(super) fn others_last(rows: &[crate::ledgerx::Row], anchored: impl Fn(&crate::ledgerx::Row) -> bool) -> Option<u64> {
+    rows.iter().filter(|r| anchored(r)).max_by_key(|r| r.pos()).map(|r| r.seq)
 }
 
 pub(super) fn fact_of(s: &str, missing: bool) -> card::Fact<'_> {
@@ -535,5 +555,39 @@ pub(super) fn u3_check_name(token: &str) -> Key {
         Key::U3CkNotRevoked
     } else {
         Key::KindOther
+    }
+}
+
+#[cfg(test)]
+pub(super) mod two_law_tests {
+    use zikaron_glue::book::Law;
+
+    pub(crate) fn row(law: Law, seq: u64, id: &str) -> crate::ledgerx::Row {
+        crate::ledgerx::Row {
+            law,
+            seq,
+            kind: zikaron_glue::book::Kind::History,
+            id: id.to_string(),
+            prev: None,
+            author: String::new(),
+            summary: String::new(),
+            lamp: crate::ledgerx::Lamp::Anchored,
+            tx: None,
+            bytes: 0,
+            work: None,
+            facts: Default::default(),
+            anchored_at: None,
+        }
+    }
+
+    #[test]
+    fn the_last_anchored_of_a_ledger_in_two_segments_is_read_by_place() {
+        let mut rows: Vec<crate::ledgerx::Row> = (0..5).map(|n| row(Law::One, n, &format!("0x0{n}"))).collect();
+        rows.extend((0..3).map(|n| row(Law::Two, n, &format!("0x1{n}"))));
+        assert_eq!(super::others_last(&rows, |_| true), Some(2), "the newer segment's #2, though the old one numbers to #4");
+        assert_eq!(super::others_last(&rows, |r| r.law == Law::One), Some(4), "only the old segment anchored: its last");
+        assert_eq!(super::others_last(&rows, |r| r.id != "0x12"), Some(1), "the newer segment's last anchored is #1 when #2 is not");
+        assert_eq!(super::others_last(&rows, |_| false), None);
+        assert_eq!(super::others_last(&rows, |_| true), rows.iter().find(|r| Some(r.id.clone()) == super::others_head(&rows)).map(|r| r.seq), "the same place as the head of the page");
     }
 }

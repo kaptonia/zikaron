@@ -110,10 +110,11 @@ pub fn caught_up<E: End>(end: &E, chain: u64, others: &[u64], at: u64, published
     .map(|(_, q)| q)
 }
 
-pub fn owed_on(eps: &[crate::node::Endpoint], chain: u64, registry: &[u8; 20], from_block: u64, pile: &[Vec<u8>], facts: &dyn crate::Facts) -> Option<Owed> {
+#[allow(clippy::too_many_arguments)]
+pub fn owed_on(eps: &[crate::node::Endpoint], chain: u64, registry: &[u8; 20], sites: &zikaron_anchor::revoke::Sites, from_block: u64, pile: &[Vec<u8>], facts: &dyn crate::Facts) -> Option<Owed> {
     let (head, _) = crate::node::head_block(eps, chain).ok()?;
     let senders = zikaron_glue::basis::senders_of(pile);
-    let regs = zikaron_glue::notices::registries_of(chain, &zikaron::hexfmt::encode(registry));
+    let regs = zikaron_glue::notices::registries_of(sites, &zikaron::hexfmt::encode(registry));
     let window = zikaron_glue::basis::Window { chain, registries: &regs, from_block, to_block: head.max(from_block), senders: &senders };
     let basis = zikaron::json::canon_bytes(&zikaron_glue::basis::basis_of(&window));
     let crate::agree::Scan::Basis(got) = crate::agree::scan(eps, &basis, facts).ok()? else { return None };

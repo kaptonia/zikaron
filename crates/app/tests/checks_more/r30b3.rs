@@ -256,7 +256,7 @@ fn the_forms_of_a_grant_package_never_share_a_name() {
     let (a, grant, _, w) = author(&at, "第一件");
     let home = a.home.as_ref().expect("home");
     let n = node(|m, b| chain(m, b, PLENTY));
-    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())] }], own: None };
+    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())], sites: zikaron_anchor::revoke::Sites::table(31337) }], own: None };
     let pass = app::exitgate::pass(&ask).expect("the gate passes on an empty chain");
     let key = app::key::generate().expect("a key").public().expect("its public key");
     let out = at.join("out");
@@ -396,6 +396,7 @@ fn the_export_page_shows_no_result_it_did_not_start() {
         unreadable: Vec::new(),
         withdrawn: Vec::new(),
         facts: Default::default(),
+        companion: None,
     });
     let place = app::nav::Place::View(app::nav::View::Works, app::nav::tab::WORKS_KIT);
     let (_, r) = app::window::probe_face(&ctx, shell, place, app::window::MIN_W, app::window::MIN_H);
@@ -470,7 +471,7 @@ fn a_folder_says_the_newer_packages_apart_from_what_was_added() {
     let _ = package(&a, &grant, &mixed.join("p3.zkgrant"));
     std::fs::write(mixed.join("not-a-grant.txt"), b"no grant").expect("a file");
     let got = apply(&mut g, Action::ImportGrantDir { dir: mixed.display().to_string() });
-    assert!(matches!(&got, Applied::HeldPartly { ids, renewed: 1, refused: 1 } if ids.is_empty()), "{got:?}");
+    assert!(matches!(&got, Applied::HeldPartly { ids, renewed: 1, refused: 1, .. } if ids.is_empty()), "{got:?}");
     assert_eq!(app::window::held_said(0, 1, 1), app::lang::fill3(app::lang::Key::SaidHeldRenewedPartly, "0", "1", "1"));
 }
 
@@ -563,7 +564,7 @@ fn a_sealed_grant_package_opens_where_a_grant_is_taken() {
     let (a, grant, _, _) = author(&at, "授权的那一件");
     let home = a.home.as_ref().expect("home");
     let n = node(|m, b| chain(m, b, PLENTY));
-    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())] }], own: None };
+    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())], sites: zikaron_anchor::revoke::Sites::table(31337) }], own: None };
     let pass = app::exitgate::pass(&ask).expect("the gate passes on an empty chain");
     let (keys, _) = app::addressedx::local_keys().expect("this machine's keys");
     let mine = keys.first().and_then(|k| k.public()).expect("an identity here");
@@ -650,5 +651,157 @@ fn a_copy_behind_the_chain_says_the_issuers_ledger_has_updates() {
     use app::lang::{t, Key as L};
     assert!(r.texts.iter().any(|x| x == t(L::GapLedgerBehind)), "wants the newer package: {:?}", r.texts);
     assert!(!r.texts.iter().any(|x| x == t(L::U3CheckSomeMissing) || x == t(L::NoteNotYetAnchored)), "not checks missing, not unanchored: {:?}", r.texts);
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn originals_of_one_name_each_land_under_a_name_of_their_own_and_one_original_given_twice_lands_once() {
+    if super::alone_in(module_path!(), "originals_of_one_name_each_land_under_a_name_of_their_own_and_one_original_given_twice_lands_once") {
+        return;
+    }
+    let at = base("c989");
+    let (mut a, _, _, _) = author(&at, "第一件");
+    let put = |p: PathBuf, bytes: &[u8]| {
+        std::fs::create_dir_all(p.parent().expect("a folder")).expect("its folder");
+        std::fs::write(&p, bytes).expect("a file");
+        p
+    };
+    let one = put(at.join("z01/田野 笔记.txt"), b"the first field note");
+    let two = put(at.join("z02/田野 笔记.txt"), b"the second field note");
+    let same = put(at.join("z03/田野 笔记.txt"), b"the first field note");
+    for f in [&one, &two] {
+        assert!(matches!(apply_settled(&mut a, Action::RecordWork { note_md: String::new(), files: vec![f.display().to_string()], for_: None }), Applied::RecordedBatch { stopped: None, .. }));
+    }
+    let _ = put(at.join("v1/src/a.txt"), b"first tree");
+    let _ = put(at.join("v2/src/b.txt"), b"second tree");
+    for d in [at.join("v1/src"), at.join("v2/src")] {
+        let _ = apply_settled(&mut a, Action::TakeContent { source: app::anchorx::Source::Dir, path: d.display().to_string() });
+        let recorded = apply_settled(&mut a, Action::RecordWork { note_md: String::new(), files: Vec::new(), for_: None });
+        assert!(matches!(recorded, Applied::Recorded { .. }), "{recorded:?}");
+    }
+    let home = a.home.as_ref().expect("home");
+    let n = node(|m, b| chain(m, b, PLENTY));
+    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())], sites: zikaron_anchor::revoke::Sites::table(31337) }], own: None };
+    let pass = app::exitgate::pass(&ask).expect("the gate passes on an empty chain");
+    let attach: Vec<String> = [&one, &two, &same, &at.join("v1/src"), &at.join("v2/src")].iter().map(|p| p.display().to_string()).collect();
+    let out = at.join("kit");
+    let made = app::kitx::export(&pass, home, &app::kitx::Pick::default(), &attach, "", &out, zikaron_glue::pack::Form::Folder).expect("one name twice is no refusal");
+    assert_eq!(made.originals.len(), 4, "the same original given twice lands once: {:?}", made.originals);
+    let to = at.join("taken");
+    std::fs::create_dir_all(&to).expect("a folder");
+    let (_, landed) = zikaron_glue::extract::take(&out, &to).expect("taken out");
+    let mut names = landed.names.clone();
+    names.sort();
+    assert_eq!(names, ["src", "src (2)", "田野 笔记 (2).txt", "田野 笔记.txt"], "the later one of a name takes the next number");
+    assert_eq!(std::fs::read(to.join("田野 笔记.txt")).expect("the first"), b"the first field note");
+    assert_eq!(std::fs::read(to.join("田野 笔记 (2).txt")).expect("the second"), b"the second field note");
+    assert_eq!(std::fs::read(to.join("src (2)/b.txt")).expect("the second folder"), b"second tree");
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn a_kit_stated_on_a_chain_not_added_is_still_read_on_the_chains_the_reader_has() {
+    if super::alone_in(module_path!(), "a_kit_stated_on_a_chain_not_added_is_still_read_on_the_chains_the_reader_has") {
+        return;
+    }
+    let at = base("c991");
+    let (mut a, _, _, w) = author(&at, "第一件");
+    a.commit_settings(|s| super::write_on(s, 31338, Some(app::key::Address([0x22; 20])))).expect("the author's chain");
+    let n = node(|m, b| chain(m, b, PLENTY));
+    let home = a.home.as_ref().expect("home");
+    let ask = app::exitgate::Ask { root: home.root().to_path_buf(), lanes: vec![app::exitgate::Lane { chain: 31337, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(31337, n.url.clone())], sites: zikaron_anchor::revoke::Sites::table(31337) }], own: None };
+    let pass = app::exitgate::pass(&ask).expect("the gate passes on an empty chain");
+    let kit = at.join("kit");
+    app::kitx::export(&pass, home, &app::kitx::Pick::default(), &[w.display().to_string()], "", &kit, zikaron_glue::pack::Form::Folder).expect("a kit");
+    let mut r = grantee(&at.join("reader"));
+    r.commit_settings(|s| {
+        super::write_on(s, 31337, Some(app::key::Address([0x11; 20])));
+        super::nodes_on(s, vec![format!("31337={}", n.url)]);
+    })
+    .expect("the reader's chain");
+    r.endpoints = app::chainx::nodes_of(&r.settings);
+    assert!(matches!(apply(&mut r, Action::VerifyWork { path: kit.display().to_string(), work: String::new(), then_to: String::new() }), Applied::Started(Kind::Verify)));
+    match landed(&mut r, Kind::Verify) {
+        Ok(Done::Verified(v)) => {
+            assert_eq!(v.not_added.as_ref().map(|x| x.chain_id), Some(31338), "the chain the kit states is offered to add");
+            assert!(v.review.is_ok(), "the reader's own chain is read: {:?}", v.review);
+            assert_eq!(v.read, vec![31337], "read on the chain the reader has");
+            assert!(!v.records.is_empty() && v.records.iter().all(|x| x.chain == app::verifyx::OnChain::Unread), "found on no chain read while one went unread: unread, not unanchored");
+        }
+        other => panic!("verify: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn the_gate_held_by_a_chain_not_read_names_that_chain() {
+    if super::alone_in(module_path!(), "the_gate_held_by_a_chain_not_read_names_that_chain") {
+        return;
+    }
+    let at = base("c990");
+    let (a, _, _, _) = author(&at, "第一件");
+    let home = a.home.as_ref().expect("home");
+    {
+        use app::queue::Kept;
+        let mut q = app::queue::Queue::read(home).expect("the queue");
+        let ids: Vec<String> = home.ledger().expect("a ledger").pile().expect("entries").items.iter().map(|b| zikaron::hexfmt::encode(&zikaron::entry::entry_id(b))).collect();
+        q.items.clear();
+        q.anchored = ids.into_iter().map(|id| (id, 560048)).collect();
+        q.write(home).expect("the queue written");
+    }
+    let n = node(|m, b| chain(m, b, PLENTY));
+    let lane = |chain: u64, url: &str| app::exitgate::Lane { chain, registry: [0x11; 20], from_block: 0, eps: vec![app::chainx::Endpoint::at(chain, url.to_string())], sites: zikaron_anchor::revoke::Sites::table(chain) };
+    let dead = "http://127.0.0.1:9";
+    let said = |lanes: Vec<app::exitgate::Lane>| match app::exitgate::pass(&app::exitgate::Ask { root: home.root().to_path_buf(), lanes, own: None }) {
+        Err(f) => (f.which(), f.human().to_string()),
+        Ok(_) => panic!("passed with a chain unread"),
+    };
+    let named = |c: u64| app::lang::fill1(app::lang::Key::RotUnread, &app::readnets::chain_name(c, None));
+    assert_eq!(said(vec![lane(31337, &n.url), lane(560048, dead)]), (Some(Known::Unreachable), named(560048)), "the earlier chain not read is the one named");
+    assert_eq!(said(vec![lane(560048, dead), lane(31337, &n.url)]), (Some(Known::Unreachable), named(560048)), "so is the writing chain");
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn the_record_name_a_file_brings_follows_the_file_chosen_and_a_name_typed_stays() {
+    if super::alone_in(module_path!(), "the_record_name_a_file_brings_follows_the_file_chosen_and_a_name_typed_stays") {
+        return;
+    }
+    use app::window::NameStep;
+    let at = base("c992");
+    let (a, _, _, _) = author(&at, "第一件");
+    let file = |n: &str| {
+        let p = at.join(n);
+        std::fs::write(&p, n.as_bytes()).expect("a file");
+        p.display().to_string()
+    };
+    let (before, that, typed, after, more) = (file("第三处取回前.txt"), file("第三处那件.txt"), file("另一件.txt"), file("再一件.txt"), file("又一件.txt"));
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let steps = [NameStep::Take(before), NameStep::Take(that), NameStep::Type("我起的名".into()), NameStep::Take(typed), NameStep::Type(String::new()), NameStep::Take(after.clone()), NameStep::Takes(vec![after, more])];
+    let (_, names) = app::window::probe_record_name(&ctx, a, &steps, 1180.0, 760.0);
+    assert_eq!(names, ["第三处取回前.txt", "第三处那件.txt", "我起的名", "我起的名", "", "再一件.txt", ""], "the name follows the file; one typed stays; several files take none from the one before");
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn a_hop_read_from_a_pile_of_two_ledgers_is_read_under_its_own_root() {
+    if super::alone_in(module_path!(), "a_hop_read_from_a_pile_of_two_ledgers_is_read_under_its_own_root") {
+        return;
+    }
+    let at = base("c1001");
+    let (a, _, _, _) = author(&at.join("one"), "第一件");
+    let mut b = boot();
+    super::seated_anew(&mut b, &at.join("two").join("author"));
+    assert!(matches!(apply(&mut b, Action::OpenHome { root: at.join("two").join("author").display().to_string() }), Applied::Homed { .. }));
+    let _ = apply_settled(&mut b, Action::Genesis { statement: "另一本".into() });
+    let pile = |s: &app::shell::Shell| s.home.as_ref().expect("home").ledger().expect("ledger").pile().expect("pile").items;
+    let (one, two) = (pile(&a), pile(&b));
+    let root_two = app::auditx::root_of(&two).expect("its root");
+    assert_ne!(app::auditx::root_of(&one).expect("its root"), root_two, "two ledgers");
+    let carried: Vec<Vec<u8>> = one.iter().chain(two.iter()).cloned().collect();
+    let frag = app::auditx::empty_fragment();
+    assert!(app::auditx::first_anchored(&carried, &frag).is_none(), "a pile of two ledgers has no one root to read under");
+    assert!(app::auditx::first_anchored_under(&root_two, &carried, &frag).is_some(), "read under the hop's own root, as its checks are");
     let _ = std::fs::remove_dir_all(&at);
 }

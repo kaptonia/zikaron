@@ -76,7 +76,7 @@ fn a_chain_left_out_while_its_end_is_found_does_not_hold_the_moment() {
     let (early, late) = (11_155_111u64, 1u64);
     let (t_early, t_late) = (1_800_000_000u64, 1_800_003_600u64);
     let eps = vec![Endpoint::at(early, node(early, t_early, false)), Endpoint::at(late, node(late, t_late, true))];
-    let lanes = [Lane { chain: early, registry: [0x22; 20], from_block: HEAD - 100 }, Lane { chain: late, registry: [0x22; 20], from_block: HEAD - 100 }];
+    let lanes = [Lane { chain: early, registry: [0x22; 20], from_block: HEAD - 100, sites: zikaron_anchor::revoke::Sites::table(early) }, Lane { chain: late, registry: [0x22; 20], from_block: HEAD - 100, sites: zikaron_anchor::revoke::Sites::table(late) }];
     let built = input(&eps, &[0x2a; 20], &lanes, &[], &zikaron_send::Bare).expect("the chain left gives a face input");
     assert!(matches!(built.left.as_slice(), [(c, Left::Unread(_))] if *c == early), "the chain whose end is not found is left out by name: {:?}", built.left);
     assert_eq!(built.moment, t_late - 1, "the moment is the chain left's, one second before its head, not the left-out chain's");

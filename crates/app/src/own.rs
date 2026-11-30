@@ -44,18 +44,222 @@ pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
 }
 
 pub const DEPLOYMENTS: [crate::deploy::Deployment; 4] = [
-    deploy_row(0, crate::lang::Key::DeployMainnet),
-    deploy_row(1, crate::lang::Key::DeploySepolia),
-    deploy_row(2, crate::lang::Key::ChainArbitrumOne),
-    deploy_row(3, crate::lang::Key::ChainOpMainnet),
+    deploy_row("mainnet", crate::lang::Key::DeployMainnet, crate::deploy::Kind::Wizard),
+    deploy_row("sepolia", crate::lang::Key::DeploySepolia, crate::deploy::Kind::TestOnly),
+    deploy_row("arbitrum-one", crate::lang::Key::ChainArbitrumOne, crate::deploy::Kind::Legacy),
+    deploy_row("op-mainnet", crate::lang::Key::ChainOpMainnet, crate::deploy::Kind::Preset),
 ];
 
-const fn deploy_row(i: usize, label: crate::lang::Key) -> crate::deploy::Deployment {
-    let r = zikaron_anchor::deploy::ROWS[i];
-    crate::deploy::Deployment { name: r.name, label, chain_id: r.chain_id, registry: r.registry, from_block: r.from_block, nodes: r.nodes, own: zikaron_anchor::revoke::row(r.chain_id) }
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn deploy_row(name: &str, label: crate::lang::Key, kind: crate::deploy::Kind) -> crate::deploy::Deployment {
+    let rows = zikaron_anchor::deploy::ROWS;
+    let mut i = 0;
+    while !same(rows[i].name, name) {
+        i += 1;
+    }
+    let r = rows[i];
+    crate::deploy::Deployment { name: r.name, label, kind, chain_id: r.chain_id, registry: r.registry, from_block: r.from_block, nodes: r.nodes, own: zikaron_anchor::revoke::row(r.chain_id) }
 }
 
 pub type DeployOwn = Option<zikaron_anchor::revoke::Row>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contract {
+    Registry,
+    Revocations,
+    Book,
+}
+
+impl Contract {
+    pub const ALL: [Contract; 3] = [Contract::Registry, Contract::Revocations, Contract::Book];
+
+    pub fn pin(self) -> &'static str {
+        match self {
+            Contract::Registry => zikaron_anchor::deploy::CODE_HASH,
+            Contract::Revocations => zikaron_anchor::revoke::CODE_HASH,
+            Contract::Book => zikaron_anchor::book::CODE_HASH,
+        }
+    }
+
+    pub fn label(self) -> crate::lang::Key {
+        match self {
+            Contract::Registry => crate::lang::Key::SetRegistry,
+            Contract::Revocations => crate::lang::Key::SetRevocation,
+            Contract::Book => crate::lang::Key::SetBook,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Contract::Registry => "registry",
+            Contract::Revocations => "revocations",
+            Contract::Book => "book",
+        }
+    }
+
+    pub fn at(self, c: &zikaron_seal::ground::Chain) -> Option<[u8; 20]> {
+        match self {
+            Contract::Registry => Some(c.registry),
+            Contract::Revocations => c.revocations,
+            Contract::Book => c.book,
+        }
+    }
+
+    pub fn table(self, chain: u64) -> Option<crate::key::Address> {
+        let sites = zikaron_anchor::revoke::Sites::table(chain);
+        match self {
+            Contract::Registry => zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == chain).and_then(|r| crate::key::Address::parse(r.registry)),
+            Contract::Revocations => sites.revocations.map(crate::key::Address),
+            Contract::Book => sites.book.map(crate::key::Address),
+        }
+    }
+}
+
+pub type Verdicts = Vec<(Contract, crate::chainx::Checked)>;
+
+pub fn check_contracts(c: &zikaron_seal::ground::Chain, nodes: &[String]) -> Verdicts {
+    crate::chainpages::each(&Contract::ALL, |k| match k.at(c) {
+        Some(at) => crate::chainx::contract_check(c.chain_id, &at, nodes, k.pin()),
+        None => crate::chainx::Checked::NoContract,
+    })
+}
+
+fn chain_said(served: &str) -> String {
+    let bare = served.trim().strip_prefix("0x").unwrap_or(served.trim());
+    u64::from_str_radix(bare, 16).map(|n| n.to_string()).unwrap_or_else(|_| served.to_string())
+}
+
+pub fn verdict_word(x: &crate::chainx::Checked) -> Option<String> {
+    use crate::chainx::Checked;
+    use crate::lang::{fill1, t, Key};
+    match x {
+        Checked::Pass(_) => None,
+        Checked::NoContract => Some(t(Key::CheckNoContract).to_string()),
+        Checked::NotPinned => Some(t(Key::CheckNotPinned).to_string()),
+        Checked::OtherChain(said) => Some(fill1(Key::CheckOtherChain, &chain_said(said))),
+        Checked::Down(_) => Some(t(Key::CheckDown).to_string()),
+    }
+}
+
+pub fn verdict_kind(x: &crate::chainx::Checked) -> &'static str {
+    use crate::chainx::Checked;
+    match x {
+        Checked::Pass(_) => "pass",
+        Checked::NoContract => "noContract",
+        Checked::NotPinned => "notPinned",
+        Checked::OtherChain(_) => "otherChain",
+        Checked::Down(_) => "down",
+    }
+}
+
+pub fn served_chain(x: &crate::chainx::Checked) -> Option<u64> {
+    match x {
+        crate::chainx::Checked::OtherChain(said) => chain_said(said).parse().ok(),
+        _ => None,
+    }
+}
+
+pub fn said_of(v: &Verdicts) -> Option<(crate::fault::Known, String)> {
+    use crate::chainx::Checked;
+    use crate::fault::Known;
+    let failed: Vec<&(Contract, Checked)> = v.iter().filter(|(_, x)| !x.passed()).collect();
+    if failed.is_empty() {
+        return None;
+    }
+    if failed.iter().all(|(_, x)| matches!(x, Checked::Down(_) | Checked::OtherChain(_))) {
+        let one = failed.iter().map(|(_, x)| x).find(|x| matches!(x, Checked::OtherChain(_))).unwrap_or(&failed[0].1);
+        return Some((Known::Unreachable, verdict_word(one).unwrap_or_default()));
+    }
+    let words: Vec<(String, String)> = failed.iter().filter_map(|(k, x)| verdict_word(x).map(|w| (crate::lang::t(k.label()).to_string(), w))).collect();
+    Some((Known::ContractCheck, crate::chainpages::said(&words).unwrap_or_default()))
+}
+
+pub fn check_said(v: &Verdicts) -> Option<crate::fault::Fault> {
+    let (known, _) = said_of(v)?;
+    let f = crate::fault::Fault::known(known, crate::lang::both_of(|| said_of(v).map(|(_, w)| w).unwrap_or_default()));
+    let other = v.iter().any(|(_, x)| matches!(x, crate::chainx::Checked::OtherChain(_)));
+    Some(if known == crate::fault::Known::Unreachable && other { f.worded(Some(crate::lang::Key::FaultWhatWrongChain), Some(crate::lang::Key::FaultNextWrongChain)) } else { f })
+}
+
+pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
+    let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
+    chain.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
+}
+
+pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
+    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new()];
+    cells.extend(Contract::ALL.iter().map(|k| k.table(d.chain_id).map(|a| a.hex()).unwrap_or_default()));
+    cells
+}
+
+pub fn online(v: &Verdicts) -> bool {
+    v.iter().any(|(k, x)| *k == Contract::Registry && x.passed())
+}
+
+pub fn chain_before_add(shell: &crate::shell::Shell, chain: u64) -> crate::chainpages::Next {
+    let _ = (shell, chain);
+    crate::chainpages::Next::Save
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetPick {
+    Main,
+    Custom,
+    Test,
+}
+
+impl NetPick {
+    pub fn of_name(name: &str) -> NetPick {
+        if name == crate::deploy::CUSTOM {
+            NetPick::Custom
+        } else if crate::deploy::test_row().is_some_and(|d| d.name == name) {
+            NetPick::Test
+        } else {
+            NetPick::Main
+        }
+    }
+
+    pub fn of_chain(chain: u64) -> NetPick {
+        if crate::deploy::of_kind(crate::deploy::Kind::Wizard).any(|d| d.chain_id == chain) {
+            NetPick::Main
+        } else {
+            NetPick::Custom
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            NetPick::Main => crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(crate::deploy::DEFAULT, |d| d.name),
+            NetPick::Custom => crate::deploy::CUSTOM,
+            NetPick::Test => crate::deploy::test_row().map_or(crate::deploy::DEFAULT, |d| d.name),
+        }
+    }
+}
+
+pub fn net_pick(settings: Option<&crate::settings::Settings>, pending: Option<&str>, chosen: &str) -> NetPick {
+    if let Some(p) = pending {
+        return NetPick::of_name(p);
+    }
+    match settings.and_then(|s| s.chain_id().map(|c| (c, s.test_mode()))) {
+        Some((_, true)) => NetPick::Test,
+        Some((c, false)) => NetPick::of_chain(c),
+        None => NetPick::of_name(chosen),
+    }
+}
 
 pub const DEPLOY_DEFAULT: &str = "mainnet";
 

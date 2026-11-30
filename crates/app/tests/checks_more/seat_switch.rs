@@ -34,14 +34,14 @@ fn a_seat_switch_runs_in_the_background_and_the_last_press_stands() {
     shell.drain();
     assert_eq!((register_seat(), shell.settings.role), (Some(Role::Author), Role::Author));
     let home_before = shell.home.as_ref().map(|h| h.root().to_path_buf());
-    answers!(apply(&mut shell, Action::SwitchRole), Applied::Started(Kind::Seat));
+    answers!({ let to = shell.other_role(); apply(&mut shell, Action::SwitchRole { to }) }, Applied::Started(Kind::Seat));
     assert_eq!((shell.seat_wish, shell.settings.role), (Some(Role::Grantee), Role::Author), "the control moves, the shell stays until it lands");
     assert_eq!(shell.home.as_ref().map(|h| h.root().to_path_buf()), home_before, "no home opened on the window's thread");
     drain_until_still(&mut shell);
     assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Grantee), Role::Grantee, None), "landed on the grantee seat");
     assert_ne!(shell.home.as_ref().map(|h| h.root().to_path_buf()), home_before, "in the other seat's home");
-    answers!(apply(&mut shell, Action::SwitchRole), Applied::Started(Kind::Seat));
-    answers!(apply(&mut shell, Action::SwitchRole), Applied::Started(Kind::Seat));
+    answers!({ let to = shell.other_role(); apply(&mut shell, Action::SwitchRole { to }) }, Applied::Started(Kind::Seat));
+    answers!({ let to = shell.other_role(); apply(&mut shell, Action::SwitchRole { to }) }, Applied::Started(Kind::Seat));
     assert_eq!(shell.seat_wish, Some(Role::Grantee), "the second press turned the wish round");
     drain_until_still(&mut shell);
     assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Grantee), Role::Grantee, None), "the last press stands");
@@ -49,7 +49,7 @@ fn a_seat_switch_runs_in_the_background_and_the_last_press_stands() {
     let aside = author_home.with_extension("aside");
     std::fs::rename(&author_home, &aside).expect("moved");
     std::fs::write(&author_home, b"not a home").expect("a file");
-    answers!(apply_settled(&mut shell, Action::SwitchRole), Applied::Trouble(_));
+    answers!({ let to = shell.other_role(); apply_settled(&mut shell, Action::SwitchRole { to }) }, Applied::Trouble(_));
     assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Grantee), Role::Grantee, None), "the register put back, the control on the seat it was");
     std::fs::remove_file(&author_home).expect("gone");
     std::fs::rename(&aside, &author_home).expect("back");

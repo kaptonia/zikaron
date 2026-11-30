@@ -56,6 +56,7 @@ pub struct Row {
     pub network: Option<Chosen>,
     pub unread_network: Option<String>,
     pub reroot_of: Option<Address>,
+    pub last_seat: Option<Role>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +174,13 @@ impl Row {
         }
     }
 
+    pub fn seat_left_or_first(&self) -> Role {
+        match self.last_seat {
+            Some(s) if self.keys.seats().contains(&s) => s,
+            _ => self.first_seat(),
+        }
+    }
+
     pub fn network_now(&self) -> Option<crate::deploy::Network<'_>> {
         crate::deploy::resolve(self.network.as_ref().map(Chosen::name), self.network.as_ref().and_then(Chosen::custom))
     }
@@ -225,6 +233,7 @@ impl Registry {
                     created: r.created.clone(),
                     network,
                     reroot_of: r.reroot_of.map(|a| a.0),
+                    last_seat: r.last_seat.map(Role::as_str),
                 }
             })
             .collect();
@@ -278,6 +287,7 @@ impl Registry {
                 network,
                 unread_network,
                 reroot_of: l.reroot_of.map(Address),
+                last_seat: l.last_seat.and_then(seat_of),
             });
         }
         let current = match book.current {
@@ -456,6 +466,18 @@ impl Fresh {
     pub fn address(&self, seat: Role) -> Option<Address> {
         crate::key::derived(&self.entropy, seat).and_then(|s| s.address())
     }
+
+    pub fn phrase_line(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (i, w) in self.words().iter().enumerate() {
+            if i > 0 {
+                out.push(b' ');
+            }
+            out.extend_from_slice(w.expose().as_bytes());
+        }
+        out.push(b'\n');
+        out
+    }
 }
 
 fn random(n: usize) -> Result<Vec<u8>, Fault> {
@@ -530,10 +552,16 @@ pub fn meets(reg: &Registry, keys: &Keys, label: &str) -> Result<Option<Row>, Fa
         }
         return Err(Fault::known(Known::IdentityExists, first));
     }
-    if !label.is_empty() && reg.rows.iter().any(|r| r.label == label) {
+    name_free(reg, label, None)?;
+    Ok(None)
+}
+
+pub fn name_free(reg: &Registry, label: &str, own: Option<&str>) -> Result<(), Fault> {
+    let label = label.trim();
+    if !label.is_empty() && reg.rows.iter().any(|r| r.label == label && own != Some(r.id.as_str())) {
         return Err(Fault::known(Known::IdentityNameTaken, label.to_string()));
     }
-    Ok(None)
+    Ok(())
 }
 
 pub fn slots_present(row: &Row) -> Result<bool, Fault> {
@@ -638,6 +666,7 @@ pub fn add_words_rooted(reg: &mut Registry, f: &Fresh, backed_words: bool, label
         network: None,
         unread_network: None,
         reroot_of: None,
+        last_seat: None,
     };
     crate::keybox::put(&crate::places::seed_slot(&row.id), &f.entropy)?;
     crate::keybox::add_recovery(&row.id, crate::keybox::PrimaryKind::Words, &f.entropy)?;
@@ -689,6 +718,7 @@ pub fn add_existing_rooted(reg: &mut Registry, s: &Secret, seat: Role, backed_fi
         network: None,
         unread_network: None,
         reroot_of: None,
+        last_seat: None,
     };
     crate::key::install_at(&crate::places::key_slot(&key), s)?;
     crate::key::seal_recovery(&row.id, s)?;
@@ -705,11 +735,12 @@ fn stamp() -> String {
 }
 
 pub fn rename(reg: &mut Registry, id: &str, label: &str) -> Result<Row, Fault> {
-    let Some(r) = reg.rows.iter_mut().find(|r| r.id == id) else {
+    let Some(at) = reg.rows.iter().position(|r| r.id == id) else {
         return Err(Fault::known(Known::NoIdentity, id.to_string()));
     };
-    r.label = label.trim().to_string();
-    Ok(r.clone())
+    name_free(reg, label, Some(id))?;
+    reg.rows[at].label = label.trim().to_string();
+    Ok(reg.rows[at].clone())
 }
 
 pub fn choose_network(reg: &mut Registry, id: &str, name: &str) -> Result<Row, Fault> {
@@ -757,9 +788,21 @@ fn network_value(chosen: &Chosen) -> Value {
     let mut m = vec![("name".to_string(), Value::Str(chosen.name().to_string()))];
     if let Some(c) = chosen.custom() {
         m.push(("chainId".to_string(), Value::Int(c.chain_id)));
+        if let Some(n) = &c.name {
+            m.push(("chainName".to_string(), Value::Str(n.clone())));
+        }
         m.push(("endpoints".to_string(), Value::Arr(c.endpoints.iter().map(|e| Value::Str(e.clone())).collect())));
         m.push(("fromBlock".to_string(), Value::Int(c.from_block)));
         m.push(("registry".to_string(), Value::Str(c.registry.hex())));
+        for (k, a) in [("revocations", c.revocations), ("book", c.book)] {
+            if let Some(a) = a {
+                m.push((k.to_string(), Value::Str(a.hex())));
+            }
+        }
+        if !c.rest.is_empty() {
+            m.push(("restApis".to_string(), Value::Arr(c.rest.iter().map(|e| Value::Str(e.clone())).collect())));
+        }
+        m.sort_by(|a, b| a.0.cmp(&b.0));
     }
     Value::Obj(m)
 }
@@ -797,7 +840,23 @@ fn network_of(v: &Value) -> Option<Chosen> {
             .collect::<Option<Vec<String>>>()?,
         _ => return None,
     };
-    Some(Chosen::Custom(Some(crate::deploy::Custom { chain_id, registry, from_block, endpoints })))
+    let address = |k: &str| match v.member(k) {
+        Some(Value::Str(x)) => Address::parse(x).map(Some),
+        None => Some(None),
+        _ => None,
+    };
+    let (revocations, book) = (address("revocations")?, address("book")?);
+    let rest = match v.member("restApis") {
+        Some(Value::Arr(a)) => a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<String>>>()?,
+        None => Vec::new(),
+        _ => return None,
+    };
+    let name = match v.member("chainName") {
+        Some(Value::Str(n)) => Some(n.clone()),
+        None => None,
+        _ => return None,
+    };
+    Some(Chosen::Custom(Some(crate::deploy::Custom { name, chain_id, registry, from_block, endpoints, revocations, book, rest })))
 }
 
 pub fn owner_of(reg: &Registry, root: &Path) -> Option<(Row, Role)> {
@@ -848,7 +907,14 @@ pub fn follow_machine(reg: &mut Registry) {
 }
 
 pub fn switch(reg: &mut Registry, id: &str, seat: Role) -> Result<Row, Fault> {
-    let row = reg.find(id).cloned().ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    let at = reg.rows.iter().position(|r| r.id == id).ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    if let Some((was, was_seat)) = reg.current.clone() {
+        if let Some(r) = reg.rows.iter_mut().find(|r| r.id == was) {
+            r.last_seat = Some(was_seat);
+        }
+    }
+    reg.rows[at].last_seat = Some(seat);
+    let row = reg.rows[at].clone();
     reg.current = Some((row.id.clone(), seat));
     Ok(row)
 }
@@ -974,7 +1040,27 @@ mod tests {
             network: None,
             unread_network: None,
             reroot_of: None,
+            last_seat: None,
         }
+    }
+
+    #[test]
+    fn a_name_another_identity_holds_is_refused_and_its_own_name_is_kept() {
+        let mut a = row(5, Kind::Words);
+        a.label = "a".into();
+        let mut b = row(9, Kind::Words);
+        b.label = "b".into();
+        let mut reg = Registry { current: None, rows: vec![a.clone(), b.clone()], left: Vec::new() };
+        let taken = rename(&mut reg, &b.id, " a ").unwrap_err();
+        assert_eq!((taken.which(), taken.tail()), (Some(Known::IdentityNameTaken), "a"), "renamed into a name another holds");
+        assert_eq!(reg.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["a", "b"], "the register is left as it was");
+        assert_eq!(rename(&mut reg, &b.id, "b").map(|r| r.label), Ok("b".to_string()), "its own name again");
+        assert_eq!(rename(&mut reg, &b.id, "").map(|r| r.label), Ok(String::new()), "no name is no one's");
+        assert_eq!(rename(&mut reg, &a.id, "").map(|r| r.label), Ok(String::new()), "two with no name");
+        assert_eq!(rename(&mut reg, "0xnobody", "a").unwrap_err().which(), Some(Known::NoIdentity));
+        reg.rows[0].label = "c".into();
+        assert_eq!(name_free(&reg, "c", None).unwrap_err().which(), Some(Known::IdentityNameTaken), "made or imported under a name held: the same one judgement");
+        assert!(name_free(&reg, "d", None).is_ok());
     }
 
     #[test]
@@ -992,7 +1078,7 @@ mod tests {
     #[test]
     fn registry_round_trips_without_key_material() {
         let mut chose = row(9, Kind::Existing);
-        chose.network = Some(Chosen::Custom(Some(crate::deploy::Custom { chain_id: 31337, registry: Address([3; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()] })));
+        chose.network = Some(Chosen::Custom(Some(crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([3; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new() })));
         let mut row_named = row(11, Kind::Words);
         row_named.network = Some(Chosen::named(crate::deploy::DEFAULT));
         let reg = Registry { current: Some((row(7, Kind::Words).id, Role::Grantee)), rows: vec![row(7, Kind::Words), chose, row_named], left: Vec::new() };
@@ -1044,7 +1130,7 @@ mod tests {
         assert_eq!(String::from_utf8(back.to_bytes()).unwrap(), off, "carried whole");
         let id = back.rows[0].id.clone();
         let mut filled = Registry::parse(off.as_bytes()).unwrap();
-        let c = crate::deploy::Custom { chain_id: 5, registry: crate::key::Address([0x22; 20]), from_block: 3, endpoints: vec!["5=https://m.example".to_string()] };
+        let c = crate::deploy::Custom { name: None, chain_id: 5, registry: crate::key::Address([0x22; 20]), from_block: 3, endpoints: vec!["5=https://m.example".to_string()], revocations: None, book: None, rest: Vec::new() };
         assert_eq!(remember_custom(&mut filled, &id, c).ok(), Some(true));
         let written = String::from_utf8(filled.to_bytes()).unwrap();
         assert!(!written.contains("0x10") && !written.contains("n.example"), "the carried cell is gone: {written}");
@@ -1065,7 +1151,7 @@ mod tests {
             let r = Registry::parse(t.as_bytes()).unwrap().rows[0].clone();
             (r.network, r.unread_network.is_some())
         };
-        let filled = crate::deploy::Custom { chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()] };
+        let filled = crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new() };
         let d = crate::deploy::DEFAULT;
         assert_eq!(with(Some(format!("{{\"name\":\"{d}\"}}"))), (Some(Chosen::Row(d.into())), false), "a row alone");
         assert_eq!(with(Some(format!("{{\"name\":\"{}\"}}", crate::deploy::CUSTOM))), (Some(Chosen::Custom(None)), false), "custom alone");
@@ -1078,13 +1164,59 @@ mod tests {
         reg.rows[0].network = Some(Chosen::Custom(Some(filled)));
         let id = reg.rows[0].id.clone();
         assert_eq!(set_network(&mut reg, &id, d).unwrap().network, Some(Chosen::Row(d.into())), "a row chosen: custom's values go with it");
-        assert_eq!(remember_custom(&mut reg, &id, crate::deploy::Custom { chain_id: 1, registry: Address([1; 20]), from_block: 0, endpoints: Vec::new() }).ok(), Some(false), "a row takes no hand-filled values");
+        assert_eq!(remember_custom(&mut reg, &id, crate::deploy::Custom { name: None, chain_id: 1, registry: Address([1; 20]), from_block: 0, endpoints: Vec::new(), revocations: None, book: None, rest: Vec::new() }).ok(), Some(false), "a row takes no hand-filled values");
         let custom = crate::deploy::CUSTOM;
         assert_eq!(set_network(&mut reg, &id, custom).unwrap().network, Some(Chosen::Custom(None)), "custom chosen after a row: nothing filled in yet");
-        let again = crate::deploy::Custom { chain_id: 5, registry: Address([5; 20]), from_block: 1, endpoints: vec!["5=https://m.example".into()] };
+        let again = crate::deploy::Custom { name: None, chain_id: 5, registry: Address([5; 20]), from_block: 1, endpoints: vec!["5=https://m.example".into()], revocations: None, book: None, rest: Vec::new() };
         assert_eq!(remember_custom(&mut reg, &id, again.clone()).ok(), Some(true), "custom takes what is filled in");
         assert_eq!(set_network(&mut reg, &id, custom).unwrap().network, Some(Chosen::Custom(Some(again))), "custom chosen again: what was filled in stays");
         assert_eq!(set_network(&mut reg, &id, d).unwrap().network, Some(Chosen::Row(d.into())));
         assert_eq!(set_network(&mut reg, &id, custom).unwrap().network, Some(Chosen::Custom(None)), "custom after a row again: the earlier values went with their choice");
+    }
+}
+
+#[cfg(test)]
+mod seat_left_tests {
+    use super::*;
+
+    fn words(a: u8) -> Row {
+        let addr = Address([a; 20]);
+        Row {
+            id: addr.hex(),
+            keys: Keys::Both { author: addr, grantee: Address([a.wrapping_add(1); 20]) },
+            author_office: None,
+            grantee_office: None,
+            author_home: format!("/x/{a}/author"),
+            grantee_home: format!("/x/{a}/grantee"),
+            backup_at: NO_BACKUP_AT.to_string(),
+            label: NO_LABEL.to_string(),
+            created: NO_CREATED.to_string(),
+            backed_words: true,
+            backed_file: false,
+            network: None,
+            unread_network: None,
+            reroot_of: None,
+            last_seat: None,
+        }
+    }
+
+    #[test]
+    fn each_identity_is_entered_at_the_seat_it_was_left_in() {
+        let (a, b) = (words(5), words(9));
+        let mut reg = Registry { current: Some((a.id.clone(), Role::Grantee)), rows: vec![a.clone(), b.clone()], left: Vec::new() };
+        let to = |reg: &Registry, id: &str| reg.find(id).map(Row::seat_left_or_first);
+        assert_eq!(to(&reg, &b.id), Some(Role::Author), "never left: its first seat");
+        switch(&mut reg, &b.id, Role::Author).expect("to b");
+        assert_eq!(to(&reg, &a.id), Some(Role::Grantee), "a was left in the grantee's seat");
+        switch(&mut reg, &a.id, Role::Grantee).expect("back to a");
+        assert_eq!(to(&reg, &b.id), Some(Role::Author), "b was left in the author's seat, not a's seat");
+        let bytes = reg.to_bytes();
+        let read = Registry::parse(&bytes).expect("read back");
+        assert_eq!((to(&read, &a.id), to(&read, &b.id)), (Some(Role::Grantee), Some(Role::Author)), "kept on disk");
+        let mut one = words(7);
+        one.keys = Keys::One { seat: Role::Author, addr: Address([7; 20]) };
+        one.grantee_home = UNSEATED.to_string();
+        one.last_seat = Some(Role::Grantee);
+        assert_eq!(one.seat_left_or_first(), Role::Author, "a seat it no longer has: its first");
     }
 }

@@ -112,7 +112,7 @@ pub fn sign_as(s: &Secret, preimage: &[u8], face: Face) -> Result<String, Fault>
 pub fn sign_consent(s: &Secret, root: &[u8; 20], role: &str) -> Result<zikaron_glue::face::Consent, Fault> {
     let address = s.address().ok_or_else(|| Fault::known(Known::KeyMalformed, String::new()))?.0;
     if !zikaron_glue::face::names::is_label(role) {
-        return Err(Fault::known(Known::FaceUnwritable, format!("role {role}")));
+        return Err(Fault::known(Known::FaceUnwritable, format!("role {role}")).said_as(crate::action::face_said(&zikaron_glue::facegate::Barred::Unwritten(zikaron_glue::face::Unwritten::Label { member: "role" }))));
     }
     let (r, a) = (hexfmt::encode(root), hexfmt::encode(&address));
     let sig = s

@@ -60,7 +60,7 @@ impl Own {
     }
 }
 
-pub const DESK: [(&str, &str, Option<&str>); 239] = [
+pub const DESK: [(&str, &str, Option<&str>); 261] = [
     ("FONT_MISSING", "E_FONT_MISSING", None),
     ("FILE_MISSING", "E_FILE_MISSING", None),
     ("DENIED", "E_DENIED", None),
@@ -181,6 +181,28 @@ pub const DESK: [(&str, &str, Option<&str>); 239] = [
     ("IDENTITY_NAME_TAKEN", "E_IDENTITY_NAME_TAKEN", None),
     ("PLACE_ONE_LINE", "E_PLACE_ONE_LINE", None),
     ("NO_IDENTITY", "E_NO_IDENTITY", None),
+    ("IDENTITY_AMBIGUOUS", "E_IDENTITY_AMBIGUOUS", None),
+    ("WORDS_UNWRITTEN", "E_WORDS_UNWRITTEN", None),
+    ("NETWORK_OTHER_CHAIN", "E_NETWORK_OTHER_CHAIN", None),
+    ("CHAIN_NOT_ADDED", "E_CHAIN_NOT_ADDED", None),
+    ("TEST_MODE_FIXED", "E_TEST_MODE_FIXED", None),
+    ("TEST_MODE_WATCHING", "E_TEST_MODE_WATCHING", None),
+    ("CHAIN_KEPT", "E_CHAIN_KEPT", None),
+    ("CONTRACT_CHECK", "E_CONTRACT_CHECK", None),
+    ("CLI_QUEUE_ONLY", "E_CLI_QUEUE_ONLY", None),
+    ("FOR_CELL", "E_FOR_CELL", None),
+    ("NOTHING_IN_RANGE", "E_NOTHING_IN_RANGE", None),
+    ("NO_COPY", "E_NO_COPY", None),
+    ("FETCH_CONFLICT", "E_FETCH_CONFLICT", None),
+    ("HOME_NOT_OPEN", "E_HOME_NOT_OPEN", None),
+    ("ALREADY_QUEUED", "E_ALREADY_QUEUED", None),
+    ("NOTHING_OUT", "E_NOTHING_OUT", None),
+    ("TX_NOT_OUT", "E_TX_NOT_OUT", None),
+    ("CAP_BELOW", "E_CAP_BELOW", None),
+    ("PRICE_NOT_ABOVE", "E_PRICE_NOT_ABOVE", None),
+    ("PRICE_UNREAD", "E_PRICE_UNREAD", None),
+    ("RESENDS_SPENT", "E_RESENDS_SPENT", None),
+    ("NOTHING_TO_FETCH", "E_NOTHING_TO_FETCH", None),
     ("PHRASE_WORDS", "E_PHRASE_WORDS", None),
     ("PHRASE_INVALID", "E_PHRASE_INVALID", None),
     ("PHRASE_CONFIRM", "E_PHRASE_CONFIRM", None),

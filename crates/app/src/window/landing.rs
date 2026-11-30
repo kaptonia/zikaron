@@ -6,6 +6,10 @@ impl Win {
         self.shell.chain_reading()
     }
 
+    pub(super) fn gas_readable(&self) -> bool {
+        self.shell.anchor.is_some() && self.shell.settings.chain_id().is_some_and(|c| self.shell.endpoints.iter().any(|e| e.chain == c))
+    }
+
     pub(super) fn rotate_comes_back(&self, stage: Option<&crate::rotatex::Stage>) -> bool {
         self.ux.rot_walked
             && stage.is_some_and(|s| s.walking())
@@ -34,7 +38,7 @@ impl Win {
         }
         self.paths_landed(ctx, &landed);
         let then = |w: Then| landed.iter().any(|o| o.result.is_ok() && landing::of(o.kind).then == w);
-        if then(Then::ReadChain) && landed.iter().any(|o| matches!(o.result, Ok(Done::Anchored { .. }))) && self.shell.anchor.is_some() && !self.shell.endpoints.is_empty() {
+        if landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) && self.gas_readable() {
             self.auto(Action::ReadChain, now);
         }
         let changing = matches!(crate::action::rotation_stage(&self.shell), Some(crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. } | crate::rotatex::Stage::Unread { written: true, .. }));
@@ -108,6 +112,7 @@ impl Win {
                 Ok(Done::BackupSeen { .. }) => continue,
                 Ok(Done::Vault(_)) => continue,
                 Ok(Done::Path(_)) => continue,
+                Ok(Done::Others(_)) => continue,
                 Ok(Done::CliPath(zikaron_os::cli_path::State::On)) => (t(Key::SaidCliPathOn).to_string(), Tone::Note),
                 Ok(Done::CliPath(zikaron_os::cli_path::State::Off)) => (t(Key::SaidCliPathOff).to_string(), Tone::Note),
                 Ok(Done::CliPath(_)) => continue,
@@ -120,12 +125,7 @@ impl Win {
                 Ok(Done::Rotation { .. }) | Ok(Done::RotateVetted { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
                 Ok(Done::ChainTime(_)) => continue,
                 Ok(Done::Persona(..)) | Ok(Done::FaceBooks(_)) | Ok(Done::RerootFee(_)) | Ok(Done::FaceJoined(_)) | Ok(Done::Behind { .. }) => continue,
-                Ok(Done::NetRead { .. }) => continue,
-                Ok(Done::BasisRead { registry, reading: crate::widex::Reading::Fingerprint, after_nodes: true, .. }) => (fill1(Key::SaidBasisFingerprintKept, &registry.hex()), Tone::Bad),
-                Ok(Done::BasisRead { after_nodes: true, .. }) => continue,
-                Ok(Done::BasisRead { chain, reading, .. }) if reading.admits() => (fill1(Key::SaidBasis, &chain.to_string()), Tone::Note),
-                Ok(Done::BasisRead { registry, reading: crate::widex::Reading::Fingerprint, .. }) => (fill1(Key::SaidBasisFingerprint, &registry.hex()), Tone::Bad),
-                Ok(Done::BasisRead { .. }) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) => continue,
                 Ok(Done::Book { anchors, entries, .. }) => (fill2(Key::SaidBook, &anchors.to_string(), &entries.to_string()), if entries == 0 { Tone::Bad } else { Tone::Note }),
                 Ok(Done::Grants { rows, .. }) => (fill1(Key::SaidGrants, &rows.len().to_string()), Tone::Note),
                 Ok(Done::Diligence(r)) => (diligence_said(&r), if r.double_sold() { Tone::Bad } else { Tone::Note }),

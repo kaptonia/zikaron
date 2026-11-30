@@ -86,7 +86,7 @@ pub fn flow(shell: &Shell) -> Option<Flow> {
     };
     let chain = match side {
         Side::Old => pair.and_then(|p| p.other_chain),
-        Side::New => shell.settings.chain_id,
+        Side::New => shell.settings.chain_id(),
     };
     let joined = pair.and_then(|p| p.joined(&shell.persona)) == Some(true);
     let fee = shell.reroot_fee.as_ref().filter(|f| Some(f.to.hex()) == new);
@@ -202,7 +202,7 @@ impl Win {
         r.part = if started { Part::Steps } else { Part::Intro };
         if !started {
             r.name.clear();
-            r.chain = self.shell.settings.chain_id.map(|c| c.to_string()).unwrap_or_default();
+            r.chain = self.shell.settings.chain_id().map(|c| c.to_string()).unwrap_or_default();
         }
     }
 
@@ -323,7 +323,7 @@ impl Win {
             Some(e) if self.goes_later(e, usize::MAX) => batch.len(),
             _ => 0,
         };
-        let anchoring = self.shell.settings.chain_id;
+        let anchoring = self.shell.settings.chain_id();
         let can_send = self.card_batch().is_some();
         let (mut go, mut close, mut next): (Option<Action>, bool, Option<Part>) = (None, false, None);
         let mut make = false;

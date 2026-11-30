@@ -52,6 +52,10 @@ impl Args {
                 out::misuse(Reason::Args, flag_or_place(k, *at - 1), said);
             }
         }
+        self.meets(needs);
+    }
+
+    pub fn meets(&self, needs: &[crate::verbs::Need]) {
         let given = |f: &str| self.pairs.iter().any(|(k, _, _)| k == f || STANDS_FOR.iter().any(|(flag, of)| k == flag && *of == f));
         for need in needs {
             use crate::verbs::Need;

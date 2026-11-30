@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>ZIKARON Desk</string>
+  <string>Zikaron</string>
   <key>CFBundleDisplayName</key>
-  <string>ZIKARON Desk</string>
+  <string>Zikaron</string>
   <key>CFBundleIdentifier</key>
   <string>com.kaptonia.zikaron.app</string>
   <key>CFBundleExecutable</key>

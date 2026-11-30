@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.2.0
+Version 0.2.1
 
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
 
@@ -13,27 +13,28 @@ anchors the ledger on an Ethereum chain, issues and checks grants on recorded ev
 what others hand over. One app serves two roles: the recorder, who creates an identity, records evidence and
 works, and grants rights; and the user, who holds grants and checks the files they receive.
 
-The command line `zikaron` offers the same ledger actions as the window, one verb per action. It works on plain
+The command line `zikaron` offers the same ledger actions as the window, and local verbs for identities and the
+vault, data folders and networks, the anchoring queue and settings, one verb per action. It works on plain
 ledger folders and on the ledger mirrors and record kits the app exports; the local data the app keeps sealed it
 reads and writes only while "With a credential" is on in the app's Settings > Command line and AI control, bringing a
 program key added there. With `--home`, writing and putting on chain are done by the running desktop app in its own data folder,
-and the entries show in its window at once. `zikaron mcp` lets AI apps call its reading, writing and anchoring verbs through the
-Model Context Protocol (MCP), never handing over a private key nor doing what is done on the desktop by hand, by the
+and the entries show in its window at once. `zikaron mcp` lets AI apps call every verb the command line can do with a credential
+through the Model Context Protocol (MCP), never handing over a private key nor doing what is done on the desktop by hand, by the
 same two ways and with no right of its own; the configuration is copied with "Connect an AI app" in
 Settings > Command line and AI control.
 
 ## Download
 
-The 0.2.0 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.0)):
+The 0.2.1 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.1)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.0-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/ZIKARON-0.2.0-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/ZIKARON-0.2.0-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.0-windows-x86_64.zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/ZIKARON-0.2.0-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.0_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/zikaron-desk_0.2.0_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/ZIKARON-0.2.0-x86_64.AppImage) |
-| Source | [`zikaron-0.2.0-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/zikaron-0.2.0-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.1-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/ZIKARON-0.2.1-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/ZIKARON-0.2.1-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.1-windows-x86_64.zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/ZIKARON-0.2.1-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.1_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/zikaron-desk_0.2.1_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/ZIKARON-0.2.1-x86_64.AppImage) |
+| Source | [`zikaron-0.2.1-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/zikaron-0.2.1-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.0/SHA256SUMS.txt) first, then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.1/SHA256SUMS.txt) first, then install as described under "Install" below.
 
 ## Platforms
 
@@ -45,54 +46,57 @@ Every push to `main` and every pull request builds and runs `cargo test --worksp
 
 ## Networks
 
-The app ships with four known deployments of the registry contract (`base/zikaron-core/contracts`, one
+The app ships with known deployments of the registry contract (`base/zikaron-core/contracts`, one
 pinned build, runtime codeHash `0xfa97a1d9b22fab2b52f4e27c9a965b32734c40001b565ab365d05c887118f57d`):
 
 | Network | Chain id | Registry contract | From block |
 |---|---|---|---|
-| Ethereum mainnet (default) | 1 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 26087229 |
-| Sepolia testnet | 11155111 | `0xC29410B882c4C3b77e33659d2f06ac563e7B08a3` | 11715660 |
-| Arbitrum One | 42161 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 511445184 |
-| OP Mainnet | 10 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 157735914 |
+| Ethereum mainnet (wizard and new identity) | 1 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 26087229 |
+| OP Mainnet ("Add network"'s preset) | 10 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 157735914 |
+| Sepolia testnet (test mode) | 11155111 | `0xC29410B882c4C3b77e33659d2f06ac563e7B08a3` | 11715660 |
 
-Anchoring on mainnet and the two L2 networks spends real ETH for gas. Each identity keeps the network it
-uses: when you create or import an identity, pick any row above under Network; the first-run wizard offers mainnet
-(selected) and a custom network. To try the app out on the testnet, choose Sepolia testnet when you create an
-identity. A custom chain, contract and nodes can also be set in Settings. Settings can also add read-only
-networks, used only to check others' material and never to send transactions.
+Anchoring on mainnet and OP Mainnet spends real ETH for gas. Each data folder has its own set of chains: one
+writing chain, the earlier writing chains of one that has moved chain, and any chains added to watch, read and
+never written. The first-run wizard and new or imported identities list only "Ethereum mainnet" and "Custom"
+under Network; a custom chain takes its chain id, nodes and the addresses of its three contracts (registry, revocations,
+succession book), saved once each passes its check. The "Test mode" switch below them uses the Sepolia testnet;
+a data folder made with it on adds no chain and does not move, while Sepolia entered as a custom chain is a chain like any other. Settings > Network shows one group a chain: "Add
+network" adds OP Mainnet or a custom chain, and "Make it the writing chain" moves chain at a press, there and
+back. Arbitrum One is not a preset: fill it in as a custom chain; a data folder that chose it before reads and
+writes as it did.
 
 ## Install
 
-The 0.2.0 release provides macOS and Linux packages and a Windows zip; each carries the third-party licences.
+The 0.2.1 release provides macOS and Linux packages and a Windows zip; each carries the third-party licences.
 
-**macOS.** Install `ZIKARON.app` from the `.dmg` (drag it into Applications) or with the `.pkg`
+**macOS.** Install `Zikaron.app` from the `.dmg` (drag it into Applications) or with the `.pkg`
 installer. The app is signed with a self-signed certificate (Kaptonia) and is not notarized. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
 
-- With the dmg: before opening the dmg, run the command below, then open the dmg and drag `ZIKARON.app` to Applications:
+- With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Zikaron.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.0-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.1-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
 
   ```
-  xattr -dr com.apple.quarantine /Applications/ZIKARON.app
+  xattr -dr com.apple.quarantine /Applications/Zikaron.app
   ```
 
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.0-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.1-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
 
-macOS 11 or later is required. The command line is `ZIKARON.app/Contents/MacOS/zikaron`; the pkg also installs a
+macOS 11 or later is required. The command line is `Zikaron.app/Contents/MacOS/zikaron`; the pkg also installs a
 copy at `/usr/local/bin/zikaron`. After installing from the dmg, drag the app into Applications first, then turn on "Enable the zikaron command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin`, with the system's administrator password dialog when needed) to type
 `zikaron` in a terminal.
 
-**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.0_amd64.deb`, which installs the window
+**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.1_amd64.deb`, which installs the window
 program `zikaron-desk` and the command line `zikaron` in `/usr/bin`) or the AppImage (make it executable with `chmod +x` and run it;
 it launches the window program only, the command line being inside but not exposed, and neither "Enable the zikaron command" nor "Connect an AI app" is available in it; without FUSE, run it with
 `--appimage-extract-and-run`). Both need glibc 2.31 or later; the packages are not signed, so check them with
@@ -101,7 +105,7 @@ build from source only, as described below.
 The system file dialog goes through the desktop portal, so `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`
 should be installed.
 
-**Windows.** On Windows 10 or 11 (x86_64) use `ZIKARON-0.2.0-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`.
+**Windows.** On Windows 10 or 11 (x86_64) use `ZIKARON-0.2.1-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`.
 
 The user manual is in [`docs/manual/`](docs/manual/) ([English](docs/manual/MANUAL-en.md),
 [中文](docs/manual/MANUAL-zh.md)).
@@ -128,7 +132,7 @@ This produces two binaries:
 
 | Binary | What it is |
 |---|---|
-| `target/release/app` | The desktop window (packaged as `ZIKARON.app` on macOS, as `zikaron-desk` on Linux and as `zikaron-desk.exe` on Windows) |
+| `target/release/app` | The desktop window (packaged as `Zikaron.app` on macOS, as `zikaron-desk` on Linux and as `zikaron-desk.exe` on Windows) |
 | `target/release/zikaron` | The command line |
 
 The build also produces a few small programs: `zk1`, `zkk`, `zka`, `zkg` and `zks` for conformance tests and test
@@ -142,7 +146,7 @@ drivers, and the packaging tool `zikaron-pack`.
 
 | Script | Output |
 |---|---|
-| `packaging/macos/build.sh [--identity NAME]` | `ZIKARON.app` in a `.dmg` and a `.pkg` (macOS) |
+| `packaging/macos/build.sh [--identity NAME]` | `Zikaron.app` in a `.dmg` and a `.pkg` (macOS) |
 | `packaging/linux/build.sh` | Built natively on Linux: `.deb` and AppImage on x86_64; only the `.deb` on aarch64 (the AppImage step stops with an error) |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages from another host, with zig and `cargo-zigbuild` |
 | `cargo run --release --locked -p zikaron-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences (built on Windows with the MSVC toolchain; `.github/workflows/package-windows.yml` runs exactly this) |
@@ -160,14 +164,15 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` only, with no zip and no che
 | `crates/zikaron-store` | Ledger storage on disk (standard library only) |
 | `crates/zikaron-net` | Transport: one HTTP or HTTPS exchange with a node, a REST API or a remote file (TLS set up in one place), through a proxy when one is set, and the system's proxy configuration script |
 | `crates/zikaron-anchor` | Chain access: scanning anchors, JSON-RPC, REST APIs (Etherscan, Blockscout) read as the same questions, sending anchoring transactions |
-| `crates/zikaron-cli` | The `zikaron` command line |
+| `crates/zikaron-cli` | The verbs, answers and MCP of the `zikaron` command line (a library; `crates/app` builds the program) |
 | `crates/zikaron-glue` | Reading and writing disclosure kits and grant files, ledger mirrors, and conventions the app and the command line share |
 | `crates/zikaron-seal` | The sealed layer the app and the command line share: the envelope every local file is sealed in, the key vault, a data folder's sealed ledger, the command line's credential |
 | `crates/zikaron-send` | The sender: chain reads, the exit gate, the queue's lock and steps, signing a batch and waiting for its receipt, finding a record package recipient's key from an address on chain (shared by the app and the command line) |
+| `crates/zikaron-together` | Reading every chain at once: each chain read on its own thread within its own time, each handed back as it is read (standard library only) |
 | `crates/zikaron-os` | What differs by operating system: system randomness, owner-only files, syncing to disk, a rename that replaces, system proxy settings, where the machine directory is, "Enable the zikaron command", the local channel between the app and the command line |
 | `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, checking the AppImage runtime |
 | `crates/zikaron-ui` | The widget library and skin |
-| `crates/app` | The desktop app |
+| `crates/app` | The desktop app, and the `zikaron` command line program |
 | `base/` | The law texts, their reference implementations, conformance corpora and the registry contract |
 | `contracts/` | Registry variants used by tests of the anchoring path |
 | `packaging/` | Packaging scripts for macOS and Linux, and the icons |

@@ -11,32 +11,33 @@ fn homed(verb: &str) -> bool {
 
 #[test]
 fn the_tool_table_names_only_verbs_and_flags_of_the_verb_table() {
-    for v in T.not_writes {
-        assert!(homed(v), "{v} is a row of verbs::HOME");
+    for v in T.withheld {
+        assert!(verbs::VERBS.contains(v), "{v} is a verb");
     }
-    let mut tools: Vec<&str> = verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !T.not_writes.contains(v)).collect();
+    let mut tools: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| zikaron_cli::mcp::given(&T, v)).collect();
     for &(verb, withheld) in T.reads {
         let flags = row(verb, false);
         for f in withheld {
             assert!(flags.contains(f), "{verb} withholds --{f}, a flag of its row");
         }
-        tools.push(verb);
+        assert!(tools.contains(&verb), "{verb} is a tool");
     }
-    for v in T.writes_too.iter().chain(T.home_optional).chain(T.sends) {
+    tools.dedup();
+    for v in T.writes_too.iter().chain(T.home_optional).chain(T.sends).chain(T.door_reads) {
         assert!(tools.contains(v), "{v} is a tool");
     }
     for v in T.writes_too {
         assert!(T.reads.iter().any(|(r, _)| r == v) && homed(v), "{v} is a read tool the desktop does too");
     }
     for &(verb, flag) in T.as_home {
-        assert!(T.reads.iter().any(|(r, _)| *r == verb) && row(verb, false).contains(&flag), "{verb} --{flag}");
+        assert!(tools.contains(&verb) && !homed(verb) && row(verb, false).contains(&flag), "{verb} --{flag}");
     }
     let flags_of = |v: &str| if homed(v) && !T.reads.iter().any(|(r, _)| *r == v) { row(v, true) } else { row(v, false) };
     for &(verb, flag) in T.paths {
         if verb.is_empty() {
             assert!(tools.iter().any(|v| flags_of(v).contains(&flag)), "--{flag} is some tool's");
         } else {
-            assert!(tools.contains(&verb) && flags_of(verb).contains(&flag), "{verb} --{flag}");
+            assert!(tools.contains(&verb) && !homed(verb) && flags_of(verb).contains(&flag), "{verb} --{flag}: a path the desktop's table does not already say");
         }
     }
     for f in T.joined {
@@ -76,4 +77,74 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
         }
     }
     assert!(described > 0, "some parameter takes a path");
+}
+
+fn strs_of(v: Option<&zikaron::json::Value>) -> Vec<String> {
+    v.and_then(zikaron::json::Value::as_arr).map(|a| a.iter().filter_map(zikaron::json::Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
+#[test]
+fn every_verb_is_a_tool_but_the_three_kinds_and_a_local_verb_goes_by_the_credential_to_the_home_given() {
+    use zikaron::json::Value;
+    let list = zikaron_cli::mcp::listed(&T);
+    let tools = list.member("tools").and_then(Value::as_arr).expect("tools");
+    let mut names: Vec<&str> = tools.iter().filter_map(|t| t.member("name").and_then(Value::as_str)).collect();
+    for t in tools {
+        let schema = t.member("inputSchema").expect("a schema");
+        let mut seen: Vec<String> = strs_of(schema.member("required"));
+        let all = seen.len();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), all, "{:?}: each required parameter once", t.member("name"));
+        let groups = ["oneOf", "anyOf"].iter().filter(|k| schema.member(k).is_some()).count();
+        assert!(groups <= 1 || schema.member("allOf").is_some(), "{:?}: one group or all of them", t.member("name"));
+    }
+    let withheld: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| !names.contains(v)).collect();
+    let mut by_kind: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| zikaron_cli::verbs_own::at_desk(v) || *v == "mcp" || *v == "keygen").collect();
+    by_kind.sort();
+    let mut left_out = withheld.clone();
+    left_out.sort();
+    assert_eq!(left_out, by_kind, "the verbs left out are the credential's own at-the-desktop ones, the server and keygen");
+    assert_eq!(T.withheld, ["keygen"]);
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len() + withheld.len(), verbs::VERBS.len());
+    let strs = |v: Option<&Value>| -> Vec<String> { v.and_then(Value::as_arr).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default() };
+    for (name, flag) in [("adopt", "dir"), ("mirror-export", "out")] {
+        let t = tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some(name)).unwrap_or_else(|| panic!("{name} offered"));
+        let schema = t.member("inputSchema").expect("a schema");
+        let props: Vec<String> = match schema.member("properties") {
+            Some(Value::Obj(m)) => m.iter().map(|(k, _)| k.clone()).collect(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(props, ["home", flag], "{name}");
+        assert_eq!(strs(schema.member("required")), ["home", flag], "{name}");
+        assert_eq!(t.member("annotations").and_then(|a| a.member("readOnlyHint")), Some(&Value::Bool(false)), "{name} writes");
+    }
+    let home = std::env::temp_dir().join("h");
+    let dir = std::env::temp_dir().join("d");
+    let ledger = home.join("ledger").display().to_string();
+    let given = vec![("home".to_string(), Value::Str(home.display().to_string())), ("dir".to_string(), Value::Str(dir.display().to_string()))];
+    let desk = zikaron_cli::mcp::argv_of(&T, "adopt", &given, false).expect("a tool").expect("an argv");
+    assert_eq!(desk, ["adopt", "--home", &home.display().to_string(), "--dir", &dir.display().to_string()], "through the desktop: the home given");
+    let data = zikaron_os::machine::here().ok().map(|(m, _)| m.display().to_string());
+    let by_credential = |verb: &str, tail: &[&str]| -> Vec<String> {
+        let mut v = vec![verb.to_string()];
+        if let Some(m) = &data {
+            v.extend(["--data".to_string(), m.clone()]);
+        }
+        v.extend(["--ledger".to_string(), ledger.clone()]);
+        v.extend(tail.iter().map(|x| x.to_string()));
+        v
+    };
+    let alone = zikaron_cli::mcp::argv_of(&T, "adopt", &given, true).expect("a tool").expect("an argv");
+    assert_eq!(alone, by_credential("adopt", &["--dir", &dir.display().to_string()]), "by the credential: this machine's data, and the home it must have open");
+    let auto = vec![("home".to_string(), Value::Str(home.display().to_string())), ("auto".to_string(), Value::Str("on".into()))];
+    let alone = zikaron_cli::mcp::argv_of(&T, "auto-anchor", &auto, true).expect("a tool").expect("an argv");
+    assert_eq!(alone, by_credential("auto-anchor", &["--auto", "on"]), "a local verb by the credential names the home it must have open");
+    assert!(row("auto-anchor", false).contains(&"ledger"), "and the verb takes it");
+    let relative = vec![("home".to_string(), Value::Str(home.display().to_string())), ("out".to_string(), Value::Str("rel".into()))];
+    assert!(matches!(zikaron_cli::mcp::argv_of(&T, "mirror-export", &relative, true), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text())), "the folder whole only");
+    let secret = vec![("home".to_string(), Value::Str(home.display().to_string())), ("chain".to_string(), Value::Str("10".into())), ("base".to_string(), Value::Str("https://x".into())), ("rest-key-file".to_string(), Value::Str("rel".into()))];
+    assert!(matches!(zikaron_cli::mcp::argv_of(&T, "rest-add", &secret, true), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text())), "a secret file whole only");
 }

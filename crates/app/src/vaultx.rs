@@ -295,6 +295,10 @@ pub struct Card {
 }
 
 impl Card {
+    pub fn revoked(&self) -> bool {
+        revoked_in(&states(&self.checks))
+    }
+
     pub fn told(&self) -> bool {
         told(&self.verdict, &self.gaps(), self.chain_unread)
     }
@@ -340,8 +344,12 @@ pub fn head_of(items: &[Vec<u8>]) -> Option<String> {
     items
         .iter()
         .filter_map(|b| zikaron_glue::book::check(b).ok())
-        .max_by_key(|e| e.seq)
+        .max_by_key(|e| crate::ledgerx::pos(e.law, e.seq))
         .map(|e| e.id_hex())
+}
+
+pub fn revoked_in(states: &[(String, String)]) -> bool {
+    states.iter().any(|(tok, st)| tok == zikaron_kit::tokens::Check::Revoked.as_str() && crate::checkx::light_tone(st) == crate::checkx::Tone::Red)
 }
 
 pub fn states(checks: &Value) -> Vec<(String, String)> {
@@ -721,5 +729,39 @@ mod review_tests {
         let mut never = |_: &[String], _: &zikaron_anchor::scan::Pick| -> Result<LineageRead, String> { panic!("not scanned") };
         let cards = review_all(&[(held('e', "not an address"), vec![b"no entry".to_vec()])], None, Some(&mut never), None, &Default::default());
         assert!(!cards[0].said.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod head_tests {
+    use zikaron::json::Value;
+    use zikaron_glue::book::Law;
+
+    #[test]
+    fn the_head_of_a_ledger_in_two_segments_is_the_last_of_the_segment_written_now() {
+        let key = crate::key::Secret::take([0x42; 32]).expect("a key");
+        let body = |s: &str| Value::Obj(vec![("statement_md".into(), Value::Str(s.into()))]);
+        let note = |s: &str| Value::Obj(vec![("content".into(), Value::Str(format!("0x{}", s.repeat(32)))), ("mode".into(), Value::Obj(vec![("mark".into(), Value::Str("v1".into())), ("toolchain".into(), Value::Str(format!("0x{}", "0b".repeat(32))))]))]);
+        let g1 = crate::entryx::seal_under(Law::One, &key, "genesis", 0, None, body("old")).expect("sealed");
+        let a = crate::entryx::seal_under(Law::One, &key, "history", 1, Some(&g1.id), note("0a")).expect("sealed");
+        let b = crate::entryx::seal_under(Law::One, &key, "history", 2, Some(&a.id), note("0b")).expect("sealed");
+        let g2 = crate::entryx::seal_under(Law::Two, &key, "genesis", 0, None, body("new")).expect("sealed");
+        let c = crate::entryx::seal_under(Law::Two, &key, "history", 1, Some(&g2.id), note("0c")).expect("sealed");
+        let items = vec![g1.bytes, a.bytes, b.bytes, g2.bytes, c.bytes.clone()];
+        assert_eq!(super::head_of(&items).map(|h| h.to_ascii_lowercase()), Some(c.id.to_ascii_lowercase()), "the newer segment's last entry, though the old one numbers higher");
+    }
+}
+
+#[cfg(test)]
+mod revoked_tests {
+    use zikaron_kit::tokens::{Check, State};
+
+    #[test]
+    fn a_grant_counts_as_revoked_only_when_its_revocation_check_fails() {
+        let s = |tok: Check, st: State| (tok.as_str().to_string(), st.as_str().to_string());
+        assert!(super::revoked_in(&[s(Check::Revoked, State::Fail)]), "the revocation check failed");
+        assert!(!super::revoked_in(&[s(Check::Revoked, State::Pass)]), "it passed");
+        assert!(!super::revoked_in(&[s(Check::Revoked, State::Unknown)]), "not read yet");
+        assert!(!super::revoked_in(&[s(Check::Expired, State::Fail)]), "another check failed");
     }
 }

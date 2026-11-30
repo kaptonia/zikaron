@@ -48,3 +48,120 @@ fn the_deb_is_summed_before_the_appimage_is_tried() {
     assert!(deb < deb_sum && deb_sum < runtime, "summed after it is built and before the AppImage step");
     assert!(text.contains("set -euo pipefail"), "a refused step stops the build non-zero");
 }
+
+fn package_names() -> Vec<String> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(root().join("crates")).expect("crates").flatten() {
+        let Ok(t) = std::fs::read_to_string(e.path().join("Cargo.toml")) else { continue };
+        let package = t.split("[package]").nth(1).unwrap_or("");
+        if let Some(n) = package.lines().find_map(|l| l.trim().strip_prefix("name = \"").and_then(|r| r.strip_suffix('"'))) {
+            v.push(n.to_string());
+        }
+    }
+    v
+}
+
+fn bin_names(manifest: &str) -> Vec<String> {
+    manifest.split("[[bin]]").skip(1).filter_map(|b| b.lines().find_map(|l| l.trim().strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')).map(str::to_string))).collect()
+}
+
+fn values_after<'a>(text: &'a str, flag: &str) -> Vec<&'a str> {
+    text.split(flag).skip(1).filter_map(|r| r.split_whitespace().next()).map(|v| v.trim_matches(|c| c == '"' || c == '\\')).collect()
+}
+
+#[test]
+fn the_flake_builds_from_what_the_tree_holds() {
+    let flake = read("flake.nix");
+    let tokens: Vec<&str> = flake.split(|c: char| c.is_whitespace() || c == '"' || c == ';' || c == '(' || c == ')').filter(|w| !w.is_empty()).collect();
+    let mut named: Vec<String> = tokens.iter().filter_map(|w| w.strip_prefix("./")).map(str::to_string).collect();
+    named.extend(tokens.iter().filter(|w| w.starts_with("packaging/") || w.starts_with("crates/") || **w == "LICENSE").map(|w| w.to_string()));
+    for n in ["rust-toolchain.toml", "Cargo.lock", "crates/app/Cargo.toml", "packaging/linux/zikaron-desk.desktop", "LICENSE"] {
+        assert!(named.iter().any(|x| x == n), "flake.nix reads {n}");
+    }
+    for n in &named {
+        match n.split_once('*') {
+            Some((dir, ext)) => {
+                let d = root().join(dir.trim_end_matches('/'));
+                let held = std::fs::read_dir(&d).map(|r| r.flatten().any(|e| e.file_name().to_string_lossy().ends_with(ext))).unwrap_or(false);
+                assert!(held, "flake.nix reads {n}: nothing there");
+            }
+            None => assert!(root().join(n).exists(), "flake.nix reads {n}: not in the tree"),
+        }
+    }
+    assert!(
+        flake.contains("builtins.readFile ./crates/app/Cargo.toml") && flake.contains(".package.version") && !flake.contains("version = \""),
+        "flake.nix takes the version from crates/app/Cargo.toml, writing none of its own"
+    );
+    assert!(
+        flake.contains("SOURCE_DATE_EPOCH = toString self.lastModified;"),
+        "flake.nix gives the build the time of the source it builds, so the about page dates the build by it"
+    );
+    let packages = package_names();
+    let built = values_after(&flake, "\"-p\"");
+    let rooted = values_after(&flake, "--root");
+    assert!(!built.is_empty() && !rooted.is_empty(), "flake.nix builds and lists packages");
+    for p in built.iter().chain(&rooted) {
+        assert!(packages.iter().any(|x| x == p), "flake.nix names package {p}: not in the workspace");
+    }
+    let kept = flake.split(") ;; *)").next().and_then(|h| h.rsplit(" in ").next()).expect("flake.nix keeps the shipped binaries by name");
+    let mut bins: Vec<String> = Vec::new();
+    for p in &built {
+        let manifest = read(&format!("crates/{p}/Cargo.toml"));
+        bins.extend(bin_names(&manifest));
+    }
+    for b in kept.split('|') {
+        assert!(bins.iter().any(|x| x == b), "flake.nix keeps binary {b}: no package it builds makes it");
+    }
+    let deb = read("packaging/linux/cross-build.sh");
+    assert_eq!(values_after(&flake, "--with"), values_after(&deb, "--with"), "flake.nix lists the fonts the Linux packages list");
+    for doc in ["share/doc/zikaron-desk/copyright", "share/doc/zikaron-desk/THIRD-PARTY-LICENSES.txt"] {
+        assert!(flake.contains(&format!("$out/{doc}")) && deb.contains(&format!("/usr/{doc}")), "flake.nix installs {doc} where the .deb does");
+    }
+}
+
+fn jobs(workflow: &str) -> Vec<(String, String)> {
+    let body = workflow.split("\njobs:\n").nth(1).expect("the workflow has jobs");
+    let mut v: Vec<(String, String)> = Vec::new();
+    for line in body.lines() {
+        match line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')).filter(|l| !l.starts_with(' ')) {
+            Some(name) => v.push((name.to_string(), String::new())),
+            None => {
+                if let Some((_, b)) = v.last_mut() {
+                    b.push_str(line);
+                    b.push('\n');
+                }
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise() {
+    let w = read(".github/workflows/test.yml");
+    let jobs = jobs(&w);
+    let job = |n: &str| jobs.iter().find(|(k, _)| k == n).map(|(_, b)| b.as_str()).unwrap_or_else(|| panic!("no job {n}"));
+    assert!(w.contains("  workflow_dispatch:\n") && w.contains("options: [macos, linux, windows]"), "started by hand with a cell of three");
+    for n in ["test", "nix"] {
+        assert!(job(n).contains("if: github.event_name != 'workflow_dispatch'"), "{n} runs on push and pull request, not by hand");
+    }
+    let one = job("one");
+    assert!(one.contains("if: github.event_name == 'workflow_dispatch'"), "one runs only by hand");
+    assert_eq!(jobs.len(), 3, "three jobs: test, nix, one");
+    let cells: Vec<(&str, &str)> = job("test").lines().filter_map(|l| l.trim().strip_prefix("- name: ")).zip(job("test").lines().filter_map(|l| l.trim().strip_prefix("os: "))).collect();
+    assert_eq!(cells.len(), 3, "three cells");
+    let runs_on = one.lines().find_map(|l| l.trim().strip_prefix("runs-on: ")).expect("one names its image");
+    for (cell, os) in &cells {
+        assert!(runs_on.contains(&format!("'{os}'")), "one runs {cell} on the cell's own image {os}");
+    }
+    for (cell, os) in &cells[..2] {
+        assert!(runs_on.contains(&format!("inputs.cell == '{cell}' && '{os}'")), "one picks {os} for {cell}");
+    }
+    let only: Vec<&str> = w.lines().filter(|l| l.contains("inputs.only")).collect();
+    assert_eq!(only, ["          ONLY: ${{ inputs.only }}"], "the arguments reach the shell only through the environment");
+    assert!(one.contains("cargo test --locked --release \"${only[@]}\""), "one tests as the cells test, with the arguments as given");
+    let nix = job("nix");
+    let pin = nix.split("cachix/install-nix-action@").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("");
+    assert!(pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()), "the Nix install is pinned by commit: {pin}");
+    assert!(nix.contains("continue-on-error: true") && nix.contains("nix build -L"), "nix builds the flake and is not required");
+}

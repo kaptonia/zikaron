@@ -191,34 +191,35 @@ pub(super) fn queue_it(shell: &mut Shell, id: &str) -> Enqueued {
 }
 
 pub(super) fn enqueue(shell: &mut Shell, id: &str) -> (bool, Enqueued) {
+    match enqueued(shell, id) {
+        Ok(Some(n)) => (true, n),
+        Ok(None) => (false, Enqueued { queued: shell.queue.len(), next: Next::Held }),
+        Err(f) => {
+            shell.faults.push(f);
+            (false, Enqueued { queued: shell.queue.len(), next: Next::Held })
+        }
+    }
+}
+
+pub(super) fn queue_said(shell: &mut Shell, id: &str) -> Result<Enqueued, crate::fault::Fault> {
+    let got = enqueued(shell, id);
+    shell.flow.queue = if matches!(got, Ok(Some(_))) { crate::anchorx::Step::Done } else { crate::anchorx::Step::Failed };
+    got?.ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))
+}
+
+fn enqueued(shell: &mut Shell, id: &str) -> Result<Option<Enqueued>, crate::fault::Fault> {
     let Some(home) = shell.home.as_ref() else {
-        return (false, Enqueued { queued: shell.queue.len(), next: Next::Held });
+        return Ok(None);
     };
     let at = now_secs();
     let place = home.ledger().ok().and_then(|l| l.pile().ok()).map(|p| zikaron_seal::queue::places_of(&p.items)).and_then(|m| m.get(&id.to_ascii_lowercase()).copied());
     let others: Vec<u64> = shell.basis_chains().into_iter().skip(1).map(|(c, _, _)| c).collect();
-    let landed = match crate::queue::amend(home, |q| q.push_placed(id, place.is_some_and(|p| p.alone), place.and_then(|p| p.carried_on), &others, at)) {
-        Ok((said, q)) => {
-            shell.queue = q;
-            match said {
-                crate::queue::Pushed::Queued | crate::queue::Pushed::InQueue => true,
-                crate::queue::Pushed::Anchored => {
-                    shell.faults.push(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id.to_string()));
-                    false
-                }
-            }
-        }
-        Err(f) => {
-            shell.faults.push(f);
-            false
-        }
-    };
-    let next = if !landed {
-        Next::Held
-    } else if shell.settings.auto_anchor {
-        Next::Send
-    } else {
-        Next::Wait
-    };
-    (landed, Enqueued { queued: shell.queue.len(), next })
+    let (said, q) = crate::queue::amend(home, |q| q.push_placed(id, place.is_some_and(|p| p.alone), place.and_then(|p| p.carried_on), &others, at))?;
+    shell.queue = q;
+    match said {
+        crate::queue::Pushed::Anchored => return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id.to_string())),
+        crate::queue::Pushed::Queued | crate::queue::Pushed::InQueue => {}
+    }
+    let next = if shell.settings.auto_anchor { Next::Send } else { Next::Wait };
+    Ok(Some(Enqueued { queued: shell.queue.len(), next }))
 }

@@ -72,6 +72,7 @@ pub struct Line {
     pub created: String,
     pub network: Option<Value>,
     pub reroot_of: Option<[u8; 20]>,
+    pub last_seat: Option<&'static str>,
 }
 
 impl Line {
@@ -145,6 +146,9 @@ impl Book {
                 ];
                 if let Some(n) = &r.network {
                     m.push(("network", n.clone()));
+                }
+                if let Some(seat) = r.last_seat {
+                    m.push(("lastSeat", s(seat)));
                 }
                 if let Some(o) = &r.reroot_of {
                     m.push(("rerootOf", s(&zikaron::hexfmt::encode(o))));
@@ -267,6 +271,10 @@ impl Book {
                     Some(Value::Str(x)) => Some(address(&x).ok_or("rerootOf")?),
                     Some(_) => return Err("rerootOf".into()),
                 },
+                last_seat: match field(it, "lastSeat") {
+                    Some(Value::Str(x)) => seat_word(&x),
+                    _ => None,
+                },
             };
             let named = author.or(grantee).map(|a| zikaron::hexfmt::encode(&a)).unwrap_or_default();
             if line.id != named {
@@ -323,6 +331,7 @@ mod tests {
             created: NO_CREATED.into(),
             network: None,
             reroot_of: None,
+            last_seat: None,
         }
     }
 

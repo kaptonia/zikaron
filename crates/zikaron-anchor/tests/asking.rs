@@ -289,9 +289,9 @@ fn a_question_in_flight_ends_with_its_slowest_node_and_leaves_nothing_running() 
 
 #[test]
 fn work_on_every_item_at_once_keeps_order_and_survives_a_worker_that_panics() {
-    let got = endpoints::until_enough(vec![3u64, 1, 2], |n| { std::thread::sleep(Duration::from_millis(n * 20)); n * 10 }, || 0, endpoints::every);
+    let got = endpoints::until_enough(vec![3u64, 1, 2], |n| { std::thread::sleep(Duration::from_millis(n * 20)); n * 10 }, || 0, endpoints::every, |_: &u64| false);
     assert_eq!(got, vec![Some(30), Some(10), Some(20)]);
-    let got = endpoints::until_enough(vec![1u64, 2, 3], |n| if n == 2 { panic!("a worker fell") } else { n }, || 99, endpoints::every);
+    let got = endpoints::until_enough(vec![1u64, 2, 3], |n| if n == 2 { panic!("a worker fell") } else { n }, || 99, endpoints::every, |_: &u64| false);
     assert_eq!(got, vec![Some(1), Some(99), Some(3)]);
 }
 
@@ -311,6 +311,7 @@ fn enough_hands_back_at_once_and_the_one_on_its_way_finds_the_stop_set() {
         },
         || u64::MAX,
         |slots: &[Option<u64>]| slots.iter().flatten().count() >= 2,
+        |_: &u64| false,
     );
     assert!(t.elapsed() < Duration::from_millis(1000), "waited for the held one: {:?}", t.elapsed());
     assert_eq!(got, vec![Some(0), Some(1), None]);
@@ -338,10 +339,12 @@ fn a_stop_reaches_the_askings_inside() {
                 },
                 || (),
                 endpoints::every,
+                |_: &()| false,
             );
         },
         || (),
         |slots: &[Option<()>]| slots.iter().flatten().count() >= 1,
+        |_: &()| false,
     );
     std::thread::sleep(Duration::from_millis(1100));
     assert_eq!(inner_stopped.load(Ordering::SeqCst), 2, "the inner workers of the outer one still on its way saw the stop");
@@ -612,4 +615,18 @@ fn enough_is_two_places_by_the_kind_of_read() {
     assert!(!judge::enough("eth_getTransactionCount", &no_params(), &got(&[("http://a", Ok("\"0x5\"")), ("http://b", Ok("\"x\""))]), None), "an answer that is no number");
     assert_eq!(judge::enough_of("eth_feeHistory", &no_params()), judge::Enough::Conservative);
     assert_eq!(judge::enough_of("eth_getBlockByNumber", &Value::Arr(vec![Value::Str("0x40".into()), Value::Bool(false)])), judge::Enough::Alike);
+}
+
+#[test]
+fn once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds() {
+    let t = Instant::now();
+    let got = endpoints::until_enough(vec![10u64, 8_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| true);
+    let took = t.elapsed();
+    assert_eq!(got, vec![Some(10), Some(u64::MAX)], "the one not in by then is read as not answered");
+    assert!(took >= endpoints::GRACE_LEAST && took < Duration::from_millis(5_000), "waited the least grace, not the whole time: {took:?}");
+    assert_eq!(endpoints::grace_after(Duration::from_secs(4)), Duration::from_secs(8), "twice the first one's time");
+    let t = Instant::now();
+    let got = endpoints::until_enough(vec![10u64, 2_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| false);
+    assert_eq!(got, vec![Some(10), Some(2_000)], "an answer that is no answer starts no wait");
+    assert!(t.elapsed() >= Duration::from_millis(2_000));
 }

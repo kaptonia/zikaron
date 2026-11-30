@@ -161,7 +161,56 @@ fn under<R>(marks: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>, work: imp
     work()
 }
 
-pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool) -> Vec<Option<R>>
+pub use zikaron_together::{Each, Got};
+
+pub fn each_chain<P, R, E>(chains: Vec<Each<P>>, work: impl Fn(u64, P) -> Result<R, E> + Send + Sync + 'static, land: impl FnMut(u64, &Got<R, E>)) -> Vec<(u64, Got<R, E>)>
+where
+    P: Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
+    let action = crate::action::current().map(|a| a.worker());
+    let marks = STOPS.with(|s| s.borrow().clone());
+    let reading = crate::oneread::is_open();
+    let carried = std::sync::Mutex::new((action, marks));
+    zikaron_together::read(
+        chains,
+        move |chain, part, stop| {
+            let (action, mut marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            marks.push(stop.flag());
+            crate::action::within(action, || under(marks, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) }))
+        },
+        land,
+    )
+}
+
+pub fn each_chain_here<P, R, E>(chains: Vec<(u64, P)>, work: impl Fn(u64, P) -> Result<R, E> + Sync, land: impl FnMut(u64, &Got<R, E>)) -> Vec<(u64, Got<R, E>)>
+where
+    P: Send,
+    R: Send,
+    E: Send,
+{
+    let action = crate::action::current().map(|a| a.worker());
+    let marks = STOPS.with(|s| s.borrow().clone());
+    let reading = crate::oneread::is_open();
+    let carried = std::sync::Mutex::new((action, marks));
+    zikaron_together::read_here(
+        chains,
+        |chain, part| {
+            let (action, marks) = carried.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            crate::action::within(action, || under(marks, || if reading { crate::oneread::one_read(|| work(chain, part)) } else { work(chain, part) }))
+        },
+        land,
+    )
+}
+
+pub const GRACE_LEAST: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub fn grace_after(first: std::time::Duration) -> std::time::Duration {
+    (first * 2).max(GRACE_LEAST)
+}
+
+pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
 where
     T: Send + 'static,
     R: Send + 'static,
@@ -179,6 +228,7 @@ where
     let mark = Arc::new(AtomicBool::new(false));
     let mut marks = STOPS.with(|s| s.borrow().clone());
     marks.push(mark.clone());
+    let began = std::time::Instant::now();
     let work = Arc::new(work);
     let action = crate::action::current().map(|a| a.worker());
     let (tx, rx) = mpsc::channel::<(usize, Option<R>)>();
@@ -214,12 +264,23 @@ where
             return stop(slots);
         }
     }
+    let mut until: Option<std::time::Instant> = slots.iter().flatten().any(&answered).then(|| std::time::Instant::now() + grace_after(began.elapsed()));
     for _ in 0..started {
-        let Ok((i, got)) = rx.recv() else { break };
+        let came = match until {
+            None => rx.recv().ok(),
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(std::time::Instant::now())).ok(),
+        };
+        let Some((i, got)) = came else { break };
         slots[i] = Some(got.unwrap_or_else(&lost));
         if enough(&slots) {
             return stop(slots);
         }
+        if until.is_none() && slots[i].as_ref().is_some_and(&answered) {
+            until = Some(std::time::Instant::now() + grace_after(began.elapsed()));
+        }
+    }
+    for s in slots.iter_mut().filter(|s| s.is_none()) {
+        *s = Some(lost());
     }
     stop(slots)
 }
@@ -237,6 +298,7 @@ pub fn ask_each(nodes: Vec<(String, Box<dyn crate::rpc::Endpoint + Send>)>, meth
             let view: Vec<(String, Option<&Result<crate::wire::W, crate::rpc::Trouble>>)> = seen.iter().cloned().zip(slots.iter().map(Option::as_ref)).collect();
             enough(&view)
         },
+        |got: &Result<crate::wire::W, crate::rpc::Trouble>| got.is_ok(),
     )
     .into_iter()
     .zip(names)
@@ -388,7 +450,14 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                 x.run = None;
             }
         }
-        Err(t) if crate::patience::class_of(t) == crate::patience::Class::RateLimited => {
+        Err(t @ crate::rpc::Trouble::Transport(crate::rpc::Broke::Late { deadline, .. })) if !probe && *deadline >= zikaron_net::Limits::from_env().deadline => {
+            note_limited(place, method, t);
+            let now = limit_clock();
+            if let Some(x) = limits().get_mut(&key(place, method)) {
+                begin_rest(x, now);
+            }
+        }
+        Err(t) if crate::patience::class_of(t) == crate::patience::Class::RateLimited || (probe && crate::patience::class_of(t) == crate::patience::Class::Timeout) => {
             if probe {
                 note_limited(place, method, t);
                 let now = limit_clock();

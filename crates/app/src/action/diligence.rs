@@ -1,29 +1,21 @@
 use super::*;
 
 pub(super) fn ground_bare(shell: &Shell) -> Result<crate::auditx::Ground, crate::fault::Fault> {
-    let chain = shell.settings.chain_id.ok_or_else(|| {
+    let chain = shell.settings.chain_id().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
     })?;
-    let registry = shell.settings.registry.ok_or_else(|| {
+    let registry = shell.settings.registry().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new())
     })?;
     Ok(crate::auditx::Ground {
         chain,
         registry,
-        from_block: shell.settings.from_block,
-        to_block: shell.settings.from_block,
+        from_block: shell.settings.from_block(),
+        to_block: shell.settings.from_block(),
         senders: Vec::new(),
-        earlier: Vec::new(),
+        earlier: super::audit::earlier_windows(shell, chain),
+        sites: shell.settings.sites(chain),
     })
-}
-
-pub(super) fn to_head(
-    eps: &[crate::chainx::Endpoint],
-    mut g: crate::auditx::Ground,
-) -> Result<crate::auditx::Ground, crate::fault::Fault> {
-    let (head, _) = crate::chainx::head_block(eps, g.chain)?;
-    g.to_block = head.max(g.from_block);
-    Ok(g)
 }
 
 pub(super) fn diligence(
@@ -43,7 +35,7 @@ pub(super) fn diligence(
     let window = window_of(from, to)?;
     let g = ground_bare(shell)?;
     let eps = shell.endpoints.clone();
-    let nets = read_nets_now()?;
+    let nets = shell.settings.watched();
     if crate::readnets::all_endpoints(&eps, &nets).is_empty() {
         return Err(crate::fault::Fault::known(
             crate::fault::Known::NoEndpoint,

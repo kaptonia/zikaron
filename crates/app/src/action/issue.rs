@@ -36,7 +36,7 @@ pub(super) fn grant_first(shell: &mut Shell, a: Action) -> Applied {
         Ok(w) => w,
         Err(f) => return shell.trouble(f),
     };
-    let Some(chain) = shell.settings.chain_id else { return shell.trouble(Fault::known(Known::NoChainId, String::new()).owned(issue_refused())) };
+    let Some(chain) = shell.settings.chain_id() else { return shell.trouble(Fault::known(Known::NoChainId, String::new()).owned(issue_refused())) };
     let settle = match settle_of(shell, &waiting) {
         Ok(s) => s,
         Err(f) => return shell.trouble(f),
@@ -73,7 +73,7 @@ struct Settle {
     pile: Vec<Vec<u8>>,
     clash: Vec<String>,
     waiting: Vec<String>,
-    chains: Vec<(u64, Vec<crate::chainx::Endpoint>)>,
+    chains: Vec<(u64, Vec<crate::chainx::Endpoint>, zikaron_anchor::revoke::Sites)>,
 }
 
 fn settle_of(shell: &Shell, clash: &[String]) -> Result<Option<Settle>, crate::fault::Fault> {
@@ -86,7 +86,7 @@ fn settle_of(shell: &Shell, clash: &[String]) -> Result<Option<Settle>, crate::f
     let mut chains: Vec<u64> = waiting.iter().filter_map(|g| zikaron_send::withdraw::member_chain(&pile, g)).collect();
     chains.sort_unstable();
     chains.dedup();
-    let chains = chains.into_iter().map(|c| (c, nodes_of(shell, c))).collect();
+    let chains = chains.into_iter().map(|c| (c, nodes_of(shell, c), shell.settings.sites(c))).collect();
     Ok(Some(Settle { pile, clash: clash.to_vec(), waiting, chains }))
 }
 
@@ -100,21 +100,23 @@ fn check_first_settling(shell: &mut Shell, then: Action, chain: u64, settle: Opt
         Err(f) => return shell.trouble(f),
     };
     let eps = nodes_of(shell, chain);
+    let sites = shell.settings.sites(chain);
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf());
     let sealed = matches!(&shell.persona, crate::facex::State::Read(b) if zikaron_glue::facegate::sealed(&b.table).is_err())
         || shell.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).is_some_and(|p| zikaron_glue::facegate::written_reroot(&p.items).is_some());
     match shell.tasks.spawn(Kind::Gate, move || {
         crate::chainx::speak();
         if let Some(st) = settle {
-            let eps: Vec<crate::chainx::Endpoint> = st.chains.iter().flat_map(|(c, eps)| eps.iter().filter(|e| e.chain == *c).cloned()).collect();
-            let unread = zikaron_send::withdraw::read_back(&eps, &st.pile, &st.waiting, &crate::sendx::record::noticed(), crate::sendx::record::add_noticed)?;
+            let eps: Vec<crate::chainx::Endpoint> = st.chains.iter().flat_map(|(c, eps, _)| eps.iter().filter(|e| e.chain == *c).cloned()).collect();
+            let sites = |c: u64| st.chains.iter().find(|(x, _, _)| *x == c).map_or_else(|| zikaron_anchor::revoke::Sites::table(c), |(_, _, s)| *s);
+            let unread = zikaron_send::withdraw::read_back(&eps, &sites, &st.pile, &st.waiting, &crate::sendx::record::noticed(), crate::sendx::record::add_noticed)?;
             let standing = zikaron_send::withdraw::standing(&st.pile, &crate::sendx::record::noticed());
             let still: Vec<String> = st.clash.iter().filter(|g| zikaron_send::withdraw::written(&standing, g).is_none()).cloned().collect();
             if let zikaron_seal::terms::Withheld::Undecided(ids) = zikaron_send::withdraw::undecided(zikaron_seal::terms::Withheld::Clash(still), &st.pile, &unread) {
                 return Err(super::grant::undecided(&ids));
             }
         }
-        let member = zikaron_send::issue::check(&eps, chain, &seat).map_err(|t| {
+        let member = zikaron_send::issue::check(&eps, chain, sites, &seat).map_err(|t| {
             let f = crate::fault::Fault::from(t).owned(issue_refused());
             if sealed && f.which() == Some(crate::fault::Known::RootNotInBook) {
                 f.worded(None, Some(crate::lang::Key::FaultNextRootNotInBookSealed))
@@ -142,7 +144,7 @@ pub fn issued(shell: &mut Shell, root: Option<std::path::PathBuf>, then: Action,
         return Some(shell.trouble(crate::fault::Fault::known(k, String::new())));
     }
     Some(match then {
-        Action::DraftGrant { draft, exclusive, terms_file } => match grant_rules(shell, &draft, terms_file.as_deref(), false).and_then(|_| sign_grant(shell, &draft, exclusive, terms_file.as_deref(), member)) {
+        Action::DraftGrant { draft, exclusive, terms_file } => match grant_rules(shell, &draft, terms_file.as_deref(), false).and_then(|_| sign_grant(shell, &draft, super::grant::Terms::Fresh { exclusive, file: terms_file.as_deref() }, member)) {
             Ok((id, q)) => Applied::Granted { id, queued: q.queued, next: q.next },
             Err(f) => shell.trouble(f),
         },
@@ -179,14 +181,15 @@ fn notice_first(shell: &mut Shell, grant: &str, case: &str) -> Result<Applied, c
     let ask = crate::exitgate::ask_of(shell).map_err(|f| f.owned(send_refused()))?;
     let chain = pair.member.chain;
     let eps = nodes_of(shell, chain);
+    let sites = shell.settings.sites(chain);
     let urls: Vec<crate::chainx::NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf());
     let g = pair.grant;
     let grant_id = member_id;
     match shell.tasks.spawn(Kind::Gate, move || {
         crate::chainx::speak();
-        let pass = crate::exitgate::pass(&ask).map_err(|f| f.owned(send_refused()))?;
-        let noticed = zikaron_send::withdraw::notice(zikaron_send::one::Through::Gate(&pass), &eps, &urls, chain, &g, &entry_b, &secret, std::time::Duration::from_secs(60)).map_err(|t| {
+        let pass = crate::exitgate::pass_touching(&ask, &crate::exitgate::Touches::None).map_err(|f| f.owned(send_refused()))?;
+        let noticed = zikaron_send::withdraw::notice(zikaron_send::one::Through::Gate(&pass), &eps, &urls, chain, sites, &g, &entry_b, &secret, std::time::Duration::from_secs(60)).map_err(|t| {
             let included = t.code != zikaron_send::Code::NotIncluded;
             let f = crate::fault::Fault::from(t);
             if included {
@@ -237,7 +240,12 @@ fn migrate(shell: &mut Shell, member: zikaron_send::issue::Member) -> Result<(us
     for (old, body, exclusive) in olds {
         let d = draft_again(&old, &body);
         grant_rules(shell, &d, None, false)?;
-        let (_, q) = sign_grant(shell, &d, exclusive, None, member)?;
+        let kept = shell.home.as_ref().map(|h| crate::termsx::record(h, &old)).transpose()?.flatten();
+        let carried = match kept {
+            Some(r) => crate::termsx::Record { exclusive, ..r },
+            None => crate::termsx::Record { grant: String::new(), terms: d.terms.trim().to_ascii_lowercase(), exclusive, doc: None, name: None },
+        };
+        let (_, q) = sign_grant(shell, &d, super::grant::Terms::Carried(carried), member)?;
         last = q;
         count += 1;
     }
@@ -280,6 +288,6 @@ pub(super) fn migrate_first(shell: &mut Shell) -> Applied {
             return shell.trouble(f);
         }
     }
-    let Some(chain) = shell.settings.chain_id else { return shell.trouble(Fault::known(Known::NoChainId, String::new())) };
+    let Some(chain) = shell.settings.chain_id() else { return shell.trouble(Fault::known(Known::NoChainId, String::new())) };
     check_first(shell, Action::MigrateGrants, chain)
 }

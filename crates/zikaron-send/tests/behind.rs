@@ -233,3 +233,19 @@ fn an_audit_gives_way_to_a_read_in_front() {
     assert_eq!(audits.state(&key(5)), State::Done("landed".into()));
     assert_eq!(front_asked.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_part_stands_only_while_auditing_and_the_whole_replaces_it() {
+    let audits: Audits<String, String> = Audits::new(None);
+    assert!(!audits.part(&key(3), "early".into()), "nothing asked: no part");
+    assert_eq!(audits.state(&key(3)), State::Unaudited);
+    audits.ask(key(3), Job { keeper: None, work: Box::new(|| Ok("whole".into())) });
+    assert!(audits.part(&key(3), "one chain".into()), "asked: a part stands");
+    assert_eq!(audits.state(&key(3)), State::Partial("one chain".into()));
+    assert!(!audits.ask(key(3), Job { keeper: None, work: Box::new(|| Ok("again".into())) }), "a part is still in flight: not asked again");
+    assert!(audits.part(&key(3), "two chains".into()), "a later part replaces the earlier");
+    audits.run();
+    assert_eq!(audits.state(&key(3)), State::Done("whole".into()), "the whole replaces the part");
+    assert!(!audits.part(&key(3), "late".into()), "after the whole: no part");
+    assert_eq!(audits.state(&key(3)), State::Done("whole".into()));
+}

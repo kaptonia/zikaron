@@ -40,16 +40,6 @@ pub fn base_of(typed: &str) -> Result<Base, Fault> {
     Ok(Base { url })
 }
 
-pub fn is_address(typed: &str) -> bool {
-    match typed.trim().split_once("://") {
-        Some((scheme, _)) => {
-            let mut c = scheme.chars();
-            c.next().is_some_and(|f| f.is_ascii_alphabetic()) && c.all(|x| x.is_ascii_alphanumeric() || matches!(x, '+' | '-' | '.'))
-        }
-        None => false,
-    }
-}
-
 fn limits() -> zikaron_anchor::rpc::Limits {
     let secs = std::env::var(zikaron_anchor::rpc::env::TIMEOUT_SECS).ok().and_then(|x| x.parse::<u64>().ok()).filter(|n| *n > 0).map(|n| n.min(TIMEOUT_SECS)).unwrap_or(TIMEOUT_SECS);
     let cap = std::time::Duration::from_secs(TIMEOUT_SECS);

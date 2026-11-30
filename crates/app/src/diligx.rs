@@ -243,6 +243,7 @@ mod tests {
     fn row(id: u8, revoked: bool, undecided: Option<Undecided>) -> Row {
         Row {
             id: format!("0x{}", format!("{id:02x}").repeat(32)),
+            law: zikaron_glue::book::Law::Two,
             seq: id as u64,
             grantee: format!("0x{}", "33".repeat(20)),
             work: format!("0x{}", "44".repeat(32)),

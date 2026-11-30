@@ -31,7 +31,8 @@ impl Win {
         let mut act: Option<Action> = None;
         let fresh = self.shell.new_words.as_ref().map(|f| (f.words(), f.picks));
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Vault);
-        let sub = if step == Step::Key && fresh.is_some() && self.ux.id_confirming { crate::nav::Sub::Check } else { crate::nav::Sub::First };
+        let own_page = matches!(step, Step::Own(_)) && self.ux.wiz_own_page;
+        let sub = if step == Step::Key && fresh.is_some() && self.ux.id_confirming { crate::nav::Sub::Check } else if own_page { crate::nav::Sub::Own } else { crate::nav::Sub::First };
         let back = crate::nav::prev(step, sub);
         let mut go_back = false;
         let mut lang_to: Option<crate::lang::Lang> = None;
@@ -101,16 +102,17 @@ impl Win {
                             }
                             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tk::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = tk::S2;
-                                if done {
+                                if done && !own_page {
                                     if page::Page::new().primary(ui, t(if last { Key::WizFinish } else { Key::WizardNext })).1.clicked() {
+                                        let mut on = true;
                                         if let Step::Own(o) = step {
-                                            if let Some(a) = self.own_wiz_next(o) {
-                                                act = Some(a);
-                                            }
+                                            let (a, go) = self.own_wiz_next(o);
+                                            act = a;
+                                            on = go;
                                         }
-                                        if last {
+                                        if on && last {
                                             close = true;
-                                        } else {
+                                        } else if on {
                                             move_to = Some(at + 1);
                                         }
                                     }
@@ -180,6 +182,7 @@ impl Win {
         }
         if let (true, Some((to, to_sub))) = (go_back, back) {
             if to == step {
+                self.ux.wiz_own_page = false;
                 self.ux.id_confirming = to_sub == crate::nav::Sub::Check;
                 for c in self.ux.id_confirm.iter_mut() {
                     *c = crate::secret::Secret::default();
@@ -245,6 +248,7 @@ impl Win {
             let said = self.own_finished_words().unwrap_or_else(|| t(Key::WizFinished).to_string());
             self.toasts.say(said, Tone::Note, now);
         } else if let Some(i) = move_to {
+            self.ux.wiz_own_page = false;
             self.ux.wizard = Step::ALL.get(i).copied();
         }
     }
@@ -352,7 +356,7 @@ impl Win {
             _ => (Mark::Todo, no_amount(t(Key::SetNotRead))),
         };
         let addr = self.shell.anchor.map(|a| a.hex());
-        let code = addr.as_deref().zip(self.shell.settings.chain_id).map(|(a, chain)| gas_request(a, chain));
+        let code = addr.as_deref().zip(self.shell.settings.chain_id()).map(|(a, chain)| gas_request(a, chain));
         let (copied, _) = gas_face(ui, addr.as_deref(), code.as_deref(), &gas);
         tell_copied(ui.ctx(), copied);
         if addr.is_some() && code.is_none() {

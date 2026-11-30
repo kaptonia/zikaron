@@ -124,9 +124,7 @@ fn a_marked_homes_tail_is_asked_again_when_its_ledger_changes() {
     let mut shell = bench("r30b1-a1", &[&n]);
     let spec = format!("31337={}", n.url);
     shell.commit_settings(|s| {
-        s.chain_id = Some(31337);
-        s.registry = Some(app::key::Address([0x11; 20]));
-        s.endpoints = vec![spec.clone()];
+        s.put_write_specs(31337, app::key::Address([0x11; 20]), 0, std::slice::from_ref(&spec));
     }).expect("saved");
     let home = app::home::Home::bare(shell.home.as_ref().map(|h| h.root().to_path_buf()).expect("a home"));
     let marked = app::restorex::State::NewerElsewhere { missing: 1, lacks: Vec::new() };
@@ -220,7 +218,8 @@ fn a_node_table_change_reads_nothing_while_the_basis_chain_has_no_node() {
     let a = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("r30b1-nonode", &[&a]);
     let only_31337 = format!("31337={}", a.url);
-    shell.settings.chain_id = Some(1);
+    super::chain_alone(&mut shell.settings, Some(1));
+    shell.commit_settings(|s| s.put_chain(zikaron_seal::ground::Chain::new(31337, zikaron_seal::ground::Standing::Earlier, [0x11; 20], 0))).expect("an earlier chain");
     let before = shell.faults.len();
     assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: only_31337.clone() }), Applied::Endpoints(1)));
     assert!(!shell.tasks.in_flight(Kind::Chain), "no node for the basis chain: nothing read again");
@@ -229,11 +228,34 @@ fn a_node_table_change_reads_nothing_while_the_basis_chain_has_no_node() {
     assert!(matches!(apply(&mut shell, Action::ReadChain), Applied::Started(Kind::Chain)));
     let asked = landed(&mut shell, Kind::Chain).expect("the asked read lands");
     assert!(matches!(&asked, Err(f) if f.which() == Some(Known::NoEndpoint)), "the asked read names the missing node: {asked:?}");
-    shell.settings.chain_id = Some(31337);
+    super::chain_alone(&mut shell.settings, Some(31337));
     assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: only_31337 }), Applied::Endpoints(1)));
     assert!(shell.tasks.in_flight(Kind::Chain), "a node for the basis chain: read again");
     let got = landed(&mut shell, Kind::Chain).expect("read again");
     assert!(matches!(got, Ok(Done::Chain { sources: 1, .. })), "read over the one node: {got:?}");
+    tidy();
+}
+
+#[test]
+fn the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so() {
+    if super::alone_in(module_path!(), "the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so") {
+        return;
+    }
+    let live = node(|m, b| chain(m, b, PLENTY));
+    let late = node(|m, b| match m {
+        "eth_chainId" => {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Reply::Result("\"0x1\"".into())
+        }
+        "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
+        _ => chain(m, b, PLENTY),
+    });
+    let mut shell = bench("r36-gate-serving-late", &[&live]);
+    app::chainx::forget_serving();
+    shell.endpoints.push(app::chainx::Endpoint::at(31337, late.url.clone()));
+    let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
+    let got = app::exitgate::read(&ask);
+    assert!(got.is_ok(), "the node of another chain, slower to say so, is still left out: {:?}", got.err().map(|f| f.raw()));
     tidy();
 }
 
@@ -254,5 +276,48 @@ fn the_exit_gate_reads_over_the_nodes_that_serve_the_chain() {
     let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
     let got = app::exitgate::read(&ask);
     assert!(got.is_ok(), "read over the node that serves the chain: {:?}", got.err().map(|f| f.raw()));
+    tidy();
+}
+
+#[test]
+fn an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_anchoring_goes_on() {
+    if super::alone_in(module_path!(), "an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_anchoring_goes_on") {
+        return;
+    }
+    const EARLIER: u64 = 560_048;
+    let live = node(|m, b| chain(m, b, PLENTY));
+    let at = |head: &'static str| {
+        node(move |m, b| match m {
+            "eth_chainId" => Reply::Result(format!("\"0x{EARLIER:x}\"")),
+            "eth_blockNumber" => Reply::Result(format!("\"{head}\"")),
+            _ => chain(m, b, PLENTY),
+        })
+    };
+    let (low, high) = (at("0x40"), at("0x100000"));
+    let mut shell = bench("r38-gate-earlier-disagree", &[&live]);
+    let laid = shell.commit_settings(|s| {
+        s.put_chain(zikaron_seal::ground::Chain { nodes: vec![low.url.clone(), high.url.clone()], ..zikaron_seal::ground::Chain::new(EARLIER, zikaron_seal::ground::Standing::Earlier, [0x12; 20], 0) });
+    });
+    assert!(laid.is_ok(), "the earlier chain is laid: {laid:?}");
+    shell.endpoints.extend([app::chainx::Endpoint::at(EARLIER, low.url.clone()), app::chainx::Endpoint::at(EARLIER, high.url.clone())]);
+    let home = app::home::Home::bare(shell.home.as_ref().expect("a home").root().to_path_buf());
+    let id = shell.queue.items.first().map(|q| q.id.clone()).expect("an entry waits to be anchored");
+    let placed = app::queue::amend(&home, |q| {
+        q.anchored_out_on(std::slice::from_ref(&id), EARLIER);
+    });
+    assert!(placed.is_ok(), "the entry is placed as sent on the earlier chain: {:?}", placed.err().map(|f| f.raw()));
+    shell.queue = app::queue::Queue::read(&home).expect("the queue");
+    app::chainx::forget_serving();
+    let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
+    let held = app::exitgate::pass(&ask).err().expect("an export touching that entry is held");
+    assert_eq!(held.which(), Some(Known::Disagree), "the export is held because the earlier chain's nodes disagree, not as unreachable: {}", held.raw());
+    assert!(app::exitgate::pass_touching(&ask, &app::exitgate::Touches::None).is_ok(), "a send to the chain written to touches none of the entries on the earlier chain and goes on");
+    match apply_settled(&mut shell, Action::EstimateGas { count: 1 }) {
+        Applied::Gas { count: 1, .. } => {}
+        other => panic!("the batch is estimated again: {other:?}"),
+    }
+    let sent = super::a8_send::send(&mut shell);
+    assert!(sent.is_ok(), "the anchoring goes out on the chain written to: {:?}", sent.err().map(|f| f.raw()));
+    assert!(!live.raws().is_empty(), "something went to the chain written to");
     tidy();
 }

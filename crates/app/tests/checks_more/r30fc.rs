@@ -57,8 +57,10 @@ fn every_change_of_the_node_table_reads_the_chain_again() {
     let n = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("r30fc-r6", &[&n]);
     shell.commit_settings(|s| {
-        s.endpoints = vec![format!("31337={}", n.url)];
-        s.rest = vec!["https://127.0.0.1:9/api".into()];
+        if let Some(c) = s.chain_mut(31337) {
+            c.nodes = vec![n.url.clone()];
+            c.rest = vec!["https://127.0.0.1:9/api".into()];
+        }
     })
     .expect("saved");
     for on in [true, false] {
@@ -74,10 +76,6 @@ fn every_change_of_the_node_table_reads_the_chain_again() {
     }
     let _ = apply(&mut shell, Action::SetRestMode { on: true });
     assert!(shell.endpoints.iter().any(|e| e.chain == 31337 && e.url.kind() == zikaron_send::node::Kind::Rest), "the row serves the basis chain");
-    let moved = apply(&mut shell, Action::SetBasis { chain: "31338".into(), registry: format!("0x{}", "11".repeat(20)), from_block: "0".into() });
-    assert!(!matches!(moved, Applied::Trouble(_)), "{moved:?}");
-    assert!(shell.endpoints.iter().any(|e| e.chain == 31338 && e.url.kind() == zikaron_send::node::Kind::Rest), "the moved basis's table is the shell's at once: {:?}", shell.endpoints);
-    assert!(shell.chain.is_none(), "the reading over the table before is gone");
     tidy();
 }
 
@@ -251,6 +249,7 @@ fn a_confirmed_batch_goes_into_the_report_from_its_own_facts_without_the_chain()
         waited: 0,
         kept,
         whole: None,
+        unbumped: None,
     };
     shell.book_mark += 1;
     app::action::audit_after_send(&mut shell, &landed(tx, Some(kept.clone())));
@@ -325,12 +324,11 @@ fn a_batch_on_an_earlier_chain_is_offered_again_to_that_chains_registry() {
     };
     assert!(super::a8_send::send(&mut shell).is_ok(), "the batch went out");
     lands(&mut shell);
-    shell.settings.chain_id = Some(31338);
-    shell.settings.registry = Some(app::key::Address([0x44; 20]));
-    shell.settings.earlier = vec![zikaron_seal::ground::Earlier { chain_id: 31337, registry: [0x11; 20], from_block: 0 }];
+    super::write_on(&mut shell.settings, 31338, Some(app::key::Address([0x44; 20])));
+    shell.settings.put_chain(zikaron_seal::ground::Chain::new(31337, zikaron_seal::ground::Standing::Earlier, [0x11; 20], 0));
     shell.endpoints.push(app::chainx::Endpoint::at(31338, main.url.clone()));
     shell.stuck = None;
-    assert!(app::action::resume(&mut shell), "the wait resumed");
+    assert!(app::action::resume(&mut shell).is_ok(), "the wait resumed");
     lands(&mut shell);
     let stuck = shell.stuck.clone().expect("the batch no node holds is offered again");
     assert!(matches!(stuck.offer, app::task::Offer::Unheld { .. }), "{:?}", stuck.offer);

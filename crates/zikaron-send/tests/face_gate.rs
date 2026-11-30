@@ -83,7 +83,7 @@ fn node(registry: &'static str) -> NodeAddr {
 
 fn gate(registry: &'static str, from: &[u8; 32]) -> Result<(), Code> {
     let (pile, entry) = pile();
-    zikaron_send::batch::face_gate(&[node(registry)], CHAIN, &REGISTRY, &entry, &pile, &address(from)).map_err(|t| t.code)
+    zikaron_send::batch::face_gate(&[node(registry)], CHAIN, &REGISTRY, zikaron_anchor::book::at(CHAIN), &entry, &pile, &address(from)).map_err(|t| t.code)
 }
 
 #[test]
@@ -103,6 +103,6 @@ fn a_continued_ledger_writes_and_is_gated_under_the_root_it_continues() {
     assert_eq!(body.member("root").and_then(Value::as_str), Some(older.as_str()));
     let face = sealed(&AUTHOR, Kind::Face.as_str(), 1, Some(&genesis.id_hex()), body);
     let pile = vec![genesis.bytes, face.bytes.clone()];
-    let r = zikaron_send::batch::face_gate(&[node(REGISTRY_CODE)], CHAIN, &REGISTRY, &face.bytes, &pile, &address(&AUTHOR)).map_err(|t| t.code);
+    let r = zikaron_send::batch::face_gate(&[node(REGISTRY_CODE)], CHAIN, &REGISTRY, zikaron_anchor::book::at(CHAIN), &face.bytes, &pile, &address(&AUTHOR)).map_err(|t| t.code);
     assert_eq!(r, Err(Code::OfficeElsewhere));
 }

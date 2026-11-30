@@ -1,6 +1,7 @@
 use crate::fault::{Fault, Known};
 use zikaron::json::Value;
 
+#[derive(Clone)]
 pub struct Book {
     pub who: String,
     pub anchors: usize,
@@ -77,9 +78,12 @@ pub fn basis_with_book(ground: &crate::auditx::Ground, eps: &[crate::chainx::End
 pub fn book_offer(main: Option<(&[crate::chainx::Endpoint], &crate::auditx::Ground)>, nets: &[crate::readnets::Net]) -> Vec<crate::chainx::RecipientNet> {
     let mut out: Vec<crate::chainx::RecipientNet> = Vec::new();
     if let Some((eps, g)) = main {
-        out.push(crate::chainx::RecipientNet { chain: g.chain, registry: g.registry.0, from_block: g.from_block, nodes: eps.iter().filter(|e| e.chain == g.chain).map(|e| e.url.clone()).collect() });
+        out.push(crate::chainx::RecipientNet { chain: g.chain, registry: g.registry.0, from_block: g.from_block, nodes: eps.iter().filter(|e| e.chain == g.chain).map(|e| e.url.clone()).collect(), sites: g.sites });
+        for w in g.earlier.iter().filter(|w| w.chain != g.chain) {
+            out.push(crate::chainx::RecipientNet { chain: w.chain, registry: w.registry.0, from_block: w.from_block, nodes: eps.iter().filter(|e| e.chain == w.chain).map(|e| e.url.clone()).collect(), sites: w.sites });
+        }
     }
-    out.extend(nets.iter().map(|n| crate::chainx::RecipientNet { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect() }));
+    out.extend(nets.iter().map(|n| crate::chainx::RecipientNet { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect(), sites: n.sites }));
     out
 }
 
@@ -129,26 +133,43 @@ pub fn audit_read(
     bytes: &[Vec<u8>],
     nets: &[crate::readnets::Net],
 ) -> Result<(crate::auditx::Ground, crate::auditx::Scanned1, Vec<crate::widex::Missed>, Book), Fault> {
-    let (g, scanned, missed) = if nets.is_empty() {
-        let (head, _) = crate::chainx::head_block(eps, ground.chain)?;
-        let mut at_head = ground;
-        at_head.to_block = head.max(at_head.from_block);
-        let g = basis_with_book(&at_head, eps, who, bytes);
-        let scanned = crate::auditx::scan_once(eps, &g)?;
-        (g, scanned, Vec::new())
-    } else {
-        let (scanned, missed) = scan_wide(eps, &ground, who, bytes, nets)?;
-        (ground, scanned, missed)
-    };
-    let mut book = read_scanned_with(&scanned, who, bytes, &withdrawals(&crate::readnets::all_endpoints(eps, nets), bytes))?;
+    audit_read_landing(eps, ground, who, bytes, nets, &mut |_, _, _| {})
+}
+
+#[allow(clippy::type_complexity)]
+pub fn audit_read_landing(
+    eps: &[crate::chainx::Endpoint],
+    ground: crate::auditx::Ground,
+    who: &crate::key::Address,
+    bytes: &[Vec<u8>],
+    nets: &[crate::readnets::Net],
+    part: &mut dyn FnMut(&Book, &Value, &[crate::widex::Missed]),
+) -> Result<(crate::auditx::Ground, crate::auditx::Scanned1, Vec<crate::widex::Missed>, Book), Fault> {
+    let withdrawn = withdrawals(&crate::readnets::all_endpoints(eps, nets), &|c| crate::readnets::sites_in(Some(&ground), nets, c), bytes);
+    let mut g = basis_for(&ground, who, bytes);
+    g.senders = senders_with_book(&who.hex(), g.senders, &book_offer(Some((eps, &ground)), nets));
+    let w = crate::widex::scan_landing(Some((eps, &g)), nets, &g.senders, crate::widex::Ask::First, &zikaron_anchor::scan::Pick::All, &mut |p| {
+        let scanned = crate::auditx::Scanned1 { anchors: p.wide.anchors, asked: p.wide.asked, fragment: p.wide.fragment.clone() };
+        if let Ok(mut b) = read_scanned_with(&scanned, who, bytes, &withdrawn) {
+            unread_rows(&mut b);
+            part(&b, &p.wide.fragment, &p.wide.missed);
+        }
+    })?;
+    let scanned = crate::auditx::Scanned1 { anchors: w.anchors, asked: w.asked, fragment: w.fragment };
+    let missed = w.missed;
+    let mut book = read_scanned_with(&scanned, who, bytes, &withdrawn)?;
     unread_where_missed(&mut book, &missed);
-    Ok((g, scanned, missed, book))
+    Ok((ground, scanned, missed, book))
 }
 
 pub fn unread_where_missed(book: &mut Book, missed: &[crate::widex::Missed]) {
     if missed.is_empty() {
         return;
     }
+    unread_rows(book);
+}
+
+fn unread_rows(book: &mut Book) {
     for row in book.timeline.iter_mut().filter(|r| r.lamp == crate::ledgerx::Lamp::Landed) {
         row.lamp = crate::ledgerx::Lamp::ChainUnread;
     }
@@ -385,10 +406,7 @@ fn missed_of(v: &Value) -> Option<crate::widex::Missed> {
 }
 
 pub fn audit_key(what: &str, who: &str, bytes: &[Vec<u8>], ground: Option<&crate::auditx::Ground>, nets: &[crate::readnets::Net]) -> crate::sendx::behind::Key {
-    let window = |chain: u64, registry: String, from: u64| Value::Obj(vec![("chainId".to_string(), Value::Int(chain)), ("fromBlock".to_string(), Value::Int(from)), ("registry".to_string(), Value::Str(registry))]);
-    let mut chains: Vec<Value> = ground.map(|g| window(g.chain, g.registry.hex(), g.from_block)).into_iter().collect();
-    chains.extend(nets.iter().map(|n| window(n.chain_id, n.registry.hex(), n.from_block)));
-    let basis = zikaron::json::canon_bytes(&Value::Arr(chains));
+    let basis = crate::widex::basis_key(ground, nets);
     let pile = zikaron::json::canon_bytes(&Value::Arr(bytes.iter().map(|b| Value::Str(zikaron::hexfmt::encode(b))).collect()));
     crate::sendx::behind::Key::of(format!("{what}:{}", who.to_ascii_lowercase()).as_bytes(), &basis, &pile)
 }
@@ -425,12 +443,12 @@ impl Withdrawals {
     }
 }
 
-pub fn withdrawals(eps: &[crate::chainx::Endpoint], bytes: &[Vec<u8>]) -> Withdrawals {
+pub fn withdrawals(eps: &[crate::chainx::Endpoint], sites: &dyn Fn(u64) -> zikaron_anchor::revoke::Sites, bytes: &[Vec<u8>]) -> Withdrawals {
     let grants: Vec<&[u8]> = bytes.iter().filter(|b| zikaron_glue::notices::carries(b)).map(Vec::as_slice).collect();
     if grants.is_empty() {
         return Withdrawals::default();
     }
-    let notes = crate::noticex::for_grants(&grants, eps);
+    let notes = crate::noticex::for_grants(&grants, eps, sites);
     let per = grants.iter().enumerate().map(|(i, g)| (zikaron::cryptox::sha256(g), withdrawal_of(g, notes.per.get(i).and_then(Option::as_ref), notes.said.get(i).and_then(Option::as_deref)))).collect();
     Withdrawals { per }
 }
@@ -580,6 +598,7 @@ pub fn read_scanned_with(
                 member: e.body.member(zikaron_kit::v2::tokens::Key::Revocation.as_str()).is_some(),
                 superseded: false,
                 undecided: if revoked.iter().any(|r| r.eq_ignore_ascii_case(&id)) { None } else { undecided.iter().find(|(u, _)| u.eq_ignore_ascii_case(&id)).map(|(_, w)| w.clone()) },
+                law: e.law,
                 seq: e.seq,
                 id,
             });
@@ -587,7 +606,7 @@ pub fn read_scanned_with(
     }
     timeline.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     crate::ledgerx::stamp(&mut timeline, bytes, &scanned.fragment);
-    grants.sort_by(|a, b| (b.seq, &a.id).cmp(&(a.seq, &b.id)));
+    grants.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     Ok(Book {
         latest,
         who: who.hex(),

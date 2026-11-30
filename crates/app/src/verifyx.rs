@@ -26,7 +26,7 @@ pub fn source_of(path: &str) -> Result<Source, Fault> {
     if path.trim().is_empty() {
         return Err(Fault::known(Known::FieldMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail222).to_string())));
     }
-    if crate::fetchx::is_address(path) {
+    if zikaron_glue::doorverbs::is_address(path) {
         return Ok(Source::Remote(crate::fetchx::base_of(path)?));
     }
     let md = std::fs::symlink_metadata(p).map_err(|e| crate::fault::classify(&e, &p.display().to_string()).at_place(path.trim()))?;
@@ -356,8 +356,8 @@ pub fn own_anchors(bytes: &[Vec<u8>], fragment: &Value, anchors: usize, asked: u
     AnchorReview { anchors, asked, anchored: ledger.len() - unanchored.len(), unanchored, unread: Vec::new() }
 }
 
-pub fn unread_where_missed(missed: &[crate::widex::Missed], review: &mut Result<AnchorReview, String>, records: &mut [RecordRow]) {
-    if missed.is_empty() {
+pub fn unread_where_missed(some_unread: bool, review: &mut Result<AnchorReview, String>, records: &mut [RecordRow]) {
+    if !some_unread {
         return;
     }
     if let Ok(r) = review.as_mut() {

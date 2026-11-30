@@ -101,6 +101,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         records: vec![zikaron_glue::door::Record { entry_id: "0xe".into(), content: "0xc".into(), original: zikaron_glue::recordcheck::Original::Match, chain: zikaron_glue::recordcheck::OnChain::Anchored { first_at: 9 }, deleted: None }],
         taken: None,
         unanswered,
+        work: None,
     };
     let replies: Vec<(&str, Vec<&str>, Reply, i32, &str)> = vec![
         ("annotate", vec!["--subject", "s", "--note", "n"], Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 7 }, 0, r#"{"entryId":"0xe","ledger":"/l","ok":true,"seq":7,"written":true}"#),
@@ -109,7 +110,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         ("anchor", vec![], Reply::NotYet { tx: "0xt".into(), waited: 60 }, 4, r#"{"count":60,"ok":false,"reason":"E_TX_NOT_YET","tx":"0xt"}"#),
         ("anchor", vec![], Reply::Unheard { tx: "0xt".into(), detail: "d".into() }, 4, r#"{"detail":"d","ok":false,"reason":"E_UNREACHABLE","tx":"0xt"}"#),
         ("anchor", vec![], Reply::Voided { tx: "0xt".into() }, 1, r#"{"ok":false,"reason":"E_TX_VOID","tx":"0xt"}"#),
-        ("kit-export", vec!["--out", "/o"], Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()] }, 0, r#"{"dropped":[],"entries":2,"files":1,"kitId":"k","leftOut":["/gone/b.txt"],"ok":true,"originals":["a.txt"],"path":"/o","state":"KIT_OK"}"#),
+        ("kit-export", vec!["--out", "/o"], Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()], companion: None }, 0, r#"{"dropped":[],"entries":2,"files":1,"kitId":"k","leftOut":["/gone/b.txt"],"ok":true,"originals":["a.txt"],"path":"/o","state":"KIT_OK"}"#),
         ("anchor", vec![], Reply::Queued { count: 3 }, 3, r#"{"count":3,"ok":false,"reason":"E_QUEUED"}"#),
         ("annotate", vec![], Reply::OnDesktop, 1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#),
         ("annotate", vec![], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"READ_ONLY"}"#),
@@ -226,6 +227,23 @@ fn the_request_carries_each_flag_as_read() {
 }
 
 #[test]
+fn an_output_place_left_out_is_not_asked_for_and_one_given_goes_whole() {
+    let b = Bench::new("outopt");
+    let (closer, rx) = desktop(&b.place(), |_| Some(Reply::Closed.to_bytes()));
+    let home = b.home.to_str().unwrap().to_string();
+    let address = format!("0x{}", "ab".repeat(20));
+    let (code, _, err) = b.run(&["diligence", "--home", &home, "--address", &address], EN);
+    assert_ne!(code, 2, "a diligence with no snapshot is no misuse: {err}");
+    let q = rx.recv().expect("the desktop was asked");
+    assert!(q.args.iter().all(|(k, _)| k != "snapshot"), "and asked for no snapshot: {:?}", q.args);
+    let (code, _, err) = b.run(&["diligence", "--home", &home, "--address", &address, "--snapshot", "rel/snap.json"], EN);
+    assert_ne!(code, 2, "{err}");
+    let q = rx.recv().expect("asked again");
+    assert_eq!(q.args.iter().find(|(k, _)| k == "snapshot").map(|(_, v)| v.clone()), Some(std::path::absolute("rel/snap.json").unwrap().display().to_string()), "the place given goes whole");
+    closer.close();
+}
+
+#[test]
 fn misuse_is_judged_before_the_desktop_is_asked() {
     let b = Bench::new("misuse");
     let (closer, rx) = desktop(&b.place(), |_| Some(Reply::Closed.to_bytes()));
@@ -236,7 +254,7 @@ fn misuse_is_judged_before_the_desktop_is_asked() {
         (vec!["annotate", "--home", "/nowhere/at/all"], "E_UNREADABLE #3 (15 bytes)", "cannot be read"),
         (vec!["annotate", "--home", &home, "--key", "x"], "E_ARGS --key", "not taken together with --home (the desktop uses its own identity and ledger)"),
         (vec!["annotate", "--home", &home, "--ledger", "x"], "E_ARGS --ledger", "not taken together with --home (the desktop uses its own identity and ledger)"),
-        (vec!["history", "--home", &home], "E_ARGS --file", "this flag is missing"),
+        (vec!["history", "--home", &home], "E_ARGS --file --dir --repo", "exactly one of these flags is wanted"),
         (vec!["history", "--home", &home, "--file", &file], "", "cannot be read"),
         (vec!["history", "--home", &home, "--content", "x"], "E_ARGS --content", "not taken together with --home (the desktop uses its own identity and ledger)"),
         (vec!["kit-export", "--home", &home], "E_ARGS --out", "this flag is missing"),
@@ -289,17 +307,17 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
 }
 
 #[test]
-fn migrate_through_the_desktop_is_done_on_the_desktop_only() {
+fn migrate_through_the_desktop_asks_the_desktop_with_its_own_flags_only() {
     let b = Bench::new("migrate");
-    let (closer, rx) = desktop(&b.place(), |_| Some(Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 1 }.to_bytes()));
-    for (lang, line) in [(EN, "This action must be done on the desktop"), (ZH, "此动作须在桌面上做")] {
-        let (code, out, err) = b.run(&["migrate", "--home", b.home.to_str().unwrap(), "--effective", "5"], lang);
-        assert_eq!((code, String::from_utf8_lossy(&out).to_string()), (1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#.to_string()), "{lang}: {err}");
-        assert_eq!(err.lines().next(), Some(line), "{lang}");
-    }
-    closer.close();
+    let (closer, rx) = desktop(&b.place(), |_| Some(Reply::Done { answer: r#"{"queued":0,"stage":"nothing","wait":false}"#.into() }.to_bytes()));
+    let (code, out, err) = b.run(&["migrate", "--home", b.home.to_str().unwrap(), "--effective", "5"], EN);
+    assert_eq!((code, out.is_empty(), err.lines().next()), (2, true, Some("E_ARGS --effective")), "the plain folder's own flag is not the desktop's: {err}");
     assert!(rx.try_recv().is_err(), "the desktop was asked nothing");
-    assert_eq!(std::fs::read_dir(&b.home).expect("home").count(), 0, "nothing written into the home");
+    let (code, out, err) = b.run(&["migrate", "--home", b.home.to_str().unwrap()], EN);
+    assert_eq!((code, String::from_utf8_lossy(&out).to_string()), (0, r#"{"ok":true,"queued":0,"stage":"nothing","wait":false}"#.to_string()), "{err}");
+    closer.close();
+    assert_eq!(rx.try_recv().map(|q| q.verb).ok().as_deref(), Some("migrate"), "the desktop was asked to upgrade");
+    assert_eq!(std::fs::read_dir(&b.home).expect("home").count(), 0, "nothing written into the home by the command line");
 }
 
 #[test]

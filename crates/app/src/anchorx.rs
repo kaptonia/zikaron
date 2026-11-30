@@ -152,19 +152,35 @@ impl For {
         }
         for (name, v) in [("app", app), ("identity", identity), ("ref", reference)] {
             if v.is_empty() {
-                return Err(Fault::known(Known::FieldMissing, format!("for.{name}")));
+                return Err(Fault::known(Known::FieldMissing, format!("for.{name}")).at_place(name));
             }
         }
         let hex = identity.strip_prefix("0x").unwrap_or("");
         if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Fault::known(Known::AddressShape, format!("for.identity {identity}")));
         }
-        Ok(Some(For {
+        let f = For {
             app: app.to_string(),
-            identity: identity.to_string(),
+            identity: identity.to_ascii_lowercase(),
             reference: reference.to_string(),
             seat: if seat.is_empty() { None } else { Some(seat.to_string()) },
-        }))
+        };
+        let holds = |g: &For| zikaron::v2::entry::body_fault(zikaron::v2::tokens::EntryType::History, &history_body_for(&[0; 32], &mode(), "", Some(g))).is_none();
+        if !holds(&f) {
+            let plain = For { app: "x".into(), identity: f.identity.clone(), reference: "x".into(), seat: None };
+            let one = [
+                ("app", For { app: f.app.clone(), ..plain.clone() }),
+                ("ref", For { reference: f.reference.clone(), ..plain.clone() }),
+                ("seat", For { seat: f.seat.clone(), ..plain.clone() }),
+            ];
+            let (cell, label) = match one.iter().find(|(_, g)| !holds(g)).map(|(n, _)| *n).unwrap_or("app") {
+                "ref" => ("ref", crate::lang::Key::ForRef),
+                "seat" => ("seat", crate::lang::Key::ForSeatName),
+                _ => ("app", crate::lang::Key::ForApp),
+            };
+            return Err(Fault::known(Known::ForCell, crate::lang::both_of(|| crate::lang::t(label).to_string())).at_place(cell));
+        }
+        Ok(Some(f))
     }
 
     pub fn value(&self) -> Value {

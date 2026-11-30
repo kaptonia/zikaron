@@ -63,7 +63,7 @@ fn node(root: [u8; 20], current: [u8; 20], code: Option<&'static str>) -> NodeAd
 }
 
 fn seated(n: NodeAddr) -> Result<(), Code> {
-    book::seated(&[Endpoint::at(CHAIN, n)], CHAIN, &R, &K, &[R, OLD]).map_err(|t| t.code)
+    book::seated(&[Endpoint::at(CHAIN, n)], CHAIN, zikaron_anchor::book::at(CHAIN), &R, &K, &[R, OLD]).map_err(|t| t.code)
 }
 
 #[test]

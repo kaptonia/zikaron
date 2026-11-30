@@ -881,14 +881,14 @@ impl Win {
     }
 }
 
-fn work_why(w: &WorkLine) -> Option<(&'static str, PillTone)> {
+fn work_why(w: &WorkLine) -> (bool, Option<(&'static str, PillTone)>) {
     use crate::ledgerx::Lamp;
     match (w.deleted, w.lamp) {
-        (Some(_), _) => Some((t(Key::V2Deleted), PillTone::Grey)),
-        (None, Lamp::Anchored) => None,
-        (None, Lamp::Submitted | Lamp::Included) => Some((t(Key::V2OnChainWait), PillTone::Warn)),
-        (None, Lamp::Remembered | Lamp::RememberedStale) => Some((t(Key::V2AwaitThisCheck), PillTone::Warn)),
-        (None, _) => Some((t(Key::V2PendingGrey), PillTone::Warn)),
+        (Some(_), _) => (false, Some((t(Key::V2Deleted), PillTone::Grey))),
+        (None, Lamp::Anchored) => (true, None),
+        (None, Lamp::Submitted | Lamp::Included) => (false, Some((t(Key::V2OnChainWait), PillTone::Warn))),
+        (None, Lamp::Remembered | Lamp::RememberedStale) => (false, Some((t(Key::V2AwaitThisCheck), PillTone::Warn))),
+        (None, _) => (false, None),
     }
 }
 
@@ -920,17 +920,17 @@ impl Win {
                 zikaron_ui::scroll::nested(ui, egui::ScrollArea::vertical().id_salt("grant-work-list").max_height(WORK_LIST_H), |ui| {
                     card::form(ui, |ui, f| {
                         for w in kept {
-                            let why = work_why(w);
+                            let (open, why) = work_why(w);
                             let at = w.row.anchored_at.map(crate::when::when).unwrap_or_else(|| t(Key::V2StateLanded).to_string());
                             let (resp, _) = f.choice(
                                 ui,
-                                why.is_none(),
+                                open,
                                 w.work.eq_ignore_ascii_case(&current),
                                 |ui| {
                                     ui.spacing_mut().item_spacing.x = 8.0;
                                     paint::text(ui, &seq(w), Type::MonoSmall, c(C::Ink3));
                                     let room = (ui.available_width() - 8.0).max(0.0);
-                                    let r = paint::line(ui, &w.name, Type::Body, if why.is_some() { c(C::Ink3) } else { c(C::Ink) }, room);
+                                    let r = paint::line(ui, &w.name, Type::Body, if open { c(C::Ink) } else { c(C::Ink3) }, room);
                                     if w.deleted.is_some() {
                                         ui.painter().hline(r.rect.x_range(), r.rect.center().y, egui::Stroke::new(1.0_f32, c(C::Ink3)));
                                     }
@@ -942,7 +942,7 @@ impl Win {
                                     }
                                 },
                             );
-                            if why.is_none() && resp.clicked() {
+                            if open && resp.clicked() {
                                 chosen = Some((w.work.clone(), w.id.clone()));
                             }
                         }

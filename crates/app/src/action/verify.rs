@@ -9,7 +9,8 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
     }
     let ground = ground_bare(shell);
     let eps = shell.endpoints.clone();
-    let nets = read_nets_now()?;
+    let nets = shell.settings.watched();
+    let held = shell.settings.chains.clone();
     let machine = crate::home::machine_dir().ok();
     let mut shelf = super::check::shelf_of(shell, "");
     shelf.reads = nets.clone();
@@ -70,14 +71,14 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             }
         };
         let stated = manifest.as_deref().and_then(crate::verifyx::stated_on);
-        let listed = crate::widex::listed(stated.as_ref(), ground.as_ref().ok(), &nets);
+        let listed = crate::widex::listed(stated.as_ref(), &held);
         let not_added = if listed { None } else { stated.clone() };
         let offer = crate::readerx::book_offer(ground.as_ref().ok().filter(|_| !eps.is_empty()).map(|g| (&eps[..], g)), &nets);
         let mut unanswered: Vec<String> = Vec::new();
         let pick = crate::verifyx::own_pick(&bytes);
         let review: Result<(crate::verifyx::AnchorReview, zikaron::json::Value, zikaron_anchor::scan::Emitters, Vec<crate::widex::Missed>), String> = (|| {
             if nets.is_empty() || !listed {
-                let g = ground.clone().map_err(|f| f.evidence())?;
+                ground.clone().map_err(|f| f.evidence())?;
                 if eps.is_empty() {
                     return Err(crate::fault::Fault::known(
                         crate::fault::Known::NoEndpoint,
@@ -85,22 +86,6 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
                     )
                     .said().to_string());
                 }
-                if !listed {
-                    return Err(crate::lang::t(crate::lang::Key::VerifyNotAddedSaid).to_string());
-                }
-                let root = crate::auditx::root_of(&bytes).map_err(|f| f.evidence())?;
-                let who = crate::readerx::who(&root).map_err(|f| f.evidence())?;
-                crate::task::stage_at(Kind::Verify, 1);
-                let g = to_head(&eps, g).map_err(|f| f.evidence())?;
-                let mut g = crate::readerx::basis_for(&g, &who, &bytes);
-                g.senders = crate::readerx::senders_with_book(&root, g.senders, &offer);
-                let (scanned, emitters, said) = crate::auditx::scan_table_picked(&eps, &zikaron::json::canon_bytes(&crate::auditx::basis_of(&g)), &pick).map_err(|u| {
-                    unanswered = u.unanswered;
-                    u.fault.evidence()
-                })?;
-                unanswered = said;
-                let review = crate::verifyx::own_anchors(&bytes, &scanned.fragment, scanned.anchors, scanned.asked);
-                return Ok((review, scanned.fragment, emitters, Vec::new()));
             }
             let root = crate::auditx::root_of(&bytes).map_err(|f| f.evidence())?;
             let who = crate::readerx::who(&root).map_err(|f| f.evidence())?;
@@ -108,9 +93,9 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             let senders = crate::readerx::basis_for(&crate::widex::carrier(ground.as_ref().ok(), &nets), &who, &bytes).senders;
             let senders = crate::readerx::senders_with_book(&root, senders, &offer);
             let main = ground.as_ref().ok().map(|g| (&eps[..], g));
-            let w = crate::widex::scan_picked(main, &nets, &senders, crate::widex::Ask::First, &pick).map_err(|f| {
-                unanswered = vec![f.evidence()];
-                f.evidence()
+            let w = crate::widex::scan_landing_said(main, &nets, &senders, crate::widex::Ask::First, &pick, &mut |p| crate::task::count(Kind::Verify, p.done() as u64, p.all() as u64)).map_err(|u| {
+                unanswered = if u.unanswered.is_empty() { vec![u.fault.evidence()] } else { u.unanswered };
+                u.fault.evidence()
             })?;
             unanswered = w.unanswered.clone();
             let review = crate::verifyx::own_anchors(&bytes, &w.fragment, w.anchors, w.asked);
@@ -127,7 +112,7 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
                 crate::auditx::name_registry(f, &emitters);
             }
         }
-        crate::verifyx::unread_where_missed(&missed, &mut review, &mut records);
+        crate::verifyx::unread_where_missed(!missed.is_empty() || not_added.is_some(), &mut review, &mut records);
         let grant = match (&kit, &pairs) {
             (Some(k), Some(p)) if k.ok && zikaron_glue::grantfile::is_package(p) => {
                 let chain = ground.as_ref().ok().map(|g| g.chain);

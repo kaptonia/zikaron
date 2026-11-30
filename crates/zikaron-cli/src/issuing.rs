@@ -31,7 +31,7 @@ fn given(a: &Args) -> Vec<Endpoint> {
     crate::chain::endpoint_specs(&given).iter().map(|(c, u)| Endpoint::at(*c, zikaron_send::node::NodeAddr::new(u.as_str()))).collect()
 }
 
-pub fn venue(a: &Args, road: &Road, want: Option<u64>) -> Result<(u64, Vec<Endpoint>), Answer> {
+pub fn venue(a: &Args, road: &Road, want: Option<u64>) -> Result<(u64, Vec<Endpoint>, zikaron_anchor::revoke::Sites), Answer> {
     let eps = given(a);
     let mut chains: Vec<u64> = eps.iter().map(|e| e.chain).collect();
     chains.sort_unstable();
@@ -45,7 +45,7 @@ pub fn venue(a: &Args, road: &Road, want: Option<u64>) -> Result<(u64, Vec<Endpo
             let Some(&chain) = chains.first() else { return Err(refused(&Trouble::text(Code::NoEndpoint, want.map(|c| c.to_string()).unwrap_or_default()))) };
             match want {
                 Some(w) if w != chain => Err(refused(&Trouble::text(Code::NoEndpoint, w.to_string()))),
-                _ => Ok((chain, eps)),
+                _ => Ok((chain, eps, zikaron_anchor::revoke::Sites::table(chain))),
             }
         }
         Road::Home(home) => {
@@ -55,14 +55,14 @@ pub fn venue(a: &Args, road: &Road, want: Option<u64>) -> Result<(u64, Vec<Endpo
             if a.one("proxy").is_some() || a.one("rest-keys").is_some() {
                 crate::verbs::proxy_from(a);
             }
-            let chain = match want.or(ground.chain_id) {
+            let chain = match want.or(ground.chain_id()) {
                 Some(c) => c,
                 None => return Err(refused(&Trouble::text(Code::NoChainId, home.home().display().to_string()))),
             };
             if !eps.is_empty() {
-                return if chains.first() == Some(&chain) { Ok((chain, eps)) } else { Err(refused(&Trouble::text(Code::NoEndpoint, chain.to_string()))) };
+                return if chains.first() == Some(&chain) { Ok((chain, eps, zikaron_send::sites::of(&ground, chain))) } else { Err(refused(&Trouble::text(Code::NoEndpoint, chain.to_string()))) };
             }
-            Ok((chain, crate::sealedsend::nodes_of(&ground, chain)))
+            Ok((chain, crate::sealedsend::nodes_of(&ground, chain), zikaron_send::sites::of(&ground, chain)))
         }
     }
 }
@@ -73,8 +73,8 @@ fn seat(items: &[Vec<u8>]) -> Result<Seat, Answer> {
 
 pub fn member(a: &Args, road: &Road, items: &[Vec<u8>]) -> Result<Member, Answer> {
     let seat = seat(items)?;
-    let (chain, eps) = venue(a, road, None)?;
-    zikaron_send::issue::check(&eps, chain, &seat).map_err(|t| refused(&t))
+    let (chain, eps, sites) = venue(a, road, None)?;
+    zikaron_send::issue::check(&eps, chain, sites, &seat).map_err(|t| refused(&t))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,11 +92,11 @@ pub fn revoke(
         Ok(x) => x,
         Err(answer) => return answer,
     };
-    let (chain, eps) = match venue(a, road, Some(pair.member.chain)) {
+    let (chain, eps, sites) = match venue(a, road, Some(pair.member.chain)) {
         Ok(x) => x,
         Err(answer) => return answer,
     };
-    if let Err(t) = zikaron_send::issue::check(&eps, chain, &seat) {
+    if let Err(t) = zikaron_send::issue::check(&eps, chain, sites, &seat) {
         return refused(&t);
     }
     let body = |grant: &str| {
@@ -140,11 +140,11 @@ pub fn revoke(
         }
     };
     let urls: Vec<zikaron_send::node::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
-    if let (Road::Folder, Ok(m), Some(at), Some(from)) = (road, zikaron_send::sent::machine(), zikaron_anchor::revoke::at(chain), zikaron::cryptox::address_of_privkey(key)) {
+    if let (Road::Folder, Ok(m), Some(at), Some(from)) = (road, zikaron_send::sent::machine(), sites.revocations, zikaron::cryptox::address_of_privkey(key)) {
         zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::sent::logs_at(&m, chain, &from, &at, key)));
     }
     let signer = Signing(*key);
-    let noticed = match zikaron_send::withdraw::notice(through, &eps, &urls, chain, &pair.grant, &entry_b, &signer, std::time::Duration::from_secs(a.u64_of("wait-secs").unwrap_or(90))) {
+    let noticed = match zikaron_send::withdraw::notice(through, &eps, &urls, chain, sites, &pair.grant, &entry_b, &signer, std::time::Duration::from_secs(a.u64_of("wait-secs").unwrap_or(90))) {
         Ok(n) => n,
         Err(t) if t.code == Code::NotIncluded => return not_noticed(&entry, Some(&crate::sealedsend::said(&t.why)), zikaron_send::withdraw::NOT_INCLUDED),
         Err(t) => return crate::sealedsend::send_refused(t.code.as_str(), &crate::sealedsend::said(&t.why), t.network(), out::Said::SendRefused.text().to_string()),

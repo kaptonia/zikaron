@@ -97,8 +97,7 @@ fn sheets_shell(ctx: &egui::Context, tag: &str) -> app::shell::Shell {
     answers!(apply(&mut s, Action::OpenHome { root: dir.display().to_string() }), Applied::Homed { .. });
     answers!(apply(&mut s, Action::Genesis { statement: "sheets".into() }), Applied::Genesised { .. });
     let _ = apply(&mut s, Action::ReadIdentities);
-    s.settings.chain_id = Some(11_155_111);
-    s.settings.registry = app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3");
+    super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s
 }
 
@@ -117,7 +116,6 @@ fn a_lone_value_on_a_sheet_row_stands_at_its_left_edge() {
     for lang in app::lang::Lang::ALL {
         app::lang::set(lang);
         for (scene, title, value) in [
-            ("PersonaHome", app::lang::t(app::lang::Key::PsOpen).to_string(), app::readnets::chain_name(11_155_111, None)),
             ("PersonaRelease", app::lang::t(app::lang::Key::FaceSummaryRelease).to_string(), "github \u{b7} geometry".to_string()),
             ("PersonaReleaseLong", app::lang::t(app::lang::Key::FaceSummaryRelease).to_string(), app::window::LONG_RELEASE.to_string()),
         ] {
@@ -135,7 +133,160 @@ fn a_lone_value_on_a_sheet_row_stands_at_its_left_edge() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 4);
+}
+
+#[test]
+fn the_home_sheet_lists_its_chains_as_radio_rows_and_a_chain_not_entered_takes_no_press() {
+    if super::alone_in(module_path!(), "the_home_sheet_lists_its_chains_as_radio_rows_and_a_chain_not_entered_takes_no_press") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "radio");
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        let Some(sc) = app::window::scenes(app::roles::Role::Author).into_iter().find(|sc| sc.name().starts_with("sheet PersonaHome ")) else { panic!("PersonaHome among the scenes") };
+        let (back, g) = app::window::probe_geometry(&ctx, s, sc, W, H);
+        s = back;
+        let card = g.sheets.iter().map(|sh| sh.card).last().unwrap_or_else(|| panic!("{lang:?}: a sheet drawn"));
+        let name = app::readnets::chain_name(11_155_111, None);
+        let Some(v) = g.texts.iter().find(|(t, r)| *t == name && card.contains(r.center())).map(|(_, r)| *r) else { panic!("{lang:?}: the chain drawn: {:?}", g.texts.iter().map(|(t, _)| t).collect::<Vec<_>>()) };
+        let title = app::lang::t(app::lang::Key::PsOpen).to_string();
+        let t = g.texts.iter().find(|(x, r)| *x == title && card.contains(r.center())).map(|(_, r)| *r).unwrap_or_else(|| panic!("{lang:?}: the title drawn"));
+        assert!(v.left() > t.left() + 30.0, "{lang:?}: the chain's name stands right of its radio dot ({} against the title's {})", v.left(), t.left());
+        let first = app::lang::t(app::lang::Key::PsEnterFirst).to_string();
+        assert!(g.texts.iter().any(|(x, r)| *x == first && card.contains(r.center())), "{lang:?}: a chain whose book holds no key in office says to enter it first");
+        assert!(g.texts.iter().all(|(x, _)| !x.contains("抹不掉") && !x.contains("never erased")), "{lang:?}: no line saying it is public for good");
+    }
+    app::lang::set(app::lang::Lang::Zh);
+}
+
+#[test]
+fn the_role_cells_say_how_a_role_is_written_and_no_cell_is_written_in_ahead() {
+    if super::alone_in(module_path!(), "the_role_cells_say_how_a_role_is_written_and_no_cell_is_written_in_ahead") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "roles");
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        let rule = app::lang::t(app::lang::Key::PsRoleRule).to_string();
+        for (scene, ruled) in [("PersonaKeyOther", true), ("ConsentBad", true), ("PersonaAccount", false), ("PersonaName", false)] {
+            let Some(sc) = app::window::scenes(app::roles::Role::Author).into_iter().find(|sc| sc.name().starts_with(&format!("sheet {scene} "))) else { panic!("{scene} among the scenes") };
+            let (back, g) = app::window::probe_geometry(&ctx, s, sc, W, H);
+            s = back;
+            let card = g.sheets.iter().map(|sh| sh.card).last().unwrap_or_else(|| panic!("{lang:?} {scene}: a sheet drawn"));
+            let on_card: Vec<&String> = g.texts.iter().filter(|(_, r)| card.contains(r.center())).map(|(t, _)| t).collect();
+            assert_eq!(on_card.iter().any(|t| **t == rule), ruled, "{lang:?} {scene}: the role cell's rule beside its name: {on_card:?}");
+            assert!(on_card.iter().all(|t| !["payout", "github"].contains(&t.as_str())), "{lang:?} {scene}: no cell written in ahead: {on_card:?}");
+            assert!(on_card.iter().all(|t| !t.contains("抹不掉") && !t.contains("never erased")), "{lang:?} {scene}: no line saying it is public for good: {on_card:?}");
+        }
+    }
+    app::lang::set(app::lang::Lang::Zh);
+}
+
+#[test]
+fn the_kit_pages_keys_stand_under_the_left_cards_at_their_right_edge() {
+    if super::alone_in(module_path!(), "the_kit_pages_keys_stand_under_the_left_cards_at_their_right_edge") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "kitkeys");
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        let go = app::lang::t(app::lang::Key::U3KitKey).to_string();
+        let back = app::lang::t(app::lang::Key::CfBack).to_string();
+        let note = app::lang::t(app::lang::Key::KitNoteLabel).to_string();
+        let side = app::lang::t(app::lang::Key::KitsLocal).to_string();
+        for width in [W, 760.0] {
+            let (b, g) = app::window::probe_geometry(&ctx, s, app::window::Scene::Page(app::nav::Place::View(app::nav::View::Works, app::nav::tab::WORKS_KIT)), width, 1600.0);
+            s = b;
+            let at = |w: &str| g.texts.iter().find(|(t, _)| t == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{lang:?} {width}: {w} drawn: {:?}", g.texts.iter().map(|(t, _)| t).collect::<Vec<_>>()));
+            let (k, c, n, x) = (at(&go), at(&back), at(&note), at(&side));
+            assert!(k.top() > n.bottom() && c.top() > n.bottom(), "{lang:?} {width}: the keys under the left cards ({k:?} {c:?} under {n:?})");
+            assert!(c.right() < k.left(), "{lang:?} {width}: cancel, then export, to the right");
+            if x.top() < n.top() {
+                assert!(k.right() < x.left(), "{lang:?} {width}: side by side, the keys stay in the left column ({k:?} left of {x:?})");
+            } else {
+                assert!(k.bottom() < x.top(), "{lang:?} {width}: stacked, the keys follow the left column, before the side one ({k:?} above {x:?})");
+            }
+        }
+    }
+    app::lang::set(app::lang::Lang::Zh);
+}
+
+#[test]
+fn showing_released_items_is_kept_in_the_home_and_written_only_when_on() {
+    if super::alone_in(module_path!(), "showing_released_items_is_kept_in_the_home_and_written_only_when_on") {
+        return;
+    }
+    super::vault_open();
+    use app::action::{apply, Action, Applied};
+    assert!(!app::settings::Settings::default().show_released, "off by default");
+    let dir = std::env::temp_dir().join(format!("zk-test-released-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let home = app::home::Home::open_or_create(&dir).expect("a home");
+    shell.lock = Some(app::lock::take(&home).expect("the lock"));
+    shell.home = Some(home);
+    let room = shell.home.as_ref().unwrap().dir(app::home::Slot::Settings);
+    let file = || app::local::read(&room.join(app::settings::FILE), app::local::Doc::Settings).ok().flatten().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let before = file();
+    match apply(&mut shell, Action::SetShowReleased { on: true }) {
+        Applied::ShowReleased(true) => {}
+        other => panic!("kept on: {other:?}"),
+    }
+    assert!(app::settings::Settings::read(shell.home.as_ref().unwrap()).expect("read back").show_released);
+    assert!(file().contains("\"showReleased\":true"), "on is written: {}", file());
+    match apply(&mut shell, Action::SetShowReleased { on: false }) {
+        Applied::ShowReleased(false) => {}
+        other => panic!("kept off: {other:?}"),
+    }
+    assert!(!app::settings::Settings::read(shell.home.as_ref().unwrap()).expect("read back").show_released);
+    assert!(!file().contains("showReleased"), "off writes nothing of it: {}", file());
+    assert!(!before.contains("showReleased"));
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_cards_are_counted_up_to_the_entry_followed() {
+    let ctx = egui::Context::default();
+    let mut s = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let chain = 11_155_111;
+    let row = |seq: u64, kind: zikaron_glue::book::Kind, id: &str| app::ledgerx::Row {
+        law: zikaron_glue::book::Law::Two,
+        seq,
+        kind,
+        id: id.to_string(),
+        prev: None,
+        author: String::new(),
+        summary: String::new(),
+        lamp: app::ledgerx::Lamp::Queued,
+        tx: None,
+        bytes: 0,
+        work: None,
+        facts: Default::default(),
+        anchored_at: None,
+    };
+    let id = |b: &str| format!("0x{}", b.repeat(32));
+    let (g, r, fa, fb) = (id("01"), id("02"), id("03"), id("04"));
+    s.rows = Some((vec![row(0, zikaron_glue::book::Kind::Genesis, &g), row(1, zikaron_glue::book::Kind::History, &r), row(2, zikaron_glue::book::Kind::Face, &fa), row(3, zikaron_glue::book::Kind::Face, &fb)], 0));
+    s.seat_chains.insert(fa.clone(), chain);
+    s.seat_chains.insert(fb.clone(), chain);
+    s.queue.chain = chain;
+    let queued = |x: &str| app::queue::Queued { id: x.to_string(), at: 0, step: app::queue::Step::Queued, chain: 0 };
+    s.queue.items = vec![queued(&g), queued(&r), queued(&fa), queued(&fb)];
+    assert_eq!(s.batches_through(&g), Some(1), "the opening and the record go in one batch");
+    assert_eq!(s.batches_through(&r), Some(1));
+    assert_eq!(s.batches_through(&fa), Some(2), "a face entry goes alone after them: two cards");
+    assert_eq!(s.batches_through(&fb), Some(3), "the next face entry a third");
+    assert_eq!(s.batches_through(&id("05")), None, "an entry not in the queue");
+    s.queue.items = vec![queued(&fb)];
+    assert_eq!(s.batches_through(&fb), Some(1), "alone in the queue: one card");
+    s.queue.items = vec![app::queue::Queued { step: app::queue::Step::Submitted { tx: id("aa"), chain, nonce: None }, ..queued(&fa) }, queued(&fb)];
+    assert_eq!(s.batches_through(&fb), Some(1), "a batch already out is not counted again");
 }
 
 #[test]

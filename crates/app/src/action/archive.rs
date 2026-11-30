@@ -75,23 +75,66 @@ pub(super) fn set_log_asks(shell: &mut Shell, n: u64) -> Result<u64, crate::faul
     Ok(n)
 }
 
-pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, crate::fault::Fault> {
-    let mut eps = Vec::new();
+pub fn nodes_named(specs: &str) -> Result<Vec<(u64, Vec<String>)>, crate::fault::Fault> {
+    let mut out: Vec<(u64, Vec<String>)> = Vec::new();
     for one in specs.split_whitespace() {
-        let e = crate::chainx::Endpoint::typed(one).map_err(|w| crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&w))))?;
-        eps.push(e);
+        let cleared = one.strip_suffix('=').and_then(|c| c.parse::<u64>().ok());
+        let (chain, url) = match cleared {
+            Some(c) => (c, None),
+            None => {
+                let e = crate::chainx::Endpoint::typed(one).map_err(|w| crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&w))))?;
+                (e.chain, Some(e.url.for_transport().to_string()))
+            }
+        };
+        let at = match out.iter().position(|(c, _)| *c == chain) {
+            Some(i) => i,
+            None => {
+                out.push((chain, Vec::new()));
+                out.len() - 1
+            }
+        };
+        if let Some(u) = url {
+            if !out[at].1.contains(&u) {
+                out[at].1.push(u);
+            }
+        }
     }
-    let specs: Vec<String> = eps.iter().map(|e| e.spec()).collect();
+    Ok(out)
+}
+
+pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, crate::fault::Fault> {
+    let named = nodes_named(specs)?;
+    if named.is_empty() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::FieldMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TailReadNetNodes).to_string())));
+    }
+    if let Some((c, _)) = named.iter().find(|(c, _)| shell.settings.chain(*c).is_none()) {
+        return Err(crate::fault::Fault::known(crate::fault::Known::ChainNotAdded, c.to_string()));
+    }
+    let touched: Vec<u64> = named.iter().map(|(c, _)| *c).collect();
+    let anchors = touched.iter().any(|c| shell.settings.chain(*c).is_some_and(|x| x.standing.anchors()));
     shell.commit_settings(|s| {
-        s.endpoints = specs;
-        s.network = None;
+        for (c, urls) in named {
+            if let Some(x) = s.chain_mut(c) {
+                x.nodes = urls;
+            }
+        }
+        if anchors {
+            s.network = None;
+        }
     })?;
+    watched_changed(shell, &touched);
+    if !anchors {
+        return Ok(shell.endpoints.len());
+    }
     endpoints_changed(shell);
     if let Err(f) = remember_custom(shell) {
         shell.faults.push(f);
     }
-    super::audit::check_basis_after_nodes(shell);
     Ok(shell.endpoints.len())
+}
+
+pub(super) fn watched_changed(shell: &mut Shell, chains: &[u64]) {
+    shell.chain_reads.retain(|(c, _)| !chains.contains(c));
 }
 
 pub(super) fn endpoints_changed(shell: &mut Shell) {
@@ -101,15 +144,15 @@ pub(super) fn endpoints_changed(shell: &mut Shell) {
     shell.status = None;
     shell.chain = None;
     shell.failed.remove(&crate::task::Kind::Chain);
-    let served = shell.settings.chain_id.map_or(!shell.endpoints.is_empty(), |c| shell.endpoints.iter().any(|e| e.chain == c));
+    let served = shell.settings.chain_id().map_or(!shell.endpoints.is_empty(), |c| shell.endpoints.iter().any(|e| e.chain == c));
     if let (Some(who), true) = (shell.anchor, served) {
-        let (eps, chain) = (shell.endpoints.clone(), shell.settings.chain_id);
+        let (eps, chain) = (shell.endpoints.clone(), shell.settings.chain_id());
         let _ = shell.tasks.spawn(crate::task::Kind::Chain, move || read_chain(&eps, &who, chain));
     }
     shell.audit = None;
     shell.audit_asked = None;
     shell.tail_asked = None;
-    let chain = shell.settings.chain_id;
+    let chain = shell.settings.chain_id();
     if let Some(r) = shell.remembered.as_mut() {
         r.rows.retain(|(_, (c, _))| Some(*c) == chain);
     }
@@ -117,8 +160,13 @@ pub(super) fn endpoints_changed(shell: &mut Shell) {
     tail_if_due(shell);
 }
 
-pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network) -> Result<(), crate::fault::Fault> {
-    shell.commit_settings(|s| network_into(s, n))?;
+pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testing: Option<bool>) -> Result<(), crate::fault::Fault> {
+    shell.commit_settings(|s| {
+        network_into(s, n);
+        if let Some(t) = testing {
+            s.testing = t;
+        }
+    })?;
     endpoints_changed(shell);
     Ok(())
 }
@@ -126,42 +174,44 @@ pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network) -> Res
 pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::Network) {
     match n {
         crate::deploy::Network::Known(d) => {
-            s.chain_id = Some(d.chain_id);
-            s.registry = Some(d.registry_address());
-            s.from_block = d.from_block;
-            s.endpoints = d.endpoint_specs().iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).map(|e| e.spec()).collect();
+            s.put_write_specs(d.chain_id, d.registry_address(), d.from_block, &d.endpoint_specs());
             s.network = Some(d.name.to_string());
         }
         crate::deploy::Network::Custom(c) => {
-            s.chain_id = Some(c.chain_id);
-            s.registry = Some(c.registry);
-            s.from_block = c.from_block;
-            s.endpoints = c.endpoints.iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).map(|e| e.spec()).collect();
+            s.put_write_specs(c.chain_id, c.registry, c.from_block, &c.endpoints);
+            if let Some(w) = s.chain_mut(c.chain_id) {
+                w.name = c.name.clone().or(w.name.take());
+                w.revocations = c.revocations.map(|a| a.0).or(w.revocations);
+                w.book = c.book.map(|a| a.0).or(w.book);
+                if !c.rest.is_empty() {
+                    w.rest = c.rest.clone();
+                }
+            }
             s.network = Some(crate::deploy::CUSTOM.to_string());
         }
     }
 }
 
 pub(super) fn chain_nodes(settings: &crate::settings::Settings, chain: u64, row: &crate::deploy::Deployment) -> Vec<String> {
-    let own: Vec<String> = settings.endpoints.iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).filter(|e| e.chain == chain).map(|e| e.spec()).collect();
+    let own: Vec<String> = settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default();
     if !own.is_empty() {
         return own;
     }
-    row.endpoint_specs().iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).map(|e| e.spec()).collect()
+    row.nodes.iter().map(|u| u.to_string()).collect()
 }
 
 pub(super) fn reroot_network(s: &mut crate::settings::Settings, row: &'static crate::deploy::Deployment, nodes: Vec<String>) {
     network_into(s, crate::deploy::Network::Known(row));
-    s.endpoints = nodes;
+    if let Some(w) = s.chain_mut(row.chain_id) {
+        w.nodes = nodes;
+    }
 }
 
 pub(super) fn clear_network(shell: &mut Shell) -> Result<(), crate::fault::Fault> {
     shell.commit_settings(|s| {
-        s.chain_id = None;
-        s.registry = None;
-        s.from_block = 0;
-        s.endpoints.clear();
+        s.drop_write();
         s.network = None;
+        s.testing = false;
     })?;
     endpoints_changed(shell);
     Ok(())
@@ -169,12 +219,11 @@ pub(super) fn clear_network(shell: &mut Shell) -> Result<(), crate::fault::Fault
 
 pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fault> {
     let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return Ok(()) };
-    let s = &shell.settings;
-    let (Some(chain_id), Some(registry)) = (s.chain_id, s.registry) else { return Ok(()) };
-    if s.endpoints.is_empty() {
+    let Some(w) = shell.settings.write_chain() else { return Ok(()) };
+    if w.nodes.is_empty() {
         return Ok(());
     }
-    let c = crate::deploy::Custom { chain_id, registry, from_block: s.from_block, endpoints: s.endpoints.clone() };
+    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone() };
     let changed = crate::register::change_listed(|reg| match crate::identity::owner_of(reg, &root) {
         Some((row, _)) => crate::identity::remember_custom(reg, &row.id, c),
         None => Ok(false),

@@ -10,6 +10,10 @@ const TOO_WIDE: &str = "{\"code\":-32012,\"message\":\"ErrGetLogsExceededMaxAllo
 const CONTRACT: [u8; 20] = [0x50; 20];
 const BOOK: [u8; 20] = [0x60; 20];
 
+fn asked() -> NoticesFor {
+    NoticesFor { grants: vec![[0x99; 32]], keys: vec![[0x66; 20]], roots: vec![[0x77; 20]] }
+}
+
 fn venue() -> crate::revoke::Venue {
     crate::revoke::Venue { chain: CHAIN, contract: CONTRACT, from_block: 10, book: BOOK, book_from_block: 5 }
 }
@@ -275,7 +279,7 @@ impl Table {
             .iter()
             .map(|&i| crate::endpoints::remembering(&self.places[i], Box::new(Node { world: self.world.clone(), tally: self.tallies[i].clone(), batches: self.batches[i], refuses_logs: self.refuses[i].clone(), words: self.words[i].clone(), place: self.places[i].clone() })))
             .collect();
-        notices_agreed(eps, &venue(), to)
+        notices_agreed(eps, &venue(), to, &asked())
     }
 
     fn tally(&self, i: usize) -> std::sync::MutexGuard<'_, Tally> {
@@ -387,7 +391,7 @@ fn a_homes_second_read_asks_a_constant_and_new_records_add_their_own() {
         }
     }
     assert_eq!(seconds[0], seconds[1], "8 records or 300: the same questions read again");
-    assert!(seconds[0] <= 5, "the chain id, a block hash and a log question a form: {}", seconds[0]);
+    assert!(seconds[0] <= 6, "the chain id, a block hash and a log question a form: {}", seconds[0]);
 }
 
 #[test]
@@ -400,14 +404,14 @@ fn the_two_forms_log_questions_go_to_a_node_in_one_post() {
         let _a = crate::action::open(Some(keep.clone()));
         let _ = input_of(&t.read(&[0], head));
         let a = t.tally(0);
-        assert_eq!(a.of("eth_getLogs"), 2);
-        assert!(!a.alone.iter().any(|m| m == "eth_getLogs"), "the two forms' logs asked together: {:?}", a.alone);
+        assert_eq!(a.of("eth_getLogs"), 3);
+        assert!(!a.alone.iter().any(|m| m == "eth_getLogs"), "the forms' logs asked together: {:?}", a.alone);
     }
     let _a = crate::action::open(Some(keep));
     let n = t.read(&[0], head + 50);
     {
         let a = t.tally(0);
-        assert_eq!((a.of("eth_getLogs"), a.of("eth_getBlockByNumber")), (2, 2), "each form's check and tail");
+        assert_eq!((a.of("eth_getLogs"), a.of("eth_getBlockByNumber")), (3, 2), "each form's logs, the check and tail of each contract");
         assert_eq!(a.alone, vec!["eth_chainId".to_string()], "the chain id alone, the four in one post");
         assert_eq!(a.posts, 2);
     }
@@ -470,7 +474,7 @@ fn a_second_read_in_one_action_asks_only_after_the_first() {
     let (a, b) = (t.tally(0), t.tally(1));
     for x in [&a, &b] {
         assert_eq!(x.of("eth_getBlockByNumber") + x.of("eth_chainId"), 0, "what this action read stands");
-        assert_eq!(x.of("eth_getLogs"), 2, "one log question a form");
+        assert_eq!(x.of("eth_getLogs"), 3, "one log question a form");
         assert!(x.log_from.iter().all(|f| *f == head - crate::settled::MARGIN + 1), "from past the settled margin: {:?}", x.log_from);
         assert_eq!((x.of("eth_getTransactionReceipt"), x.of("eth_getCode")), (1, 2), "the new notice's receipt and code, each node's own");
         assert!(x.of("eth_getTransactionByHash") <= 1, "the new notice's transaction, at most once a node");
@@ -528,7 +532,7 @@ fn one_nodes_reading_serves_only_itself_and_a_split_or_silent_read_keeps_nothing
         let other = Arc::new(Mutex::new(other));
         eps.push(crate::endpoints::remembering(&t.places[0], Box::new(Node { world: t.world.clone(), tally: t.tallies[0].clone(), batches: true, refuses_logs: t.refuses[0].clone(), words: t.words[0].clone(), place: t.places[0].clone() })));
         eps.push(crate::endpoints::remembering(&t.places[1], Box::new(Node { world: other, tally: t.tallies[1].clone(), batches: true, refuses_logs: t.refuses[1].clone(), words: t.words[1].clone(), place: t.places[1].clone() })));
-        let r = notices_agreed(eps, &venue(), 500);
+        let r = notices_agreed(eps, &venue(), 500, &asked());
         assert_ne!(canon_bytes(&r.read[0].1), canon_bytes(&r.read[1].1), "read apart");
     }
     {
@@ -563,8 +567,8 @@ fn a_node_that_refuses_the_range_holds_nothing_back_and_one_left_reads_single_so
         assert_eq!((r.read.len(), r.refused.len()), (2, 0));
         for i in 0..3 {
             let n = t.tally(i);
-            assert!(n.log_from.len() <= 2 && n.log_from.iter().all(|f| *f > 400), "node {i}: only after the kept part: {:?}", n.log_from);
-            assert!(n.questions.len() <= 5 && n.of("eth_getTransactionReceipt") == 0, "node {i}: a few questions: {:?}", n.questions);
+            assert!(n.log_from.len() <= 3 && n.log_from.iter().all(|f| *f > 400), "node {i}: only after the kept part: {:?}", n.log_from);
+            assert!(n.questions.len() <= 6 && n.of("eth_getTransactionReceipt") == 0, "node {i}: a few questions: {:?}", n.questions);
         }
     }
 
@@ -602,7 +606,7 @@ fn a_node_that_refuses_the_range_holds_nothing_back_and_one_left_reads_single_so
         eps.push(crate::endpoints::remembering(&t.places[0], Box::new(Node { world: t.world.clone(), tally: t.tallies[0].clone(), batches: true, refuses_logs: t.refuses[0].clone(), words: t.words[0].clone(), place: t.places[0].clone() })));
         eps.push(crate::endpoints::remembering(&t.places[1], Box::new(Node { world: other, tally: t.tallies[1].clone(), batches: true, refuses_logs: t.refuses[1].clone(), words: t.words[1].clone(), place: t.places[1].clone() })));
         eps.push(crate::endpoints::remembering(&t.places[2], Box::new(Node { world: t.world.clone(), tally: t.tallies[2].clone(), batches: true, refuses_logs: t.refuses[2].clone(), words: t.words[2].clone(), place: t.places[2].clone() })));
-        let r = notices_agreed(eps, &venue(), 500);
+        let r = notices_agreed(eps, &venue(), 500, &asked());
         assert_eq!((r.read.len(), r.refused.len()), (2, 1));
         assert_ne!(canon_bytes(&r.read[0].1), canon_bytes(&r.read[1].1), "read apart");
     }
@@ -644,7 +648,7 @@ fn an_undecided_notice_is_read_again_next_time() {
     let _a = crate::action::open(Some(keep.clone()));
     let n = input_of(&t.read(&[0, 1], 500));
     assert!(!String::from_utf8_lossy(&canon_bytes(&n)).contains("UNPROVEN"), "decided this time");
-    assert_eq!(t.tally(0).log_from, vec![20, 500 - crate::settled::MARGIN + 1], "the notice form from the undecided notice, the book's from past its margin");
+    assert_eq!(t.tally(0).log_from, vec![20, 500 - crate::settled::MARGIN + 1, 500 - crate::settled::MARGIN + 1], "the notice form from the undecided notice, the book's two from past their margin");
 }
 
 struct InTheClear(Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
@@ -678,6 +682,6 @@ fn a_record_in_the_clear_names_no_node_and_serves_alike() {
     let _a = crate::action::open(Some(keep.clone()));
     let n = t.read(&[0, 1], 401);
     let asked = t.tally(0).questions.len();
-    assert!(asked <= 5, "served from the record in the clear: {asked} questions");
+    assert!(asked <= 6, "served from the record in the clear: {asked} questions");
     assert_eq!(canon_bytes(&input_of(&n)), whole(&t, &[0, 1], 401));
 }

@@ -8,9 +8,9 @@ impl Win {
             self.typed.ck_endpoints = self.shell.endpoints.iter().map(|e| e.spec()).collect::<Vec<_>>().join("\n");
         }
         if self.typed.ck_registry.trim().is_empty() {
-            if let Some(r) = self.shell.settings.registry {
+            if let Some(r) = self.shell.settings.registry() {
                 self.typed.ck_registry = r.hex();
-                self.typed.ck_from = self.shell.settings.from_block.to_string();
+                self.typed.ck_from = self.shell.settings.from_block().to_string();
             }
         }
         let mut go = false;
@@ -359,7 +359,7 @@ pub(super) fn audit_rows(ui: &mut egui::Ui, f: &mut card::Form, state: &crate::s
             });
             go
         }
-        State::Auditing | State::Before(_) => {
+        State::Auditing | State::Before(_) | State::Partial(_) => {
             let _ = f.info(ui, t(Key::AuditWhole), card::Show::Mark(Mark::Work, t(Key::AuditRunning)));
             false
         }

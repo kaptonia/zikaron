@@ -4,12 +4,12 @@ use std::process::Command;
 const BIN: &str = env!("CARGO_BIN_EXE_zikaron");
 
 fn src(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name);
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/src").join(name);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("读不出 {}:{e}", p.display()))
 }
 
 fn sources() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/src");
     let mut out = Vec::new();
     let mut stack = vec![dir];
     while let Some(d) = stack.pop() {
@@ -256,7 +256,7 @@ fn the_kit_never_lands_unless_the_kit_law_says_it_is_a_kit() {
 #[test]
 fn the_crate_leans_on_nothing_but_the_four_bases() {
     let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/Cargo.toml"),
     )
     .expect("读不出 Cargo.toml");
     let deps = manifest
@@ -328,7 +328,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = zikaron_cli::verbs::VERBS;
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 99);
     let text = src("verbs_own.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");
@@ -336,7 +336,7 @@ fn the_verbs_are_counted_and_each_one_answers() {
     let mut sorted = names.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    assert_eq!(sorted.len(), 32, "三十二个名字里有重的");
+    assert_eq!(sorted.len(), 99, "九十九个名字里有重的");
 }
 
 #[test]
@@ -904,7 +904,8 @@ fn a_refused_body_is_said_in_the_systems_language_flags_and_all() {
 #[test]
 fn the_repeated_flags_are_the_ones_read_many_times() {
     let mut read: Vec<String> = Vec::new();
-    for text in [src("verbs.rs"), src("desk.rs"), src("hopin.rs")] {
+    let local = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_local.rs")).expect("cli_local.rs");
+    for text in [src("verbs.rs"), src("desk.rs"), src("hopin.rs"), local] {
         for head in ["many(\"", "many_at(\""] {
             for piece in text.split(head).skip(1) {
                 if let Some(name) = piece.split('"').next() {

@@ -19,6 +19,7 @@ pub struct Batch {
     pub hashes: Vec<[u8; 32]>,
     pub chain: u64,
     pub registry: [u8; 20],
+    pub sites: zikaron_anchor::revoke::Sites,
     pub urls: Vec<NodeAddr>,
     pub backoff: Vec<std::time::Duration>,
     pub basis: Vec<Lane>,
@@ -50,7 +51,8 @@ pub fn carried_of(pile: &[Vec<u8>], ids: &[String], chain: u64) -> Option<Vec<u8
     (zikaron_glue::face::seats_of(&faces).get(&id) == Some(&chain)).then(|| bytes.clone())
 }
 
-pub fn face_gate(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], entry: &[u8], pile: &[Vec<u8>], from: &[u8; 20]) -> Result<(), Trouble> {
+#[allow(clippy::too_many_arguments)]
+pub fn face_gate(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], book: Option<[u8; 20]>, entry: &[u8], pile: &[Vec<u8>], from: &[u8; 20]) -> Result<(), Trouble> {
     let places: Vec<String> = urls.iter().map(|u| u.for_transport().to_string()).collect();
     let (gate, _) = crate::fingerprint::gate_counted(chain, registry, &places, zikaron_anchor::deploy::CODE_HASH);
     if !gate.admits() {
@@ -64,7 +66,7 @@ pub fn face_gate(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], entry: &[u8
     let root = zikaron_glue::book::root_of(pile).ok().as_deref().and_then(h20).ok_or_else(|| Trouble::text(Code::ContentShape, "root".to_string()))?;
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
     let lineage: Vec<[u8; 20]> = zikaron_glue::book::read(pile, &zikaron_glue::book::empty_fragment()).map(|r| r.lineage.iter().filter_map(|k| h20(k)).collect()).unwrap_or_default();
-    crate::book::seated(&eps, chain, &root, from, &lineage)
+    crate::book::seated(&eps, chain, book, &root, from, &lineage)
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +75,7 @@ pub struct Lane {
     pub registry: [u8; 20],
     pub urls: Vec<NodeAddr>,
     pub from_block: u64,
+    pub sites: zikaron_anchor::revoke::Sites,
 }
 
 #[derive(Clone, Debug)]
@@ -171,11 +174,11 @@ pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 20], hashes: &[[u8; 32]], start: u64, lineage: &[[u8; 20]]) -> Result<Option<u64>, Trouble> {
+pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikaron_anchor::revoke::Sites, from: &[u8; 20], hashes: &[[u8; 32]], start: u64, lineage: &[[u8; 20]]) -> Result<Option<u64>, Trouble> {
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
     let nodes = crate::agree::node_list(&eps, chain);
     let lineage: Vec<[u8; 20]> = if lineage.is_empty() { vec![*from] } else { lineage.to_vec() };
-    let registries = zikaron_anchor::revoke::registries(chain, &[*registry]);
+    let registries = sites.registries(&[*registry]);
     let mut found: Vec<zikaron_anchor::send::OnChain> = Vec::new();
     let mut latest: Option<u64> = None;
     let mut heard = false;
@@ -196,7 +199,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 
                 })
                 .collect();
             zikaron_anchor::judge::two_places_alike(&alike) || alike.iter().any(|(p, _)| zikaron_anchor::action::splits(&zikaron_anchor::endpoints::place_of(p)))
-        })
+        }, |h: &Option<Result<zikaron_anchor::send::Held, zikaron_anchor::send::NotSaid>>| matches!(h, Some(Ok(_))))
     };
     let mut each = ask(urls);
     zikaron_anchor::action::cut_and_ask(
@@ -320,7 +323,7 @@ pub fn before_of(b: &Batch, pile: &[Vec<u8>], queue: &Queue, key: Option<&str>, 
         .collect();
     let hashes: Vec<[u8; 32]> = went_before.iter().filter_map(|id| zikaron::hexfmt::decode(id).and_then(|v| v.try_into().ok())).collect();
     let senders: Vec<[u8; 20]> = zikaron_glue::basis::senders_of(pile).iter().filter_map(|a| zikaron::hexfmt::decode(a).and_then(|v| v.try_into().ok())).collect();
-    let lanes: Vec<Lane> = if b.basis.is_empty() { vec![Lane { chain: b.chain, registry: b.registry, urls: b.urls.clone(), from_block: 0 }] } else { b.basis.clone() };
+    let lanes: Vec<Lane> = if b.basis.is_empty() { vec![Lane { chain: b.chain, registry: b.registry, urls: b.urls.clone(), from_block: 0, sites: b.sites }] } else { b.basis.clone() };
     let lineage = crate::gate::lineage_bytes(&crate::gate::lineage(pile, key, moved));
     let mut out = Vec::new();
     for lane in &lanes {
@@ -332,7 +335,7 @@ pub fn before_of(b: &Batch, pile: &[Vec<u8>], queue: &Queue, key: Option<&str>, 
         let mut heard = false;
         let mut over: Vec<zikaron_anchor::scan::Refusal> = Vec::new();
         let mut said: Vec<Why> = Vec::new();
-        let registries = zikaron_anchor::revoke::registries(lane.chain, &[lane.registry]);
+        let registries = lane.sites.registries(&[lane.registry]);
         let ask = |urls: &[NodeAddr]| {
             let (c, from_block, reg, lin, snd, hs, list) = (lane.chain, lane.from_block, registries.clone(), lineage.clone(), senders.clone(), hashes.clone(), nodes.clone());
             let names = urls.to_vec();
@@ -346,7 +349,7 @@ pub fn before_of(b: &Batch, pile: &[Vec<u8>], queue: &Queue, key: Option<&str>, 
                     })
                     .collect();
                 zikaron_anchor::judge::two_places_alike(&alike) || alike.iter().any(|(p, _)| zikaron_anchor::action::splits(&zikaron_anchor::endpoints::place_of(p)))
-            })
+            }, |l: &Option<Result<Option<u64>, zikaron_anchor::send::NotSaid>>| matches!(l, Some(Ok(_))))
         };
         let mut each = ask(&urls);
         zikaron_anchor::action::cut_and_ask(
@@ -484,15 +487,15 @@ pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Optio
     ahead_of_send(&b, &from, start, &lineage);
     b.carried = carried_of(&pile, &b.ids, b.chain);
     if let Some(entry) = &b.carried {
-        face_gate(&b.urls, b.chain, &b.registry, entry, &pile, &from).map_err(|t| refused(t.into(), &b.ids))?;
+        face_gate(&b.urls, b.chain, &b.registry, b.sites.book, entry, &pile, &from).map_err(|t| refused(t.into(), &b.ids))?;
     }
-    on_chain(&b.urls, b.chain, &b.registry, &from, &b.hashes, start, &lineage).map_err(|t| refused(t.into(), &b.ids))?;
+    on_chain(&b.urls, b.chain, &b.registry, b.sites, &from, &b.hashes, start, &lineage).map_err(|t| refused(t.into(), &b.ids))?;
     if zikaron_seal::queue::at_boundary(&b.ids, &zikaron_seal::queue::Place::of_pile(&pile)) {
         let before = before_of(&b, &pile, &disk, ask.own.as_deref(), moved.as_deref()).map_err(|t| refused(t.into(), &b.ids))?;
         fence_after(&b.urls, b.chain, &before).map_err(|t| refused(t.into(), &b.ids))?;
     }
     funds_gate(&b, signer, fees, &|n| end.note(n)).map_err(|t| refused(t.into(), &b.ids))?;
-    let pass = gate::pass(&ask, end).map_err(|f| refused(f, &b.ids))?;
+    let pass = gate::pass(&ask, end, &gate::Touches::None).map_err(|f| refused(f, &b.ids))?;
     end.note(Note::Stage(0));
     let (raw, hash, nonce) = sign_new(signer, &b, fees).map_err(|t| refused(t.into(), &b.ids))?;
     let tx = zikaron::hexfmt::encode(&hash);
@@ -524,7 +527,7 @@ fn ahead_of_send(b: &Batch, from: &[u8; 20], start: u64, lineage: &[[u8; 20]]) {
     let eps: Vec<Endpoint> = b.urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
     let nodes = crate::agree::node_list(&eps, b.chain);
     let lineage: Vec<[u8; 20]> = if lineage.is_empty() { vec![*from] } else { lineage.to_vec() };
-    let registries = zikaron_anchor::revoke::registries(b.chain, &[b.registry]);
+    let registries = b.sites.registries(&[b.registry]);
     node::ask_ahead(&eps, b.chain, &|ep, lowest, own| {
         let mut asks = zikaron_anchor::send::held_among_asks(ep, b.chain, &registries, &lineage, start, own, &nodes);
         asks.push(("eth_getBalance", Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(from)), Value::Str(format!("0x{lowest:x}"))])));
@@ -697,11 +700,11 @@ pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signe
     let moved = gate::moved_to(&ask, &pile);
     let lineage = gate::lineage_bytes(&gate::lineage(&pile, ask.own.as_deref(), moved.as_deref()));
     if let Some(entry) = carried_of(&pile, &b.ids, b.chain) {
-        face_gate(&b.urls, b.chain, &b.registry, &entry, &pile, &stuck.from)?;
+        face_gate(&b.urls, b.chain, &b.registry, b.sites.book, &entry, &pile, &stuck.from)?;
     }
-    on_chain(&b.urls, b.chain, &b.registry, &stuck.from, &b.hashes, start, &lineage)?;
+    on_chain(&b.urls, b.chain, &b.registry, b.sites, &stuck.from, &b.hashes, start, &lineage)?;
     funds_gate(&b, signer, fees, &|n| end.note(n))?;
-    let pass = gate::pass(&ask, end)?;
+    let pass = gate::pass(&ask, end, &gate::Touches::None)?;
     if signer.from() != Some(stuck.from) {
         return Err(Trouble::text(Code::AddressMismatch, zikaron::hexfmt::encode(&stuck.from)).into());
     }
@@ -1026,8 +1029,7 @@ fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], min
             view.iter().any(|v| matches!(v, Some(VoidSaid::Past(_, Some(false)))))
                 || node::two_places(&names, view, |v| matches!(v, VoidSaid::Past(_, Some(true))))
                 || node::two_places(&names, view, |v| matches!(v, VoidSaid::Nonce(_)))
-        },
-    );
+        }, |v: &VoidSaid| !matches!(v, VoidSaid::Unread));
     let said: Vec<(&NodeAddr, VoidSaid)> = urls.iter().zip(got).filter_map(|(u, v)| v.map(|v| (u, v))).collect();
     Ok(void_judged(&said))
 }

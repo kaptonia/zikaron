@@ -27,6 +27,8 @@ pub(super) fn export_kit(
     recipient_key: &str,
     originals: &str,
     companion: bool,
+    days: (&str, &str),
+    leave_out: &[String],
 ) -> Result<Spawned, crate::fault::Fault> {
     let form = match form.trim() {
         "" => zikaron_glue::pack::Form::File,
@@ -34,14 +36,9 @@ pub(super) fn export_kit(
     };
     let sealed_to = crate::addressedx::to_of(recipient, recipient_key)?;
     let word = crate::kitx::originals_word(originals).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::KitOriginalsWord, originals.trim().to_string()))?;
-    let main = crate::addressedx::Main {
-        chain: shell.settings.chain_id,
-        registry: shell.settings.registry.map(|a| a.0),
-        from_block: shell.settings.from_block,
-        nodes: shell.endpoints.iter().filter(|e| Some(e.chain) == shell.settings.chain_id).map(|e| e.url.clone()).collect(),
-    };
+    let main = crate::addressedx::main_of(&shell.settings, &shell.endpoints);
     let readonly = match sealed_to {
-        Some(crate::addressedx::To::Address(_)) => read_nets_now()?,
+        Some(crate::addressedx::To::Address(_)) => shell.settings.watched(),
         _ => Vec::new(),
     };
     let root = shell
@@ -50,7 +47,23 @@ pub(super) fn export_kit(
         .map(|h| h.root().to_path_buf())
         .ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
     let out = crate::home::landing(out)?.display().to_string();
-    let pick = crate::kitx::Pick::parse_ids(from, to, ids)?;
+    let mut pick = crate::kitx::Pick::parse_ids(from, to, ids)?;
+    let (since, until) = (days.0.trim(), days.1.trim());
+    if !since.is_empty() || !until.is_empty() {
+        let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+        let items = home.ledger()?.pile()?.items;
+        let fragment = shell.audit.as_ref().map(|a| a.fragment.clone()).unwrap_or_else(crate::auditx::empty_fragment);
+        let dated = crate::kitx::anchored_within(&items, &fragment, since, until)?;
+        let chosen: Vec<String> = if pick.ids.is_empty() { dated } else { pick.ids.iter().filter(|x| dated.iter().any(|d| d.eq_ignore_ascii_case(x))).cloned().collect() };
+        if chosen.is_empty() {
+            return Err(crate::fault::Fault::known(crate::fault::Known::NothingInRange, format!("{since}..{until}")));
+        }
+        pick.ids = chosen;
+    }
+    let leave_out: Vec<String> = leave_out.iter().map(|x| x.trim().to_ascii_lowercase()).filter(|x| !x.is_empty()).collect();
+    if !leave_out.is_empty() && !word.gather {
+        return Err(crate::fault::Fault::known(crate::fault::Known::KitOriginalsWord, originals.trim().to_string()));
+    }
     let attachments: Vec<String> = attach
         .lines()
         .map(|x| x.trim().to_string())
@@ -77,7 +90,11 @@ pub(super) fn export_kit(
         let mut attachments = attachments;
         if word.gather {
             let mut listed = Vec::new();
-            for o in crate::kitx::originals(&home, &pick)? {
+            let all = crate::kitx::originals(&home, &pick)?;
+            if let Some(x) = leave_out.iter().find(|x| !all.iter().any(|o| o.id.eq_ignore_ascii_case(x))) {
+                return Err(crate::fault::Fault::known(crate::fault::Known::SubjectMissing, x.clone()));
+            }
+            for o in all.into_iter().filter(|o| !leave_out.iter().any(|x| o.id.eq_ignore_ascii_case(x))) {
                 if !o.present {
                     unreadable.push((o.path.clone(), crate::fault::Fault::known(crate::fault::Known::FileMissing, o.path)));
                 } else if !listed.contains(&o.path) && !attachments.contains(&o.path) {
@@ -133,6 +150,7 @@ pub(super) fn export_kit(
             unreadable,
             withdrawn,
             facts: made.facts,
+            companion: made.companion,
         })
     }))
 }

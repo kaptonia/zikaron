@@ -28,14 +28,15 @@ struct Typed {
     migrate: String,
     adopt: String,
     grant_dir: String,
-    endpoints: String,
-    rpc_new: String,
-    rest_base: String,
-    rest_key: crate::secret::Secret,
+    node_new: std::collections::BTreeMap<u64, String>,
+    rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
+    chain_cells: Vec<String>,
+    wiz_cells: Vec<String>,
     mirror_out: String,
     annotate_subject: String,
     annotate_note: String,
     work_note: String,
+    work_note_took: String,
     batch_files: Vec<String>,
     for_fields: [String; 4],
     fetch_from: String,
@@ -475,9 +476,10 @@ impl Win {
 
     fn told(&mut self, applied: Applied, want: Option<String>, now: f64) -> Applied {
         let (said, tone) = match applied.clone() {
-            Applied::Shown(_) => (String::new(), Tone::Note),
-            Applied::Consented { .. } => (String::new(), Tone::Note),
+            Applied::Shown(_) | Applied::ChainsListed(_) | Applied::KitsListed(_) => (String::new(), Tone::Note),
+            Applied::Consented { .. } | Applied::UpgradeWalked { .. } => (String::new(), Tone::Note),
             Applied::RerootMade { .. } => (String::new(), Tone::Note),
+            Applied::SeatKept(_) => (String::new(), Tone::Note),
             Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
             Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
             Applied::Started(k) => {
@@ -492,6 +494,7 @@ impl Win {
             Applied::PinChanged => (t(Key::SaidPinChanged).to_string(), Tone::Note),
             Applied::AutoAnchor(on) => (fill1(Key::SaidAutoAnchor, t(if on { Key::On } else { Key::Off })), Tone::Note),
             Applied::HideLocalDeletions(on) => (fill1(Key::SaidHideLocalDeletions, t(if on { Key::On } else { Key::Off })), Tone::Note),
+            Applied::ShowReleased(on) => (fill1(Key::SaidShowReleased, t(if on { Key::On } else { Key::Off })), Tone::Note),
             Applied::NetworkChosen { name, .. } => (fill1(Key::SaidNetworkChosen, &network_label(&name)), Tone::Note),
             Applied::AutoLockSet { on: true, secs } => (fill1(Key::SaidAutoLockOn, &(secs / 60).to_string()), Tone::Note),
             Applied::AutoLockSet { on: false, .. } => (t(Key::SaidAutoLockOff).to_string(), Tone::Note),
@@ -571,7 +574,6 @@ impl Win {
                     (fill1(Key::SaidRetracted, &queued.to_string()), Tone::Note)
                 }
             }
-            Applied::Basis { chain } => (fill1(Key::SaidBasis, &chain.to_string()), Tone::Note),
             Applied::Every(n) => (fill1(Key::SaidAuditEvery, &n.to_string()), Tone::Note),
             Applied::Took { .. } => (String::new(), Tone::Note),
             Applied::Recorded { queued, .. } => {
@@ -618,8 +620,8 @@ impl Win {
                 self.toasts.say_full(grant_file_said(&path), &second, "", Tone::Note, now);
                 (String::new(), Tone::Note)
             }
-            Applied::ReadNets(_) => (String::new(), Tone::Note),
-            Applied::PublishSet { url } => match url {
+            Applied::ChainRemoved { .. } => (String::new(), Tone::Note),
+            Applied::PublishSet { url, .. } => match url {
                 Some(u) => (fill1(Key::SaidPublishSet, &u), Tone::Note),
                 None => (t(Key::SaidPublishCleared).to_string(), Tone::Note),
             },
@@ -647,23 +649,16 @@ impl Win {
             }
             Applied::Storied { grant: _, revocations } => (fill1(Key::SaidStoried, &revocations.to_string()), Tone::Note),
             Applied::Rotated { .. } => (String::new(), Tone::Note),
-            Applied::Moved { queued, left_out } => {
+            Applied::Moved { .. } => {
                 self.shell.reread(crate::shell::Reread::Wrote);
-                (
-                    if left_out {
-                        format!("{} · {} · {}", t(Key::ChainMoveTitle), fill1(Key::CountN, &queued.to_string()), t(Key::ChainOldUnread))
-                    } else {
-                        format!("{} · {}", t(Key::ChainMoveTitle), fill1(Key::CountN, &queued.to_string()))
-                    },
-                    Tone::Note,
-                )
+                (String::new(), Tone::Note)
             }
             Applied::Upgraded { .. } => {
                 self.shell.reread(crate::shell::Reread::Wrote);
                 (String::new(), Tone::Note)
             }
             Applied::Snapshot { path, .. } => (fill1(Key::SaidSnapshotPlain, &width::file_name(&path)), Tone::Note),
-            Applied::HeldPartly { ids, refused, renewed } => {
+            Applied::HeldPartly { ids, refused, renewed, .. } => {
                 let from = self.shell.faults.len().saturating_sub(refused);
                 let why = self.shell.faults[from..].iter().map(|f| [f.human().to_string(), f.shown()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")).collect::<Vec<_>>().join("\n");
                 self.faults_told = self.shell.faults.len();
@@ -739,6 +734,7 @@ impl Win {
                 self.u3_open_confirm(U3Confirm::Send { count: n });
             } else if let Some(own) = self.shell.queue.items.iter().rev().find(|q| !q.step.in_flight()).map(|q| q.id.clone()) {
                 self.ux.u3.follow = Some(own);
+                self.ux.u3.card_step = None;
             }
         }
         if let Some(own) = followed {
@@ -769,22 +765,36 @@ impl Win {
     }
 
     pub(super) fn card_for(&mut self, own: String) {
+        self.ux.u3.card_step = None;
         self.ux.u3.follow = Some(own);
         if let Some(n) = self.card_batch() {
+            self.card_stepped(0);
             self.u3_open_confirm(U3Confirm::Send { count: n });
         }
+    }
+
+    fn card_stepped(&mut self, done: usize) {
+        let left = self.ux.u3.follow.as_deref().and_then(|own| self.shell.batches_through(own)).unwrap_or(1);
+        self.ux.u3.card_step = Some((done + 1, done + left));
+    }
+
+    pub(super) fn card_step(&self) -> Option<(usize, usize)> {
+        self.ux.u3.follow.as_ref()?;
+        self.ux.u3.card_step.filter(|(_, n)| *n > 1)
     }
 
     pub(super) fn card_follow_up(&mut self) {
         let Some(own) = self.ux.u3.follow.clone() else { return };
         if !self.shell.queue.items.iter().any(|q| q.id.eq_ignore_ascii_case(&own) && !q.step.in_flight()) {
             self.ux.u3.follow = None;
+            self.ux.u3.card_step = None;
             return;
         }
         if self.any_sheet() || self.ux.u3.sending.is_some() || self.shell.tasks.in_flight(crate::task::Kind::Anchor) {
             return;
         }
         if let Some(n) = self.card_batch() {
+            self.card_stepped(self.ux.u3.card_step.map_or(0, |(k, _)| k));
             self.u3_open_confirm(U3Confirm::Send { count: n });
         }
     }
@@ -995,11 +1005,15 @@ impl Win {
             ux.cli_sheet.then_some(ux.cli_trouble.as_ref()).flatten(),
             ux.pass_open.then_some(ux.pass_trouble.as_ref()).flatten(),
             matches!(ux.u3.form, Some(U3Form::Annotate)).then_some(ux.annotate_why.as_ref().map(|(_, x)| x)).flatten(),
+            ux.chain_sheet.then_some(ux.chain_trouble.as_ref()).flatten(),
+            ux.chain_move.is_some().then_some(ux.move_trouble.as_ref()).flatten(),
+            ux.wiz_own_page.then_some(ux.wiz_trouble.as_ref()).flatten(),
         ]
         .into_iter()
         .flatten()
         .any(|x| x == f)
             || (ux.u4.import_open && ux.u4.import_err.as_ref().is_some_and(|(_, _, raw)| *raw == f.shown()))
+            || ((ux.chain_sheet || ux.wiz_own_page) && f.which() == Some(crate::fault::Known::ContractCheck))
     }
 
     fn import_face(&self, f: &crate::fault::Fault) -> Option<(&'static str, &'static str)> {
@@ -1025,7 +1039,7 @@ fn task_of(a: &Action) -> Option<crate::task::Kind> {
         Action::Measure => Kind::Archive,
         Action::ReadChain => Kind::Chain,
         Action::ReadChainTime => Kind::ChainTime,
-        Action::ReadReadNetwork { .. } => Kind::ReadNet,
+        Action::AddChain { .. } | Action::ChooseChain { .. } => Kind::ChainCheck,
         Action::SelfCheck => Kind::SelfCheck,
         Action::CheckPublished { .. } => Kind::Publish,
         Action::SendBatch { .. } | Action::BumpFee { .. } => Kind::Anchor,
@@ -1149,8 +1163,6 @@ struct Ux {
     rot_sweep_addr: Option<String>,
     rot_sweep_asked: String,
     rot_sweep_said: Option<String>,
-    move_open: bool,
-    move_cells: [String; 4],
     lang_applied: bool,
     page_seen: Option<Page>,
     page_drops: bool,
@@ -1159,10 +1171,20 @@ struct Ux {
     dir_waiting: bool,
     cap_edit: fields::SavedEdit,
     asks_edit: fields::SavedEdit,
-    net_sheet: bool,
-    rpc_err: Option<String>,
-    rest_err: Option<(bool, String)>,
-    basis_waiting: bool,
+    node_err: std::collections::BTreeMap<u64, String>,
+    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    chain_sheet: bool,
+    chain_tab: usize,
+    chain_asked: bool,
+    chain_trouble: Option<crate::fault::Fault>,
+    chain_empty: Vec<usize>,
+    chain_move: Option<(u64, Option<usize>)>,
+    move_trouble: Option<crate::fault::Fault>,
+    wiz_own_page: bool,
+    wiz_tab: usize,
+    wiz_asked: bool,
+    wiz_trouble: Option<crate::fault::Fault>,
+    wiz_empty: Vec<usize>,
     publish_sheet: bool,
     publish_edit: bool,
     proxy_manual: bool,
@@ -1182,12 +1204,7 @@ struct Ux {
     review_edit: fields::SavedEdit,
     edits_owner: Option<(Option<std::path::PathBuf>, Option<String>, Option<crate::roles::Role>)>,
     other_held: crate::reads::Cell<(u64, bool), std::sync::Arc<Option<others::OtherView>>>,
-    other_face: crate::reads::Cell<(u64, bool, u64), std::sync::Arc<Option<(crate::ledgerx::Row, &'static str, String, bool)>>>,
-    basis_chain: String,
-    basis_registry: String,
-    basis_from: String,
-    basis_custom: bool,
-    readnet: settings::ReadNetUx,
+    other_face: crate::reads::Cell<(u64, bool, String), std::sync::Arc<Option<(crate::ledgerx::Row, &'static str, String, bool)>>>,
     u3: U3,
     u4: U4,
     persona: persona::PersonaUx,
@@ -1389,6 +1406,7 @@ struct U3 {
     recording: Option<Vec<String>>,
     sending: Option<u64>,
     follow: Option<String>,
+    card_step: Option<(usize, usize)>,
     led_filter: usize,
     audit_open: bool,
     grant_days: u32,
@@ -1414,7 +1432,7 @@ struct U3 {
     kit_orig_off: std::collections::BTreeSet<String>,
     kit_folder: bool,
     kit_addressed: bool,
-    kit_no_companion: bool,
+    kit_companion: Option<bool>,
     keys_details: bool,
     kit_admit: Option<(String, Option<crate::kitx::Originals>)>,
     kit_pick: Option<KitPick>,
@@ -1480,6 +1498,8 @@ use own::{own_delete_effect, own_net_key, own_stage, own_start, task_key, task_l
 
 mod about;
 mod backup;
+mod chainmove;
+mod chainpages;
 mod check;
 mod chrome;
 mod common;

@@ -23,6 +23,11 @@ pub const TABLE: [(Class, &[Duration]); 5] = [
     (Class::Other, &[]),
 ];
 
+pub fn within(asks: u32) -> Duration {
+    let waits: Duration = TABLE.iter().flat_map(|(_, w)| w.iter()).sum();
+    (zikaron_net::Limits::from_env().deadline + waits) * asks
+}
+
 const RANGE_WORDS: [&str; 3] = ["range", "results", "blocks"];
 
 pub fn names_range(said: &str) -> bool {

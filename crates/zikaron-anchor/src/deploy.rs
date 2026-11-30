@@ -16,6 +16,12 @@ pub const ROWS: [Row; 4] = [
     Row { name: "op-mainnet", chain_id: 10, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 157_735_914, nodes: ["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"] },
 ];
 
+pub const TEST_ONLY: &str = "sepolia";
+
+pub fn test_chain() -> Option<u64> {
+    ROWS.iter().find(|r| r.name == TEST_ONLY).map(|r| r.chain_id)
+}
+
 pub fn start_of(chain_id: u64, registry: &[u8; 20]) -> u64 {
     let hex = zikaron::hexfmt::encode(registry);
     ROWS.iter().find(|r| r.chain_id == chain_id && r.registry.eq_ignore_ascii_case(&hex)).map(|r| r.from_block).unwrap_or(0)

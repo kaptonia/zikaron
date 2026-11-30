@@ -29,12 +29,30 @@ pub fn at(chain: u64) -> Option<[u8; 20]> {
     zikaron::hexfmt::decode(row(chain)?.at)?.try_into().ok()
 }
 
-pub fn registries(chain: u64, registries: &[[u8; 20]]) -> Vec<[u8; 20]> {
-    let mut out = registries.to_vec();
-    out.extend(at(chain));
-    out.sort();
-    out.dedup();
-    out
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sites {
+    pub revocations: Option<[u8; 20]>,
+    pub revocations_from: u64,
+    pub book: Option<[u8; 20]>,
+    pub book_from: u64,
+}
+
+impl Sites {
+    pub fn table(chain: u64) -> Sites {
+        Sites { revocations: at(chain), revocations_from: row(chain).map_or(0, |r| r.from_block), book: crate::book::at(chain), book_from: crate::book::from_block(chain).unwrap_or(0) }
+    }
+
+    pub fn venue(&self, chain: u64) -> Option<Venue> {
+        Some(Venue { chain, contract: self.revocations?, from_block: self.revocations_from, book: self.book?, book_from_block: self.book_from })
+    }
+
+    pub fn registries(&self, registries: &[[u8; 20]]) -> Vec<[u8; 20]> {
+        let mut out = registries.to_vec();
+        out.extend(self.revocations);
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 pub const REVOKE_SIGNATURE: &str = "revoke(bytes32,bytes32)";
@@ -61,7 +79,7 @@ pub struct Venue {
 }
 
 pub fn venue(chain: u64) -> Option<Venue> {
-    Some(Venue { chain, contract: at(chain)?, from_block: row(chain)?.from_block, book: crate::book::at(chain)?, book_from_block: crate::book::from_block(chain)? })
+    Sites::table(chain).venue(chain)
 }
 
 #[cfg(test)]
@@ -112,8 +130,12 @@ mod tests {
         assert_eq!((&d[4..36], &d[36..], d.len()), (&[0xaa; 32][..], &[0xbb; 32][..], 68));
         let reg = [0xff; 20];
         let here = at(11_155_111).unwrap();
-        assert_eq!(registries(11_155_111, &[reg]), vec![here, reg]);
-        assert_eq!(registries(11_155_111, &[here, reg, reg]), vec![here, reg]);
-        assert_eq!(registries(31_337, &[reg]), vec![reg], "a chain with no row adds nothing");
+        assert_eq!(Sites::table(11_155_111).registries(&[reg]), vec![here, reg]);
+        assert_eq!(Sites::table(11_155_111).registries(&[here, reg, reg]), vec![here, reg]);
+        assert_eq!(Sites::table(31_337).registries(&[reg]), vec![reg], "a chain with no row adds nothing");
+        let own = Sites { revocations: Some([0x01; 20]), revocations_from: 3, book: Some([0x02; 20]), book_from: 3 };
+        assert_eq!(own.registries(&[reg]), vec![[0x01; 20], reg], "the contract a home's record names stands in the table's place");
+        assert_eq!(own.venue(31_337).map(|v| (v.contract, v.book, v.from_block)), Some(([0x01; 20], [0x02; 20], 3)));
+        assert_eq!(Sites { book: None, ..own }.venue(31_337), None, "a venue needs both contracts");
     }
 }

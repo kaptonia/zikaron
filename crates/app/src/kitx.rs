@@ -56,21 +56,50 @@ pub fn whole(home: &Home) -> Result<Vec<Vec<u8>>, Fault> {
 }
 
 pub fn landing_stem(rows: &[crate::ledgerx::Row], pick: &Pick) -> String {
+    let law_now = rows.iter().map(|r| r.law).max();
+    let ranged = pick.from.is_some() || pick.to.is_some();
     let mut chosen: Vec<&crate::ledgerx::Row> = rows
         .iter()
         .filter(|r| {
             if !pick.ids.is_empty() {
                 pick.ids.iter().any(|x| x.eq_ignore_ascii_case(&r.id))
             } else {
-                pick.from.map(|f| r.seq >= f).unwrap_or(true) && pick.to.map(|t| r.seq <= t).unwrap_or(true)
+                !(ranged && Some(r.law) != law_now) && pick.from.map(|f| r.seq >= f).unwrap_or(true) && pick.to.map(|t| r.seq <= t).unwrap_or(true)
             }
         })
         .collect();
-    chosen.sort_by_key(|r| r.seq);
+    chosen.sort_by_key(|r| r.pos());
     match chosen.iter().find_map(|r| r.work.as_deref()) {
         Some(w) => format!("kit-{}", w.trim_start_matches("0x").chars().take(8).collect::<String>().to_ascii_lowercase()),
         None => "kit".to_string(),
     }
+}
+
+pub fn in_days(at: Option<u64>, since: &str, until: &str) -> bool {
+    crate::when::within(at, since, until)
+}
+
+pub fn day_form(day: &str) -> bool {
+    let b = day.trim().as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+pub fn anchored_within(items: &[Vec<u8>], fragment: &zikaron::json::Value, since: &str, until: &str) -> Result<Vec<String>, Fault> {
+    for d in [since, until].into_iter().filter(|d| !d.trim().is_empty()) {
+        if !day_form(d) {
+            return Err(Fault::known(Known::SettingsShape, d.trim().to_string()));
+        }
+    }
+    if !since.trim().is_empty() && !until.trim().is_empty() && since.trim() > until.trim() {
+        return Err(Fault::known(Known::NothingInRange, format!("{}..{}", since.trim(), until.trim())));
+    }
+    let at = crate::auditx::first_anchored(items, fragment).unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter_map(|b| zikaron_glue::book::check(b).ok())
+        .map(|e| e.id_hex())
+        .filter(|id| in_days(at.iter().find(|(h, _)| h.eq_ignore_ascii_case(id)).map(|(_, t)| *t), since, until))
+        .collect())
 }
 
 pub fn choose(home: &Home, pick: &Pick) -> Result<Chosen, Fault> {
@@ -180,7 +209,7 @@ fn originals_where(home: &Home, pick: &Pick, gone: bool) -> Result<Vec<Listed>, 
     let root = crate::ledgerx::root_of(home)?;
     let rows = crate::recordsx::read(&crate::home::machine_dir()?)?;
     let ids: Vec<String> = ids.into_iter().collect();
-    Ok(zikaron_seal::records::originals_for(&rows, &root, &ids)
+    Ok(zikaron_seal::records::originals_for(&rows, &root, &ids, &chosen.items)
         .into_iter()
         .map(|r| Listed { present: Path::new(&r.path).is_file(), id: r.id, seq: r.seq, name: r.name, path: r.path })
         .collect())
@@ -198,6 +227,14 @@ pub fn preview(home: &Home, pick: &Pick) -> Result<(Vec<String>, Vec<String>), F
 }
 
 pub use zikaron_glue::kitnames::{kit_rel, kit_segment, DIGEST_HEX, NAMES_FILE};
+
+pub fn landing_names<K: PartialEq>(wanted: &[(String, K)], with_grants: bool, taken: &[String]) -> Vec<(String, bool)> {
+    let mut room: Vec<&str> = taken.iter().map(String::as_str).collect();
+    if with_grants {
+        room.push(zikaron_glue::grantfile::TERMS_ROOM);
+    }
+    zikaron_glue::kitnames::unclashed(wanted, &room)
+}
 
 pub fn preview_names(path: &Path) -> Result<Vec<(String, Option<String>)>, Fault> {
     let name = path
@@ -255,37 +292,72 @@ pub fn digest_of(path: &Path) -> Result<Vec<[u8; 32]>, Fault> {
     }
 }
 
-pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle) -> Result<usize, Fault> {
+pub enum Read {
+    File(Vec<u8>),
+    Folder(Vec<(String, Vec<u8>)>),
+}
+
+pub struct Original {
+    pub name: String,
+    pub digests: Vec<[u8; 32]>,
+    pub read: Read,
+}
+
+pub fn read_original(path: &Path, originals: &Originals) -> Result<Original, Fault> {
     let name = path
         .file_name()
         .map(|x| x.to_string_lossy().to_string())
         .ok_or_else(|| Fault::known(Known::FileMissing, path.display().to_string()))?;
     let md = std::fs::symlink_metadata(path)
         .map_err(|e| crate::fault::classify(&e, &path.display().to_string()))?;
-    let before = into.files.len();
     let stranger = || Fault::known(Known::NotAnOriginal, path.display().to_string());
     if md.is_file() {
         let bytes = std::fs::read(path)
             .map_err(|e| crate::fault::classify(&e, &path.display().to_string()))?;
-        if !originals.admits(&crate::anchorx::file_digest(&bytes)) {
+        let digest = crate::anchorx::file_digest(&bytes);
+        if !originals.admits(&digest) {
             return Err(stranger());
         }
-        zikaron_glue::kitnames::put_original(&name, bytes, into).map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
+        Ok(Original { name, digests: vec![digest], read: Read::File(bytes) })
     } else if md.is_dir() {
-        if !originals.admits_any(&crate::anchorx::dir_digests(path)?) {
+        let digests = crate::anchorx::dir_digests(path)?;
+        if !originals.admits_any(&digests) {
             return Err(stranger());
         }
         let mut got: Vec<(String, Vec<u8>)> = Vec::new();
         pack::gather(path, "", &mut got)
             .map_err(|t| Fault::of_landing(t))?;
-        zikaron_glue::kitnames::put_directory(&name, got, into).map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
+        Ok(Original { name, digests, read: Read::Folder(got) })
     } else {
-        return Err(Fault::known(
+        Err(Fault::known(
             Known::NotAdoptable,
             crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail027, &[&(path.display()).to_string()])),
-        ));
+        ))
     }
+}
+
+pub fn attach(path: &Path, originals: &Originals, into: &mut Bundle) -> Result<usize, Fault> {
+    let before = into.files.len();
+    attach_all(vec![read_original(path, originals)?], false, into)?;
     Ok(into.files.len() - before)
+}
+
+pub fn attach_all(read: Vec<Original>, with_grants: bool, into: &mut Bundle) -> Result<Vec<String>, Fault> {
+    let names = landing_names(&read.iter().map(|o| (o.name.clone(), o.digests.clone())).collect::<Vec<_>>(), with_grants, &into.contents);
+    let mut attached: Vec<String> = Vec::new();
+    for (o, (name, again)) in read.into_iter().zip(names) {
+        if again {
+            continue;
+        }
+        let before = into.files.len();
+        match o.read {
+            Read::File(bytes) => zikaron_glue::kitnames::put_original(&name, bytes, into),
+            Read::Folder(got) => zikaron_glue::kitnames::put_directory(&name, got, into),
+        }
+        .map_err(|n| Fault::of_landing(zikaron_glue::pack::Trouble::BadPath(n)))?;
+        attached.extend(into.files[before..].iter().map(|(p, _)| p.clone()));
+    }
+    Ok(attached)
 }
 
 pub fn latest_kit(kits: &Path) -> Option<std::path::PathBuf> {
@@ -300,8 +372,8 @@ pub fn latest_kit(kits: &Path) -> Option<std::path::PathBuf> {
 
 pub fn anchored_on(home: &Home) -> Result<Option<crate::kitsindex::AnchoredOn>, Fault> {
     let s = crate::settings::Settings::read(home)?;
-    Ok(match (s.chain_id, s.registry) {
-        (Some(chain_id), Some(r)) => Some(crate::kitsindex::AnchoredOn { chain_id, from_block: s.from_block, registry: r.hex() }),
+    Ok(match (s.chain_id(), s.registry()) {
+        (Some(chain_id), Some(r)) => Some(crate::kitsindex::AnchoredOn { chain_id, from_block: s.from_block(), registry: r.hex() }),
         _ => None,
     })
 }
@@ -369,16 +441,9 @@ pub fn export_to(
         anchors: kit_anchors(home)?,
         ..Default::default()
     };
-    let mut attached: Vec<String> = Vec::new();
-    for one in attachments {
-        let t = one.trim();
-        if t.is_empty() {
-            continue;
-        }
-        let before = b.files.len();
-        attach(Path::new(t), &originals, &mut b)?;
-        attached.extend(b.files[before..].iter().map(|(p, _)| p.clone()));
-    }
+    let read = attachments.iter().map(|one| one.trim()).filter(|t| !t.is_empty()).map(|t| read_original(Path::new(t), &originals)).collect::<Result<Vec<_>, _>>()?;
+    let with_grants = chosen.items.iter().filter_map(|x| zikaron_glue::book::check(x).ok()).any(|e| e.kind == zikaron_glue::book::Kind::Grant);
+    let attached = attach_all(read, with_grants, &mut b)?;
     for bytes in &chosen.items {
         let Ok(e) = zikaron_glue::book::check(bytes) else { continue };
         if e.kind != zikaron_glue::book::Kind::Grant {
@@ -509,6 +574,15 @@ mod stem_tests {
         assert_eq!(landing_stem(&rows, &Pick { from: None, to: None, ids: vec!["0x02".into(), "0x01".into()] }), "kit-aabbccdd", "点名照点名,取序号最小那一条");
         assert_eq!(landing_stem(&rows, &Pick { from: Some(0), to: Some(0), ids: vec![] }), "kit", "所选里一条带摘要的也没有");
     }
+
+    #[test]
+    fn a_range_names_the_kit_from_the_segment_written_now() {
+        let old = |seq: u64, id: &str, work: Option<&str>| crate::ledgerx::Row { law: zikaron_glue::book::Law::One, ..row(seq, id, work) };
+        let rows = vec![old(0, "0xa0", None), old(1, "0xa1", Some("0x1111111122222222")), row(0, "0x00", None), row(1, "0x01", Some("0x3333333344444444"))];
+        assert_eq!(landing_stem(&rows, &Pick { from: Some(1), to: Some(1), ids: vec![] }), "kit-33333333", "#1 of the segment written now");
+        assert_eq!(landing_stem(&rows, &Pick { from: None, to: None, ids: vec!["0xa1".into()] }), "kit-11111111", "an old record named by its id");
+        assert_eq!(landing_stem(&rows, &Pick::default()), "kit-11111111", "the whole ledger: the first record by its place");
+    }
 }
 
 #[cfg(test)]
@@ -543,10 +617,19 @@ mod names_tests {
 }
 
 pub fn unanchored(picked: &[&crate::ledgerx::Row]) -> (Vec<(String, crate::ledgerx::Lamp)>, Vec<(String, bool)>) {
+    let (red, send, _) = unanchored_where(picked, &[]);
+    (red, send)
+}
+
+pub type OnUnread = Vec<(String, u64)>;
+
+pub fn unanchored_where(picked: &[&crate::ledgerx::Row], unread: &[u64]) -> (Vec<(String, crate::ledgerx::Lamp)>, Vec<(String, bool)>, OnUnread) {
     use crate::ledgerx::Lamp;
-    let red: Vec<(String, Lamp)> = picked
+    let waiting: Vec<&&crate::ledgerx::Row> = picked.iter().filter(|r| !r.lamp.confirmed() && !matches!(r.lamp, Lamp::Deleted | Lamp::LocalDeletion)).collect();
+    let on_unread: OnUnread = waiting.iter().filter_map(|r| r.tx.as_ref().filter(|(c, _)| unread.contains(c)).map(|(c, _)| (r.id.clone(), *c))).collect();
+    let red: Vec<(String, Lamp)> = waiting
         .iter()
-        .filter(|r| !r.lamp.confirmed() && !matches!(r.lamp, Lamp::Deleted | Lamp::LocalDeletion))
+        .filter(|r| !on_unread.iter().any(|(id, _)| *id == r.id))
         .map(|r| (r.id.clone(), r.lamp))
         .collect();
     let send: Vec<(String, bool)> = red
@@ -554,5 +637,100 @@ pub fn unanchored(picked: &[&crate::ledgerx::Row]) -> (Vec<(String, crate::ledge
         .filter(|(_, l)| matches!(l, Lamp::Landed | Lamp::Queued | Lamp::Refused | Lamp::Reverted))
         .map(|(id, l)| (id.clone(), *l == Lamp::Landed))
         .collect();
-    (red, send)
+    (red, send, on_unread)
+}
+
+pub fn unread_chains(basis: &[u64], report: &zikaron::json::Value) -> Vec<u64> {
+    let read: Vec<u64> = crate::ledgerx::chains_checked(report).into_iter().map(|(c, _)| c).collect();
+    basis.iter().copied().filter(|c| !read.contains(c)).collect()
+}
+
+#[cfg(test)]
+mod days_tests {
+    use super::*;
+    use zikaron::json::Value;
+
+    fn o(m: Vec<(&str, Value)>) -> Value {
+        Value::Obj(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    fn st(x: &str) -> Value {
+        Value::Str(x.to_string())
+    }
+
+    #[test]
+    fn dates_pick_by_the_chain_and_never_by_the_law() {
+        let secret = crate::key::Secret::take([7u8; 32]).expect("a key");
+        let me = secret.address().expect("an address").hex();
+        let law = zikaron_glue::book::Law::One;
+        let g = crate::entryx::seal_under(law, &secret, "genesis", 0, None, o(vec![("statement_md", st("旧法的开端"))])).expect("genesis");
+        let mode = o(vec![("mark", st("v1")), ("toolchain", st(&format!("0x{}", "0b".repeat(32))))]);
+        let h = crate::entryx::seal_under(law, &secret, "history", 1, Some(&g.id), o(vec![("content", st(&format!("0x{}", "0a".repeat(32)))), ("mode", mode)])).expect("history");
+        let items = vec![g.bytes.clone(), h.bytes.clone()];
+        let day = |n: u64| 1_768_478_400 + n * 86_400;
+        let record = |id: &str, block: u64, time: u64| {
+            o(vec![
+                ("blockNumber", Value::Int(block)),
+                ("blockTimestamp", Value::Int(time)),
+                ("chainId", Value::Int(31337)),
+                ("hash", st(id)),
+                ("sender", st(&me)),
+                ("tx", st(&format!("0x{block:064x}"))),
+                ("verdict", st("counted")),
+            ])
+        };
+        let chain = o(vec![
+            ("chainId", Value::Int(31337)),
+            ("fromBlock", Value::Int(0)),
+            ("registries", Value::Arr(vec![st("0x5fbdb2315678afecb367f032d93f642f64180aa3")])),
+            ("senders", Value::Arr(vec![st(&me)])),
+            ("toBlock", Value::Int(1000)),
+        ]);
+        let fragment = o(vec![("anchors", Value::Arr(vec![record(&g.id, 1, day(0)), record(&h.id, 2, day(5))])), ("basis", o(vec![("chains", Value::Arr(vec![chain]))]))]);
+        let first = crate::when::day(day(0));
+        let sixth = crate::when::day(day(5));
+        let both = anchored_within(&items, &fragment, &first, &sixth).expect("in range");
+        assert_eq!(both.len(), 2, "both old-law entries are picked by the day they went on chain: {both:?}");
+        let later = anchored_within(&items, &fragment, &crate::when::day(day(1)), "").expect("from the second day");
+        assert!(later.len() == 1 && later[0].eq_ignore_ascii_case(&h.id), "only the one put on chain after it: {later:?}");
+        assert!(anchored_within(&items, &zikaron_glue::book::empty_fragment(), &first, "").expect("read").is_empty(), "nothing read on chain: nothing dated");
+        assert_eq!(anchored_within(&items, &fragment, &sixth, &first).err().and_then(|f| f.which()), Some(Known::NothingInRange), "turned around");
+        assert_eq!(anchored_within(&items, &fragment, "2026-1-1", "").err().and_then(|f| f.which()), Some(Known::SettingsShape));
+    }
+}
+
+#[cfg(test)]
+mod unread_tests {
+    use super::*;
+    use crate::ledgerx::{Facts, Lamp, Row};
+
+    fn row(id: &str, lamp: Lamp, tx: Option<u64>) -> Row {
+        Row {
+            law: zikaron_glue::book::Law::Two,
+            seq: 1,
+            kind: zikaron_glue::book::Kind::History,
+            id: id.to_string(),
+            prev: None,
+            author: String::new(),
+            summary: String::new(),
+            lamp,
+            tx: tx.map(|c| (c, "0xab".to_string())),
+            bytes: 0,
+            work: None,
+            facts: Facts::default(),
+            anchored_at: None,
+        }
+    }
+
+    #[test]
+    fn an_entry_anchored_on_a_chain_not_read_is_said_so_and_not_counted_as_off_chain() {
+        let rows = [row("a", Lamp::Included, Some(560048)), row("b", Lamp::Landed, None), row("c", Lamp::Anchored, Some(31337))];
+        let picked: Vec<&Row> = rows.iter().collect();
+        let (red, send, on_unread) = unanchored_where(&picked, &[560048]);
+        assert_eq!(on_unread, vec![("a".to_string(), 560048)], "said as on the chain not read");
+        assert_eq!(red.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["b"], "only the one with no anchor counts as not on chain");
+        assert_eq!(send, vec![("b".to_string(), true)], "and is the one offered to send");
+        let (red, _, on_unread) = unanchored_where(&picked, &[]);
+        assert!(on_unread.is_empty() && red.len() == 2, "every chain read: both count");
+    }
 }

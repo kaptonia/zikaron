@@ -28,10 +28,10 @@ impl Member {
     }
 }
 
-pub fn check(eps: &[Endpoint], chain: u64, seat: &Seat) -> Result<Member, Trouble> {
-    let Some(venue) = zikaron_anchor::revoke::venue(chain) else { return Err(Trouble::text(Code::NoNoticeVenue, chain.to_string())) };
+pub fn check(eps: &[Endpoint], chain: u64, sites: zikaron_anchor::revoke::Sites, seat: &Seat) -> Result<Member, Trouble> {
+    let Some(venue) = sites.venue(chain) else { return Err(Trouble::text(Code::NoNoticeVenue, chain.to_string())) };
     let _read = node::OneRead::open();
-    crate::book::ahead(eps, chain, &[(Call::Current, seat.root), (Call::Root, seat.office)], &|h| vec![("eth_getCode", Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(&seat.office)), Value::Str(format!("0x{h:x}"))]))]);
+    crate::book::ahead(eps, chain, sites.book, &[(Call::Current, seat.root), (Call::Root, seat.office)], &|h| vec![("eth_getCode", Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(&seat.office)), Value::Str(format!("0x{h:x}"))]))]);
     let (serving, left) = crate::batch::serving_eps(eps, chain)?;
     let (head, _) = node::head_block(&serving, chain).map_err(|t| crate::batch::with_left(t, &left))?;
     let places: Vec<String> = serving.iter().map(|e| e.url.for_transport().to_string()).collect();
@@ -39,7 +39,7 @@ pub fn check(eps: &[Endpoint], chain: u64, seat: &Seat) -> Result<Member, Troubl
     if !gate.admits() {
         return Err(Trouble::text(Code::NoticeContract, format!("{chain} {}", zikaron::hexfmt::encode(&venue.contract))));
     }
-    let at = match crate::book::state(&serving, chain)? {
+    let at = match crate::book::state(&serving, chain, sites.book)? {
         crate::book::State::At(at) => at,
         _ => return Err(Trouble::text(Code::BookCode, format!("{chain} {}", zikaron::hexfmt::encode(&venue.book)))),
     };
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn a_chain_with_no_revocation_contract_is_refused_before_asking() {
         let seat = Seat { root: [1; 20], office: [1; 20], lineage: vec![[1; 20]] };
-        let t = check(&[], 31_337, &seat).unwrap_err();
+        let t = check(&[], 31_337, zikaron_anchor::revoke::Sites::table(31_337), &seat).unwrap_err();
         assert_eq!((t.code, t.why), (Code::NoNoticeVenue, Why::Text("31337".into())));
     }
 }

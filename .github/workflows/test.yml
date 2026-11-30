@@ -1,19 +1,34 @@
 # Build and test the workspace on every push and pull request. macOS and Linux must pass before a change
 # joins main (set both checks as required on the main branch); the Windows cell builds and tests the Windows
 # implementation of the platform pieces, and is not required until it has passed here and on a Windows machine.
+# The `nix` job builds the flake (`nix build`) and is not required. Started by hand (`workflow_dispatch`), only
+# the `one` job runs: on the named cell's image, `cargo test --locked --release` with the arguments given, to
+# test again one test that failed on a commit without testing the whole cell again.
 # Steps call cargo only, except the Linux cell's one line installing the build dependencies README lists for
-# building from source (configuration). The Linux cell names its image, so a change of `ubuntu-latest` does
-# not change the package names under it. Builds and tests are release builds, the profile the shipped binaries
-# use (integer overflow checked), so what is tested is what is shipped.
+# building from source (configuration) and the `nix` job's install of Nix. The Linux cell names its image, so a
+# change of `ubuntu-latest` does not change the package names under it. Builds and tests are release builds,
+# the profile the shipped binaries use (integer overflow checked), so what is tested is what is shipped.
 name: test
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cell:
+        description: The cell to run on
+        required: true
+        type: choice
+        options: [macos, linux, windows]
+      only:
+        description: Arguments for cargo test, split at spaces, for example "-p zikaron-net --test dial_again"
+        required: true
+        type: string
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ !matrix.required }}
@@ -47,3 +62,30 @@ jobs:
           cargo build --release --locked -p zikaron-pack
           CARGO_ENCODED_RUSTFLAGS="$(target/release/zikaron-pack rustflags --target-dir "$PWD/target")" cargo build --release --locked -p app -p zikaron-cli
           target/release/zikaron-pack no-paths target/release/app target/release/zikaron
+
+  nix:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+      - name: build
+        run: nix build -L
+
+  one:
+    if: github.event_name == 'workflow_dispatch'
+    name: ${{ inputs.cell }} only
+    runs-on: ${{ inputs.cell == 'macos' && 'macos-latest' || inputs.cell == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: linux build dependencies
+        if: inputs.cell == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev xdg-desktop-portal xdg-desktop-portal-gtk
+      - name: test
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          read -ra only <<< "$ONLY"
+          cargo test --locked --release "${only[@]}"

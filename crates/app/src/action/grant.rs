@@ -43,14 +43,12 @@ pub(super) fn undecided(ids: &[String]) -> crate::fault::Fault {
     crate::fault::Fault::known(crate::fault::Known::EntryRefused, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::TailWithdrawalUnread, &[&ids.len().to_string()]))).ruled(zikaron_glue::door::Rule::Withheld, Some(w.token()), None, Some(ids.to_vec()))
 }
 
-pub(super) fn sign_grant(
-    shell: &mut Shell,
-    d: &crate::grantx::Draft,
-    exclusive: bool,
-    terms_file: Option<&str>,
-    member: zikaron_send::issue::Member,
-) -> Result<(String, Enqueued), crate::fault::Fault> {
-    let doc = terms_file.map(str::trim).filter(|p| !p.is_empty()).map(std::path::PathBuf::from);
+pub(super) enum Terms<'a> {
+    Fresh { exclusive: bool, file: Option<&'a str> },
+    Carried(crate::termsx::Record),
+}
+
+pub(super) fn sign_grant(shell: &mut Shell, d: &crate::grantx::Draft, terms: Terms, member: zikaron_send::issue::Member) -> Result<(String, Enqueued), crate::fault::Fault> {
     let d = &crate::grantx::Draft { revocation: Some(member), ..d.clone() };
     let (head, secret) = ready_to_append(shell)?;
     let root = match shell.home.as_ref() {
@@ -67,13 +65,25 @@ pub(super) fn sign_grant(
             return Err(f);
         }
     };
-    let id = land_sealed(shell, sealed)?;
-    let n = queue_it(shell, &id);
-    if let Some(home) = shell.home.as_ref() {
-        if let Err(f) = crate::termsx::keep(home, &id, &d.terms, exclusive, doc.as_deref()) {
-            shell.faults.push(f);
+    let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    match terms {
+        Terms::Fresh { exclusive, file } => {
+            let doc = file.map(str::trim).filter(|p| !p.is_empty()).map(std::path::PathBuf::from);
+            crate::termsx::keep(home, &sealed.id, &d.terms, exclusive, doc.as_deref())?;
         }
+        Terms::Carried(old) => crate::termsx::keep_record(home, &crate::termsx::Record { grant: sealed.id.to_ascii_lowercase(), ..old })?,
     }
+    let grant = sealed.id.clone();
+    let id = match land_sealed(shell, sealed) {
+        Ok(id) => id,
+        Err(f) => {
+            if let Some(home) = shell.home.as_ref() {
+                crate::termsx::drop_record(home, &grant);
+            }
+            return Err(f);
+        }
+    };
+    let n = queue_it(shell, &id);
     shell.reread(crate::shell::Reread::Issued);
     Ok((id, n))
 }

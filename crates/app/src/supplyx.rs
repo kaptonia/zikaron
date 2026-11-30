@@ -217,7 +217,7 @@ pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
         }
     }
     let manual = shelf.manual.get(index).cloned().flatten().filter(|m| !m.trim().is_empty());
-    if let Some(m) = manual.as_ref().filter(|m| !crate::fetchx::is_address(m)) {
+    if let Some(m) = manual.as_ref().filter(|m| !zikaron_glue::doorverbs::is_address(m)) {
         match read_at(m) {
             Ok((items, bad)) => {
                 let named = unread(Level::Kit, m, &bad);
@@ -245,7 +245,7 @@ pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
     if let Some(h) = held {
         return Found { supply: Some(h), misses: found.misses };
     }
-    let remote: Vec<String> = manual.into_iter().filter(|m| crate::fetchx::is_address(m)).chain(shelf.pointer.clone()).collect();
+    let remote: Vec<String> = manual.into_iter().filter(|m| zikaron_glue::doorverbs::is_address(m)).chain(shelf.pointer.clone()).collect();
     for url in remote {
         match crate::fetchx::base_of(&url).and_then(|b| crate::fetchx::fetch_kit(&b)) {
             Ok(got) => {

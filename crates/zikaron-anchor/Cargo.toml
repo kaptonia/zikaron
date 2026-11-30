@@ -1,12 +1,13 @@
 [package]
 name = "zikaron-anchor"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
 zikaron = { path = "../zikaron" }
 zikaron-net = { path = "../zikaron-net" }
+zikaron-together = { path = "../zikaron-together" }
 
 [[bin]]
 name = "zka"

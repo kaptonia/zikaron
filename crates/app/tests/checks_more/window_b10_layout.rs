@@ -160,7 +160,7 @@ fn at_the_least_width_the_gas_code_stands_whole_by_its_rows() {
         let (ctx, frames) = tapped(None);
         let mut shell = probe_shell(&ctx);
         shell.anchor = Some(some_anchor());
-        shell.settings.chain_id = Some(11_155_111);
+        super::chain_alone(&mut shell.settings, Some(11_155_111));
         let (_, texts, plates) = app::window::probe_wizard_step(&ctx, shell, Place::Home, Step::Gas, app::window::MIN_W, app::window::MIN_H);
         let plate = *plates.first().expect("the code's plate is drawn");
         assert_eq!(plates.len(), 1, "one code: {plates:?}");
@@ -336,8 +336,11 @@ fn a_new_grants_record_is_chosen_in_a_sheet() {
         };
         let rows = vec![row(1, "On chain", app::ledgerx::Lamp::Anchored, 0x10), row(2, "Not yet", app::ledgerx::Lamp::Queued, 0x20)];
         let (_, got) = app::window::probe_work_pick(&ctx, shell, rows, "Not yet", "On chain", 1180.0, 760.0);
-        for want in [t(Key::V2PickWorkBtn), t(Key::SearchWorks), t(Key::DateFrom), t(Key::DateTo), "On chain", "Not yet", t(Key::V2PendingGrey)] {
+        for want in [t(Key::V2PickWorkBtn), t(Key::SearchWorks), t(Key::DateFrom), t(Key::DateTo), "On chain", "Not yet", t(Key::V2StateLanded)] {
             assert!(got.drawn.iter().any(|d| d == want), "drawn with the sheet up: {want:?} in {:?}", got.drawn);
+        }
+        for tag in [t(Key::V2OnChainWait), t(Key::V2AwaitThisCheck), t(Key::V2Deleted)] {
+            assert!(!got.drawn.iter().any(|d| d == tag), "a record not yet on chain wears no tag: {tag:?}");
         }
         assert_eq!(got.after_grey, (String::new(), true), "a record not yet on chain is not chosen; the sheet stays");
         assert_eq!(got.after_open, ("11".repeat(32), false), "a record on chain is chosen and the sheet closes");
@@ -368,5 +371,34 @@ fn the_first_rows_lit_block_is_as_tall_as_the_next_rows() {
         let (first, second) = (got[0].expect("the first row lights"), got[1].expect("the second row lights"));
         assert!((first.block.height() - second.block.height()).abs() < 0.5, "the first row's block is as tall as the next row's: {first:?} against {second:?}");
         assert!((first.block.top() - first.slot.top() - (second.block.top() - second.slot.top())).abs() < 0.5, "and as far from its row's top: {first:?} against {second:?}");
+    })
+}
+
+#[test]
+fn the_grantees_home_counts_what_waits_for_the_chain_as_the_records_page_does() {
+    english(|| {
+        let ctx = egui::Context::default();
+        let mut shell = probe_shell(&ctx);
+        shell.settings.role = app::roles::Role::Grantee;
+        let row = |seq: u64, byte: u8| app::ledgerx::Row {
+            law: zikaron_glue::book::Law::Two,
+            seq,
+            kind: zikaron_glue::book::Kind::History,
+            id: format!("{:02x}", byte).repeat(32),
+            prev: None,
+            author: String::new(),
+            summary: String::new(),
+            lamp: app::ledgerx::Lamp::Landed,
+            tx: None,
+            bytes: 0,
+            work: None,
+            facts: Default::default(),
+            anchored_at: None,
+        };
+        shell.rows = Some((vec![row(1, 0x31), row(2, 0x32)], 1));
+        let (_, out) = app::window::probe_frames(&ctx, shell, Place::Home, None, 1180.0, 760.0, 4);
+        let texts: Vec<String> = out.last().map(|o| texts_in(&o.shapes)).unwrap_or_default().into_iter().map(|(s, _, _)| s).collect();
+        let said = app::lang::fill1(Key::U4RecentQueued, "2");
+        assert!(texts.iter().any(|x| *x == said), "two not on chain and none queued yet: {said:?} in {texts:?}");
     })
 }

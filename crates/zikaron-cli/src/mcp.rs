@@ -12,7 +12,7 @@ const HOME: &str = "home";
 
 pub struct Table {
     pub name: &'static str,
-    pub not_writes: &'static [&'static str],
+    pub withheld: &'static [&'static str],
     pub reads: &'static [(&'static str, &'static [&'static str])],
     pub writes_too: &'static [&'static str],
     pub home_optional: &'static [&'static str],
@@ -34,31 +34,51 @@ struct Tool {
     needs: Vec<(verbs::Need, Vec<&'static str>)>,
 }
 
+pub fn given(t: &Table, verb: &str) -> bool {
+    verb != SERVES && !crate::verbs_own::at_desk(verb) && !t.withheld.contains(&verb)
+}
+
+const SERVES: &str = "mcp";
+
+fn door_row(verb: &str) -> bool {
+    verbs::HOME.iter().any(|(v, _)| *v == verb)
+}
+
 fn tools(t: &Table) -> Vec<Tool> {
+    let read = |name: &str| t.reads.iter().find(|(r, _)| *r == name);
+    let through_first = verbs::HOME.iter().map(|(v, _)| *v).chain(verbs::VERBS.iter().copied().filter(|v| !door_row(v)));
+    let mut names: Vec<&'static str> = through_first.filter(|v| read(v).is_none() && (door_row(v) || crate::deskport::is_local(v))).collect();
+    names.extend(t.reads.iter().map(|(r, _)| *r));
+    let rest: Vec<&'static str> = verbs::VERBS.iter().copied().filter(|v| !names.contains(v)).collect();
+    names.extend(rest);
     let mut all = Vec::new();
-    for name in verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !t.not_writes.contains(v) && !t.reads.iter().any(|(r, _)| r == v)) {
-        let params = verbs::accepts(name, true).unwrap_or_default();
-        let mut needs = needs_of(name, true, &params, &|f| f);
-        if t.door_reads.contains(&name) {
-            needs.extend(needs_of(name, false, &params, &|f| f).into_iter().filter(|(_, ps)| ps.as_slice() != [HOME]));
+    for name in names.into_iter().filter(|v| given(t, v)) {
+        if read(name).is_none() && (door_row(name) || crate::deskport::is_local(name)) {
+            let params: Vec<&'static str> = verbs::accepts(name, true).unwrap_or_default().into_iter().filter(|f| *f != ALONE_LEDGER).collect();
+            let mut needs = needs_of(name, true, &params, &|f| f);
+            if t.door_reads.contains(&name) && !crate::deskport::is_local(name) {
+                needs.extend(needs_of(name, false, &params, &|f| f).into_iter().filter(|(_, ps)| ps.as_slice() != [HOME]));
+            }
+            all.push(Tool { name, write: !t.door_reads.contains(&name), through: true, params, needs });
+            continue;
         }
-        all.push(Tool { name, write: !t.door_reads.contains(&name), through: true, params, needs });
-    }
-    for &(name, withheld) in t.reads {
+        let withheld = read(name).map(|(_, w)| *w).unwrap_or(&[]);
         let as_param = |f: &'static str| if t.as_home.contains(&(name, f)) { HOME } else { f };
         let params: Vec<&'static str> =
             verbs::accepts(name, false).unwrap_or_default().into_iter().filter(|f| !withheld.contains(f) && *f != "rest-keys").map(as_param).collect();
         let needs = needs_of(name, false, &params, &as_param);
-        let write = t.writes_too.contains(&name);
-        all.push(Tool { name, write, through: write, params, needs });
+        let write = read(name).is_none() || t.writes_too.contains(&name);
+        all.push(Tool { name, write, through: write && door_row(name), params, needs });
     }
     all
 }
 
+const ALONE_LEDGER: &str = "ledger";
+
 fn needs_of(name: &str, homed: bool, params: &[&'static str], as_param: &dyn Fn(&'static str) -> &'static str) -> Vec<(verbs::Need, Vec<&'static str>)> {
-    verbs::required(name, homed)
-        .iter()
-        .map(|n| (*n, n.flags().into_iter().map(as_param).filter(|p| params.contains(p)).collect::<Vec<_>>()))
+    let need: Vec<verbs::Need> = if homed { verbs::homed_needs(name) } else { verbs::required(name, false).to_vec() };
+    need.into_iter()
+        .map(|n| (n, n.flags().into_iter().map(as_param).filter(|p| params.contains(p)).collect::<Vec<_>>()))
         .filter(|(_, ps)| !ps.is_empty())
         .collect()
 }
@@ -101,7 +121,13 @@ fn repeated(tool: &str, param: &str) -> bool {
 }
 
 fn is_path(t: &Table, tool: &str, param: &str) -> bool {
-    t.paths.iter().any(|(t, p)| *p == param && (t.is_empty() || *t == tool))
+    if param == HOME {
+        return true;
+    }
+    match zikaron_glue::doorverbs::kind(tool, param) {
+        Some(k) => k.is_path(),
+        None => t.paths.iter().any(|(t, p)| *p == param && (t.is_empty() || *t == tool)),
+    }
 }
 
 fn param_schema(t: &Table, tool: &str, param: &str, shape: &Value) -> Value {
@@ -217,7 +243,7 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
         };
         let flag = flag_of(t, tool.name, param);
         let values: Vec<&str> = match (repeated(tool.name, flag), v) {
-            (false, Value::Str(x)) => vec![x.as_str()],
+            (_, Value::Str(x)) => vec![x.as_str()],
             (true, Value::Arr(xs)) if xs.iter().all(|x| x.as_str().is_some()) => xs.iter().filter_map(Value::as_str).collect(),
             (false, _) => return Err(refusal(Subject::flag(param), Said::McpNotText)),
             (true, _) => return Err(refusal(Subject::flag(param), Said::McpNotTexts)),
@@ -227,7 +253,7 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
         }
         let whole = |x: &str| std::path::Path::new(x).is_absolute();
         let paths_whole = |x: &str| if t.joined.contains(param) { x.split('=').all(whole) } else { whole(x) };
-        if is_path(t, tool.name, param) && !values.iter().all(|x| paths_whole(x)) {
+        if is_path(t, tool.name, param) && !values.iter().all(|x| paths_whole(x) || zikaron_glue::doorverbs::takes_address(tool.name, param, x)) {
             return Err(refusal(Subject::flag(param), Said::McpAbsolute));
         }
         for x in values {
@@ -238,6 +264,9 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
                 } else if keyed {
                     argv.extend(["--ledger".to_string(), x.to_string()]);
                 } else if alone {
+                    if let (true, Ok((m, _))) = (verbs::accepts(tool.name, false).is_some_and(|f| f.contains(&crate::verbs_own::DATA)), zikaron_os::machine::here()) {
+                        argv.extend([format!("--{}", crate::verbs_own::DATA), m.display().to_string()]);
+                    }
                     let (flag, room) = t.alone_home;
                     let place = if room.is_empty() { x.to_string() } else { std::path::Path::new(x).join(room).display().to_string() };
                     argv.extend([format!("--{flag}"), place]);

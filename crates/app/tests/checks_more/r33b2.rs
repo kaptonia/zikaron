@@ -152,10 +152,7 @@ fn diligence_with_nodes_in_a_read_only_network_alone_reads_through_them() {
     let n = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("r33c3-diligence", &[&n]);
     shell.endpoints = Vec::new();
-    let machine = app::home::machine_dir().expect("the machine folder");
-    let registry = format!("0x{}", "12".repeat(20));
-    let net = app::readnets::cells("", "31338", &registry, "0", &n.url).expect("a read-only network");
-    app::readnets::save(&machine, None, net, None).expect("saved");
+    shell.commit_settings(|s| s.put_chain(zikaron_seal::ground::Chain { nodes: vec![n.url.clone()], ..zikaron_seal::ground::Chain::new(31338, zikaron_seal::ground::Standing::Watch, [0x12; 20], 0) })).expect("a watched chain");
     let who = app::key::Address([0x22; 20]).hex();
     let ask = |shell: &mut app::shell::Shell| apply(shell, Action::Diligence { address: who.clone(), dir: String::new(), work: String::new(), from: String::new(), to: String::new() });
     assert_eq!(ask(&mut shell), Applied::Started(Kind::Diligence), "a read-only network's nodes are nodes");
@@ -164,7 +161,7 @@ fn diligence_with_nodes_in_a_read_only_network_alone_reads_through_them() {
         assert!(Instant::now() < until, "the check never landed");
         std::thread::sleep(Duration::from_millis(5));
     }
-    app::readnets::remove(&machine, 31338, &app::key::Address::parse(&registry).expect("an address")).expect("removed");
+    assert_eq!(apply(&mut shell, Action::RemoveChain { chain: "31338".into() }), Applied::ChainRemoved { chain: 31338 });
     match ask(&mut shell) {
         Applied::Trouble(f) => assert_eq!(f.which(), Some(Known::NoEndpoint), "no node anywhere"),
         other => panic!("no node anywhere: {other:?}"),

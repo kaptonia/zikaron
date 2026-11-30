@@ -89,12 +89,16 @@ pub struct Row {
     pub anchored_at: Option<u64>,
 }
 
+pub fn pos(law: zikaron_glue::book::Law, seq: u64) -> u64 {
+    match law {
+        zikaron_glue::book::Law::One => seq,
+        zikaron_glue::book::Law::Two => (1u64 << 62) + seq,
+    }
+}
+
 impl Row {
     pub fn pos(&self) -> u64 {
-        match self.law {
-            zikaron_glue::book::Law::One => self.seq,
-            zikaron_glue::book::Law::Two => (1u64 << 62) + self.seq,
-        }
+        pos(self.law, self.seq)
     }
 }
 
@@ -339,6 +343,11 @@ pub fn chains_checked(report: &Value) -> Vec<(u64, usize)> {
     out
 }
 
+pub fn seqs_of(home: &Home, ids: &[String]) -> Vec<Option<u64>> {
+    let entries: Vec<zikaron_glue::book::Entry> = home.ledger().and_then(|l| l.pile()).map(|p| p.items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).collect()).unwrap_or_default();
+    ids.iter().map(|id| entries.iter().find(|e| e.id_hex().eq_ignore_ascii_case(id)).map(|e| e.seq)).collect()
+}
+
 pub fn stamp(rows: &mut [Row], items: &[Vec<u8>], fragment: &Value) {
     let Some(at) = crate::auditx::first_anchored(items, fragment) else { return };
     for r in rows.iter_mut() {
@@ -432,7 +441,7 @@ pub fn table_remembering(
             }
         }
     }
-    rows.sort_by(|a, b| (b.law, b.seq, &a.id).cmp(&(a.law, a.seq, &b.id)));
+    rows.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     Ok(Table { rows, strays: survey.skipped.len() })
 }
 

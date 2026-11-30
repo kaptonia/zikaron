@@ -634,3 +634,17 @@ fn each_record_carries_its_withdrawal_and_its_notes() {
 fn zikaron_seal_withdrawn(items: &[Vec<u8>]) -> Vec<String> {
     zikaron_glue::retraction::read_items(items).1.deleted.into_keys().collect()
 }
+
+#[test]
+fn a_name_already_taken_in_the_package_takes_the_next_number_and_the_same_original_keeps_its_one() {
+    use zikaron_glue::kitnames::unclashed;
+    let w = |xs: &[(&str, u8)]| xs.iter().map(|(n, k)| (n.to_string(), *k)).collect::<Vec<_>>();
+    let got = |xs: &[(&str, u8)], room: &[&str]| unclashed(&w(xs), room).into_iter().map(|(n, again)| (n, again)).collect::<Vec<_>>();
+    let s = |n: &str, again: bool| (n.to_string(), again);
+    assert_eq!(got(&[("a.txt", 1), ("b.txt", 2)], &[]), [s("a.txt", false), s("b.txt", false)], "names apart stay as they are");
+    assert_eq!(got(&[("田野 笔记.txt", 1), ("田野 笔记.txt", 2), ("田野 笔记.txt", 3)], &[]), [s("田野 笔记.txt", false), s("田野 笔记 (2).txt", false), s("田野 笔记 (3).txt", false)]);
+    assert_eq!(got(&[("a.txt", 1), ("a.txt", 1)], &[]), [s("a.txt", false), s("a.txt", true)], "one original given twice lands once");
+    assert_eq!(got(&[("a.txt", 1), ("a (2).txt", 2), ("a.txt", 3)], &[]), [s("a.txt", false), s("a (2).txt", false), s("a (3).txt", false)], "a number already taken is passed over");
+    assert_eq!(got(&[("src", 1), ("src", 2)], &[]), [s("src", false), s("src (2)", false)], "a folder takes its number after its name");
+    assert_eq!(got(&[("terms", 1)], &["terms"]), [s("terms (2)", false)], "a name the package keeps for itself is taken");
+}

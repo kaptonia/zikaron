@@ -15,10 +15,17 @@ pub(super) fn record_work(shell: &mut Shell, note_md: &str, target: Option<&crat
     let body = crate::anchorx::history_body_for(&content, &m, note_md, target);
     let id = append_entry(shell, zikaron_glue::book::Kind::History, body)?;
     let n = queue_it(shell, &id);
-    if let Some(c) = shell.content.clone().filter(|c| c.source == crate::anchorx::Source::File) {
-        index_record(shell, &c, &id);
+    if let Some(c) = shell.content.clone() {
+        recorded(shell, &c, &id)?;
     }
-    if let (Some(c), Some(rec)) = (shell.content.as_ref(), shell.settings.repo.clone()) {
+    Ok((id, n))
+}
+
+fn recorded(shell: &mut Shell, c: &crate::anchorx::Content, id: &str) -> Result<(), crate::fault::Fault> {
+    if c.source == crate::anchorx::Source::File {
+        index_record(shell, c, id);
+    }
+    if let Some(rec) = shell.settings.repo.clone() {
         let same = crate::home::kept(&c.subject).map(|p| p.display().to_string() == rec.path).unwrap_or(false);
         if c.source == crate::anchorx::Source::Git && same {
             if let Ok(h) = crate::gitx::head_of(std::path::Path::new(&rec.path)) {
@@ -26,13 +33,13 @@ pub(super) fn record_work(shell: &mut Shell, note_md: &str, target: Option<&crat
             }
         }
     }
-    Ok((id, n))
+    Ok(())
 }
 
 pub(super) fn hash_files(files: &[String]) -> Vec<(String, Result<crate::anchorx::Content, crate::fault::Fault>)> {
     let mut out = Vec::new();
     for p in files {
-        let c = crate::anchorx::of_file(std::path::Path::new(p.trim()));
+        let c = dropped_source(p).and_then(|(source, at)| crate::anchorx::of(source, &at));
         let stop = c.is_err();
         out.push((p.clone(), c));
         if stop {
@@ -59,7 +66,9 @@ pub(super) fn record_files(
         match one {
             Ok((c, id)) => {
                 n = queue_it(shell, &id);
-                index_record(shell, &c, &id);
+                if let Err(f) = recorded(shell, &c, &id) {
+                    shell.faults.push(f);
+                }
                 ids.push(id);
             }
             Err(f) => return (ids, Some((i, p.clone(), f)), n),
@@ -111,12 +120,14 @@ pub(super) fn set_kit_link(shell: &mut Shell, path: &str, link: &str) -> Result<
 }
 
 pub(super) fn drop_kit_copy(shell: &mut Shell, path: &str) -> Result<(crate::kitsindex::Row, bool), crate::fault::Fault> {
-    let got = crate::kitsindex::drop_copy(&crate::home::machine_dir()?, path)?;
+    let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    let root = crate::ledgerx::root_of(home)?;
+    let got = crate::kitsindex::drop_copy(&crate::home::machine_dir()?, path, &root)?;
     shell.reread_kits();
     Ok(got)
 }
 
-pub(super) fn dropped_source(path: &str) -> Result<(crate::anchorx::Source, std::path::PathBuf), crate::fault::Fault> {
+pub fn dropped_source(path: &str) -> Result<(crate::anchorx::Source, std::path::PathBuf), crate::fault::Fault> {
     let p = std::path::Path::new(path.trim());
     let md = std::fs::symlink_metadata(p)
         .map_err(|e| crate::fault::classify(&e, &p.display().to_string()))?;

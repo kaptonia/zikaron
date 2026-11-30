@@ -16,6 +16,7 @@ pub enum Barred {
     Subject(String),
     NoEntry(String),
     Sealed { to: String },
+    Waiting { entry: String, home: Option<u64> },
 }
 
 impl Barred {
@@ -34,6 +35,8 @@ impl Barred {
             Barred::Subject(_) => "CONTENT_SHAPE",
             Barred::NoEntry(_) => "SUBJECT_MISSING",
             Barred::Sealed { .. } => "FACE_SEALED",
+            Barred::Waiting { home: Some(_), .. } => "FACE_HOME_CHAIN",
+            Barred::Waiting { home: None, .. } => "FACE_ROW",
         }
     }
 
@@ -77,6 +80,8 @@ impl Barred {
             Barred::HomeChain { outside: false, chain } => format!("stands {chain}"),
             Barred::HomeUnread { entry, chain, read_to } => format!("home {entry} chain {chain} readTo {}", read_to.map(|b| b.to_string()).unwrap_or_else(|| "none".to_string())),
             Barred::Sealed { to } => format!("to {to}"),
+            Barred::Waiting { home: Some(chain), .. } => format!("written {chain}"),
+            Barred::Waiting { entry, home: None } => format!("written {entry}"),
         }
     }
 
@@ -171,6 +176,7 @@ pub struct Ready {
     pub writer: Writer,
     pub table: Table,
     pub sent: Vec<String>,
+    pub queued: Vec<String>,
 }
 
 pub fn ready(items: Vec<Vec<u8>>, table: Result<Table, String>, key: &str) -> Result<Ready, Barred> {
@@ -186,7 +192,7 @@ pub fn ready(items: Vec<Vec<u8>>, table: Result<Table, String>, key: &str) -> Re
     if !table.office.eq_ignore_ascii_case(key) {
         return Err(Barred::Rotating { office: table.office.clone(), key: key.to_ascii_lowercase() });
     }
-    Ok(Ready { items, writer, table, sent: Vec::new() })
+    Ok(Ready { items, writer, table, sent: Vec::new(), queued: Vec::new() })
 }
 
 pub fn sealed(table: &Table) -> Result<(), Barred> {
@@ -202,6 +208,10 @@ pub enum Consented {
     SignHere { address: [u8; 20], role: String },
 }
 
+fn id_form(v: &str) -> String {
+    format!("0x{}", v.trim().trim_start_matches("0x").to_ascii_lowercase())
+}
+
 fn h20(v: &str) -> Option<[u8; 20]> {
     hexfmt::decode(v.trim())?.try_into().ok()
 }
@@ -212,8 +222,27 @@ impl Ready {
     }
 
     pub fn with_sent(mut self, sent: Vec<String>) -> Ready {
-        self.sent = sent.iter().map(|s| format!("0x{}", s.trim().trim_start_matches("0x").to_ascii_lowercase())).collect();
+        self.sent = sent.iter().map(|s| id_form(s)).collect();
         self
+    }
+
+    pub fn with_queued(mut self, queued: Vec<String>) -> Ready {
+        self.queued = queued.iter().map(|s| id_form(s)).collect();
+        self
+    }
+
+    fn waiting(&self, same: impl Fn(&Value) -> bool) -> Option<String> {
+        let last = self.items.iter().filter_map(|b| crate::book::check(b).ok()).filter(|e| e.kind == crate::book::Kind::Face && same(&e.body)).max_by_key(|e| e.seq)?;
+        let id = id_form(&last.id_hex());
+        let on_its_way = self.sent.contains(&id) || self.queued.contains(&id);
+        (on_its_way && !read_in(&self.table, &id)).then_some(id)
+    }
+
+    fn written(&self, shape: Shape, same: impl Fn(&Value) -> bool) -> Result<(), Barred> {
+        match self.waiting(|b| shape_of(b) == Some(shape) && same(b)) {
+            Some(entry) => Err(Barred::Waiting { entry, home: None }),
+            None => Ok(()),
+        }
     }
 
     pub fn home(&self) -> Result<u64, Barred> {
@@ -240,12 +269,17 @@ impl Ready {
         if self.table.home == Some(chain) && last_home(&self.items) == Some(chain) {
             return Err(Barred::HomeChain { outside: false, chain });
         }
+        if let Some(entry) = self.waiting(|b| shape_of(b) == Some(Shape::Home) && b.member("chain").and_then(Value::as_int) == Some(chain)) {
+            return Err(Barred::Waiting { entry, home: Some(chain) });
+        }
         Ok(self.writer.home(chain)?)
     }
 
     pub fn persona(&self, name: &str) -> Result<Value, Barred> {
         self.home()?;
-        Ok(self.writer.persona(name)?)
+        let body = self.writer.persona(name)?;
+        self.written(Shape::Persona, |b| b.member("name_md") == body.member("name_md"))?;
+        Ok(body)
     }
 
     pub fn account(&self, platform: &str, handle: &str, note: &str) -> Result<Value, Barred> {
@@ -254,6 +288,7 @@ impl Ready {
         if self.bound(&Named::Account { platform: platform.to_string(), handle: handle.to_string() }) {
             return Err(Barred::Row(format!("bound account {platform} {handle}")));
         }
+        self.written(Shape::Account, |b| b.member("platform") == body.member("platform") && b.member("handle") == body.member("handle"))?;
         Ok(body)
     }
 
@@ -312,7 +347,10 @@ impl Ready {
         if self.bound(&face) {
             return Err(Barred::Row(format!("bound key {} {}", hexfmt::encode(&c.address), c.role)));
         }
-        Ok(self.writer.key(&c.address, &c.role, &c.sig, Some(note))?)
+        let body = self.writer.key(&c.address, &c.role, &c.sig, Some(note))?;
+        let lower = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_ascii_lowercase);
+        self.written(Shape::Key, |b| lower(b.member("address")) == lower(body.member("address")) && b.member("role") == body.member("role"))?;
+        Ok(body)
     }
 
     pub fn reroot(&self, to: &str, note: &str) -> Result<Value, Barred> {
@@ -341,6 +379,7 @@ impl Ready {
         if !open {
             return Err(Barred::Row(format!("not bound {id}")));
         }
+        self.written(Shape::Release, |b| b.member("subject").and_then(Value::as_str).is_some_and(|x| x.eq_ignore_ascii_case(&id)))?;
         Ok(self.writer.release(&s, None)?)
     }
 
@@ -473,6 +512,88 @@ mod tests {
         assert_eq!(r.home(), Err(Barred::NoHome { home: Some(11_155_111), ledger: Some(10), unsent: true }), "bindings wait for the ledger to name the home");
         assert!(r.opening(11_155_111, &[11_155_111, 10]).is_ok(), "the standing home is opened again");
         assert!(r.opening(10, &[11_155_111, 10]).is_ok(), "the chain the stray entry named, still gated by its book");
+    }
+
+    #[test]
+    fn a_home_entry_on_its_way_and_not_read_in_refuses_the_same_chain_again() {
+        let g = ledger(&[]);
+        let key = hexfmt::encode(&me());
+        let basis = [11_155_111, 10];
+        let one = ledger(&[home_body(&g, 11_155_111)]);
+        let entry = id(&one[1]);
+        let t = table(&one, None, &[]);
+        let free = ready(one.clone(), Ok(t.clone()), &key).expect("ready");
+        assert!(free.opening(11_155_111, &basis).is_ok(), "an entry never queued is on no way: the chain opens again");
+        let queued = ready(one.clone(), Ok(t.clone()), &key).expect("ready").with_queued(vec![entry.clone()]);
+        let b = queued.opening(11_155_111, &basis).expect_err("queued");
+        assert_eq!(b, Barred::Waiting { entry: entry.clone(), home: Some(11_155_111) });
+        assert_eq!((b.code(), b.detail()), ("FACE_HOME_CHAIN", "written 11155111".to_string()));
+        assert!(Barred::CODES.contains(&b.code()));
+        assert!(queued.opening(10, &basis).is_ok(), "only the same chain waits on it");
+        let sent = ready(one.clone(), Ok(t.clone()), &key).expect("ready").with_sent(vec![entry.trim_start_matches("0x").to_ascii_uppercase()]);
+        assert_eq!(sent.opening(11_155_111, &basis), Err(Barred::Waiting { entry: entry.clone(), home: Some(11_155_111) }), "sent from here, not read in");
+        let mut misread = t.clone();
+        misread.misread = vec![(entry.clone(), "AUTHOR".to_string())];
+        let read = ready(one.clone(), Ok(misread), &key).expect("ready").with_sent(vec![entry.clone()]);
+        assert!(read.opening(11_155_111, &basis).is_ok(), "read in and refused by the readers: the chain opens again");
+        let seated = ready(one.clone(), Ok(table(&one, Some(11_155_111), &[&one[1]])), &key).expect("ready").with_sent(vec![entry.clone()]);
+        assert_eq!(seated.opening(11_155_111, &basis), Err(Barred::HomeChain { outside: false, chain: 11_155_111 }), "seated: the home that stands");
+        let dropped = ready(one.clone(), Ok(t), &key).expect("ready").with_queued(Vec::new());
+        assert!(dropped.opening(11_155_111, &basis).is_ok(), "taken out of the queue to be signed again: no longer on its way");
+        let stray = ledger(&[home_body(&g, 10), home_body(&g, 11_155_111)]);
+        let later = id(&stray[2]);
+        let r = ready(stray.clone(), Ok(table(&stray, None, &[])), &key).expect("ready").with_queued(vec![id(&stray[1])]);
+        assert!(r.opening(11_155_111, &basis).is_ok(), "another chain's entry on its way stops nothing here");
+        let r = ready(stray.clone(), Ok(table(&stray, None, &[])), &key).expect("ready").with_queued(vec![later.clone()]);
+        assert_eq!(r.opening(11_155_111, &basis), Err(Barred::Waiting { entry: later, home: Some(11_155_111) }));
+    }
+
+    #[test]
+    fn a_binding_release_or_name_on_its_way_and_not_read_in_is_not_written_again() {
+        let g = ledger(&[]);
+        let key = hexfmt::encode(&me());
+        let w = Writer::of(&g).expect("w");
+        let home = home_body(&g, 1);
+        let seat = |bodies: &[Value]| -> Vec<Vec<u8>> {
+            let mut all = vec![home.clone()];
+            all.extend(bodies.iter().cloned());
+            ledger(&all)
+        };
+        let gate = |items: &[Vec<u8>], t: Table, queued: Vec<String>| ready(items.to_vec(), Ok(t), &key).expect("ready").with_queued(queued);
+        let waiting = |b: Result<Value, Barred>| b.err().map(|b| (b.code(), b.detail().starts_with("written 0x")));
+        let name = w.persona("Cafe\u{301}").expect("a name");
+        let items = seat(&[name]);
+        let t = table(&items, Some(1), &[&items[1]]);
+        assert_eq!(waiting(gate(&items, t.clone(), vec![id(&items[2])]).persona("Caf\u{e9}")), Some(("FACE_ROW", true)), "the same name in its composed form");
+        assert!(gate(&items, t.clone(), vec![id(&items[2])]).persona("名字").is_ok(), "another name");
+        assert!(gate(&items, t.clone(), Vec::new()).persona("Caf\u{e9}").is_ok(), "never queued");
+        let account = w.account("x", "alice", None).expect("an account");
+        let items = seat(&[account]);
+        let t = table(&items, Some(1), &[&items[1]]);
+        assert_eq!(waiting(gate(&items, t.clone(), vec![id(&items[2])]).account("x", "alice", "")), Some(("FACE_ROW", true)));
+        assert!(gate(&items, t.clone(), vec![id(&items[2])]).account("x", "bob", "").is_ok());
+        let mut read = t.clone();
+        read.misread = vec![(id(&items[2]), "SHAPE".into())];
+        assert!(gate(&items, read, vec![id(&items[2])]).account("x", "alice", "").is_ok(), "read in");
+        let far = [0x24u8; 32];
+        let fa = zikaron::cryptox::address_of_privkey(&far).expect("a");
+        let root = h20(w.root()).expect("root");
+        let sig = crate::face::consent::sign(&far, &hexfmt::encode(&root), &hexfmt::encode(&fa), "judge").expect("sig");
+        let c = Consent { root, address: fa, role: "judge".into(), sig };
+        let bound = w.key(&fa, "judge", &sig, None).expect("a key");
+        let items = seat(&[bound]);
+        let t = table(&items, Some(1), &[&items[1]]);
+        let upper = id(&items[2]).to_ascii_uppercase().replacen("0X", "", 1);
+        assert_eq!(waiting(gate(&items, t.clone(), vec![upper]).key(&c, "")), Some(("FACE_ROW", true)));
+        assert!(gate(&items, t.clone(), Vec::new()).key(&c, "").is_ok());
+        let subject = format!("0x{}", "cd".repeat(32));
+        let s: [u8; 32] = [0xcd; 32];
+        let released = w.release(&s, None).expect("a release");
+        let items = seat(&[released]);
+        let mut t = table(&items, Some(1), &[&items[1]]);
+        t.faces.push(Row { named: Named::Account { platform: "x".into(), handle: "alice".into() }, bound: true, spans: vec![Span { entry: subject.clone(), since: at(), release: None, until: None }] });
+        assert_eq!(waiting(gate(&items, t.clone(), vec![id(&items[2])]).release(&subject)), Some(("FACE_ROW", true)));
+        assert!(gate(&items, t, Vec::new()).release(&subject).is_ok());
     }
 
     #[test]

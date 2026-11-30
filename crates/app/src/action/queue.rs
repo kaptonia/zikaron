@@ -18,7 +18,7 @@ pub(super) fn batch(shell: &Shell, count: usize) -> Result<Batch, crate::fault::
 
 fn batch_on(shell: &Shell, chain: u64, ids: Vec<String>) -> Result<Batch, crate::fault::Fault> {
     let hashes = crate::queue::Queue::hashes(&ids)?;
-    shell.settings.chain_id.ok_or_else(|| {
+    shell.settings.chain_id().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
     })?;
     let registry = registry_on(shell, chain)?;
@@ -35,7 +35,7 @@ fn batch_on(shell: &Shell, chain: u64, ids: Vec<String>) -> Result<Batch, crate:
             return Err(super::face::barred(barred));
         }
     }
-    Ok(Batch { ids, hashes, chain, registry: registry.0, urls, backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried })
+    Ok(Batch { ids, hashes, chain, registry: registry.0, sites: shell.settings.sites(chain), urls, backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried })
 }
 
 pub(super) fn carried_here(shell: &Shell, ids: &[String], chain: u64) -> Option<Vec<u8>> {
@@ -127,30 +127,46 @@ pub(super) fn send_batch(shell: &mut Shell, count: usize) -> Result<Spawned, cra
     Ok(shell.tasks.spawn(Kind::Anchor, move || anchor_batch(b, secret, root, gas, fees, ask)))
 }
 
-pub fn resume(shell: &mut Shell) -> bool {
+pub fn resume(shell: &mut Shell) -> Result<(), crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
     shell.resume_blocked = None;
-    if shell.tasks.in_flight(Kind::Anchor) || !shell.may_send() {
-        return false;
+    if shell.tasks.in_flight(Kind::Anchor) {
+        return Err(Fault::known(Known::InFlight, Kind::Anchor.as_str().to_string()));
     }
-    let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return false };
-    let Some((txs, chain, ids)) = zikaron_send::batch::out_first(&shell.queue) else { return false };
+    unsendable(shell)?;
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| Fault::known(Known::NoHome, String::new()))?;
+    let (txs, chain, ids) = zikaron_send::batch::out_first(&shell.queue).ok_or_else(|| Fault::known(Known::NothingOut, root.display().to_string()))?;
     let urls = receipt_urls(shell, chain, None);
     if urls.is_empty() {
         shell.resume_blocked = Some(chain);
-        return false;
+        return Err(Fault::known(Known::NoEndpoint, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail031, &[&chain.to_string()]))));
     }
     let wait = shell.anchor_wait;
     let backoff = shell.receipt_backoff.clone();
     let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
     let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
     let carry = carry_of(shell, &ids, chain);
-    matches!(
-        shell.tasks.spawn_turnless(Kind::Anchor, move || {
-            let carried = carried_from(&root, &carry, &ids, chain);
-            confirm_batch(hand, root, urls, chain, txs, ids, None, wait, &backoff, sender, nonce, carried)
-        }),
-        Spawned::Started
-    )
+    match shell.tasks.spawn_turnless(Kind::Anchor, move || {
+        let carried = carried_from(&root, &carry, &ids, chain);
+        confirm_batch(hand, root, urls, chain, txs, ids, None, wait, &backoff, sender, nonce, carried)
+    }) {
+        Spawned::Started => Ok(()),
+        Spawned::InFlight => Err(Fault::known(Known::InFlight, Kind::Anchor.as_str().to_string())),
+    }
+}
+
+fn unsendable(shell: &Shell) -> Result<(), crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
+    if shell.may_send() {
+        return Ok(());
+    }
+    if shell.broken() {
+        return Err(Fault::known(Known::Broken, shell.home.as_ref().map(|h| h.root().display().to_string()).unwrap_or_default()));
+    }
+    match shell.lock.as_ref() {
+        Some(l) => Err(Fault::known(Known::ReadOnly, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail006, &[&l.holder().to_string()])))),
+        None => Err(Fault::known(Known::NoHome, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail005).to_string()))),
+    }
 }
 
 fn registry_on(shell: &Shell, chain: u64) -> Result<crate::key::Address, crate::fault::Fault> {
@@ -169,10 +185,10 @@ pub(super) fn catch_up(shell: &mut Shell) -> Applied {
     let audit = shell.audit_stale() && matches!(start_audit(shell), Ok(Spawned::Started));
     let review = shell.home.is_some()
         && !shell.endpoints.is_empty()
-        && shell.settings.chain_id.is_some()
-        && shell.settings.registry.is_some()
+        && shell.settings.chain_id().is_some()
+        && shell.settings.registry().is_some()
         && matches!(review(shell), Ok(Spawned::Started));
-    let resume = resume(shell);
+    let resume = resume(shell).is_ok();
     Applied::CaughtUp { audit, review, resume }
 }
 
@@ -289,16 +305,8 @@ fn submitted(s: zikaron_send::batch::Sent) -> Done {
 
 pub(super) fn bump_batch(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, crate::fault::Fault> {
     shell.may_send_entries()?;
-    let not_shown = |why: &str| crate::fault::Fault::known(crate::fault::Known::GasNotShown, format!("{tx} · {why}"));
-    let stuck = shell.stuck.clone().filter(|s| s.txs.last().map(String::as_str) == Some(tx)).ok_or_else(|| not_shown("no resend offered for this transaction"))?;
-    let fees = match stuck.offer {
-        crate::task::Offer::Resend { fees, .. } if fees.max_fee <= cap => fees,
-        crate::task::Offer::Unheld { fees, .. } if fees.max_fee <= cap => fees,
-        crate::task::Offer::Resend { fees, .. } | crate::task::Offer::Unheld { fees, .. } => return Err(not_shown(&format!("the fees offered are now {} wei per gas, above the {cap} shown", fees.max_fee))),
-        crate::task::Offer::NotAbove { .. } => return Err(not_shown("the price now is not above its cap")),
-        crate::task::Offer::PriceUnread => return Err(not_shown("the price now was not read")),
-        crate::task::Offer::Spent => return Err(not_shown(&format!("resent {} times", crate::queue::RESENDS_MAX))),
-    };
+    let Some(stuck) = shell.stuck.clone().filter(|s| s.txs.last().map(String::as_str) == Some(tx)) else { return bump_after_wait(shell, tx, cap) };
+    let fees = resend_fees(&stuck, tx, cap)?;
     let ids: Vec<String> = shell.queue.items.iter().filter(|q| q.step.awaited().is_some_and(|(t, c)| t == stuck.txs && c == stuck.chain)).map(|q| q.id.clone()).collect();
     if ids.is_empty() {
         return Err(crate::fault::Fault::known(crate::fault::Known::QueueEmpty, tx.to_string()));
@@ -308,11 +316,74 @@ pub(super) fn bump_batch(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawne
     if urls.is_empty() {
         return Err(crate::fault::Fault::known(crate::fault::Known::NoEndpoint, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail031, &[&stuck.chain.to_string()]))));
     }
-    let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids, chain: stuck.chain, registry: registry.0, urls, backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried: None };
+    let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids, chain: stuck.chain, registry: registry.0, sites: shell.settings.sites(stuck.chain), urls, backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried: None };
     let secret = signing_key(shell, crate::sign::Use::Anchor)?;
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
     let ask = crate::exitgate::ask_of(shell)?;
     Ok(shell.tasks.spawn(Kind::Anchor, move || resend_batch(b, stuck, fees, secret, root, ask)))
+}
+
+pub fn resend_fees(stuck: &crate::task::Stuck, tx: &str, cap: u64) -> Result<zikaron_anchor::send::Fees, crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
+    use crate::task::Offer;
+    if stuck.txs.last().map(String::as_str) != Some(tx) {
+        return Err(Fault::known(Known::TxNotOut, format!("{tx} · out {}", stuck.txs.last().map(String::as_str).unwrap_or_default())));
+    }
+    match stuck.offer {
+        Offer::Resend { fees, .. } | Offer::Unheld { fees, .. } if fees.max_fee <= cap => Ok(fees),
+        Offer::Resend { fees, .. } | Offer::Unheld { fees, .. } => Err(Fault::known(Known::CapBelow, format!("{tx} · {} wei per gas above the cap {cap}", fees.max_fee))),
+        Offer::NotAbove { base_now } => Err(Fault::known(Known::PriceNotAbove, format!("{tx} · base fee {base_now} wei per gas within its cap {}", stuck.sent.max_fee))),
+        Offer::PriceUnread => Err(Fault::known(Known::PriceUnread, tx.to_string()).no_answer()),
+        Offer::Spent => Err(Fault::known(Known::ResendsSpent, format!("{tx} · resent {} times", crate::queue::RESENDS_MAX))),
+    }
+}
+
+fn bump_after_wait(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| Fault::known(Known::NoHome, String::new()))?;
+    let (txs, chain, ids) = zikaron_send::batch::out_first(&shell.queue).ok_or_else(|| Fault::known(Known::NothingOut, root.display().to_string()))?;
+    if txs.last().map(String::as_str) != Some(tx) {
+        return Err(Fault::known(Known::TxNotOut, format!("{tx} · out {}", txs.last().map(String::as_str).unwrap_or_default())));
+    }
+    let urls = receipt_urls(shell, chain, None);
+    if urls.is_empty() {
+        return Err(Fault::known(Known::NoEndpoint, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail031, &[&chain.to_string()]))));
+    }
+    let registry = registry_on(shell, chain)?;
+    let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids: ids.clone(), chain, registry: registry.0, sites: shell.settings.sites(chain), urls: urls.clone(), backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried: None };
+    let secret = signing_key(shell, crate::sign::Use::Anchor)?;
+    let ask = crate::exitgate::ask_of(shell)?;
+    let wait = shell.anchor_wait;
+    let backoff = shell.receipt_backoff.clone();
+    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
+    let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
+    let carry = carry_of(shell, &ids, chain);
+    let tx = tx.to_string();
+    Ok(shell.tasks.spawn(Kind::Anchor, move || {
+        let carried = carried_from(&root, &carry, &ids, chain);
+        let l = settled_wait(hand, &root, urls, chain, txs, ids.clone(), None, wait, &backoff, sender, nonce, carried)?;
+        let Some(stuck) = l.stuck.clone().filter(|_| !l.confirmed && !l.voided) else { return Ok(with_whole(anchored(l), &root)) };
+        match resend_fees(&stuck, &tx, cap) {
+            Ok(fees) if zikaron_send::batch::out_for(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => resend_batch(b, stuck, fees, secret, root, ask),
+            Ok(_) => Ok(with_whole(anchored(l), &root)),
+            Err(f) => {
+                let mut d = with_whole(anchored(l), &root);
+                if let Done::Anchored { unbumped, .. } = &mut d {
+                    *unbumped = Some(f);
+                }
+                Ok(d)
+            }
+        }
+    }))
+}
+
+fn with_whole(mut d: Done, root: &std::path::Path) -> Done {
+    if let Done::Anchored { whole, .. } = &mut d {
+        use crate::queue::Kept as _;
+        let at = crate::reads::ticket(crate::reads::Copies::Queue);
+        *whole = Some((crate::queue::Queue::read(&crate::home::Home::bare(root.to_path_buf())), at));
+    }
+    d
 }
 
 fn resend_batch(b: Batch, stuck: crate::task::Stuck, fees: zikaron_anchor::send::Fees, secret: crate::key::Secret, root: std::path::PathBuf, ask: crate::exitgate::Ask) -> Result<Done, crate::fault::Fault> {
@@ -335,13 +406,7 @@ pub(super) fn confirm_batch(
     nonce: Option<u64>,
     carried: Option<Vec<u8>>,
 ) -> Result<Done, crate::fault::Fault> {
-    let mut d = anchored(settled_wait(hand, &root, urls, chain, txs, ids, gas, wait, backoff, sender, nonce, carried)?);
-    if let Done::Anchored { whole, .. } = &mut d {
-        use crate::queue::Kept as _;
-        let at = crate::reads::ticket(crate::reads::Copies::Queue);
-        *whole = Some((crate::queue::Queue::read(&crate::home::Home::bare(root.clone())), at));
-    }
-    Ok(d)
+    Ok(with_whole(anchored(settled_wait(hand, &root, urls, chain, txs, ids, gas, wait, backoff, sender, nonce, carried)?), &root))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -382,6 +447,7 @@ fn anchored(l: zikaron_send::batch::Landed) -> Done {
         waited: l.waited,
         kept: l.kept,
         whole: None,
+        unbumped: None,
     }
 }
 
@@ -401,7 +467,7 @@ pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
     let again = match switch {
         zikaron_seal::machine::CliAnchor::Send => {
             let registry = registry_on(shell, chain)?;
-            let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids: ids.clone(), chain, registry: registry.0, urls: urls.clone(), backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried: None };
+            let b = Batch { hashes: crate::queue::Queue::hashes(&ids)?, ids: ids.clone(), chain, registry: registry.0, sites: shell.settings.sites(chain), urls: urls.clone(), backoff: shell.send_backoff.clone(), basis: shell.lanes(), carried: None };
             Some((b, signing_key(shell, crate::sign::Use::Anchor)?, crate::exitgate::ask_of(shell)?))
         }
         _ => None,
@@ -432,5 +498,35 @@ fn state_of(r: &zikaron_send::batch::Receipt) -> String {
         Receipt::Split { has, not_yet } => format!("receipt at {} only; not yet at {}", has.join(" "), not_yet.join(" ")),
         Receipt::Void => "void: held by no node, its nonce used by another transaction".to_string(),
         Receipt::Unused => "held by no node; its nonce unused".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resend_fees;
+    use crate::fault::Known;
+    use crate::task::{Offer, Stuck};
+    use zikaron_anchor::send::Fees;
+
+    fn stuck(offer: Offer) -> Stuck {
+        let sent = Fees { max_fee: 2_000_000_000, priority: 100_000_000, gas_limit: 60_000, from_chain: true };
+        Stuck { txs: vec![format!("0x{}", "01".repeat(32))], chain: 31337, from: [0x11; 20], nonce: 5, to: [0x22; 20], input: Vec::new(), sent, offer, left: Vec::new(), unpriced: None }
+    }
+
+    #[test]
+    fn a_resend_is_taken_only_within_the_cap_given_and_every_other_form_is_refused_by_its_name() {
+        let tx = format!("0x{}", "01".repeat(32));
+        let raised = Fees { max_fee: 3_000_000_000, priority: 110_000_000, gas_limit: 60_000, from_chain: true };
+        let code = |o: Offer, tx: &str, cap: u64| resend_fees(&stuck(o), tx, cap).err().and_then(|f| f.which());
+        assert_eq!(resend_fees(&stuck(Offer::Resend { fees: raised, base_now: 2_500_000_000 }), &tx, 3_000_000_000).ok(), Some(raised), "at the cap");
+        assert_eq!(resend_fees(&stuck(Offer::Unheld { fees: raised, base_now: 1 }), &tx, u64::MAX).ok(), Some(raised));
+        assert_eq!(code(Offer::Resend { fees: raised, base_now: 2_500_000_000 }, &tx, 2_999_999_999), Some(Known::CapBelow), "one below");
+        assert_eq!(code(Offer::Unheld { fees: raised, base_now: 1 }, &tx, 0), Some(Known::CapBelow));
+        assert_eq!(code(Offer::NotAbove { base_now: 1_000_000_000 }, &tx, u64::MAX), Some(Known::PriceNotAbove));
+        assert_eq!(code(Offer::PriceUnread, &tx, u64::MAX), Some(Known::PriceUnread));
+        assert_eq!(code(Offer::Spent, &tx, u64::MAX), Some(Known::ResendsSpent));
+        assert_eq!(code(Offer::Resend { fees: raised, base_now: 2_500_000_000 }, &format!("0x{}", "02".repeat(32)), u64::MAX), Some(Known::TxNotOut), "another transaction than the one out");
+        assert!(resend_fees(&stuck(Offer::PriceUnread), &tx, u64::MAX).err().is_some_and(|f| f.unanswered()), "an unread price is the node's silence");
+        assert!(resend_fees(&stuck(Offer::Spent), &tx, u64::MAX).err().is_some_and(|f| !f.unanswered()));
     }
 }

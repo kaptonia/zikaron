@@ -35,22 +35,24 @@ pub(super) fn export_grant_file(shell: &mut Shell, id: &str, to: &str, original:
     Ok(x)
 }
 
-pub(super) fn set_publish(shell: &mut Shell, url: &str) -> Result<Option<String>, crate::fault::Fault> {
+pub(super) fn set_publish(shell: &mut Shell, url: &str) -> Result<(Option<String>, usize), crate::fault::Fault> {
     let t = url.trim();
     let v = if t.is_empty() { None } else { Some(crate::fetchx::base_of(t)?.as_str().to_string()) };
     let keep = v.clone();
     shell.commit_settings(|s| s.publish = keep)?;
-    if let Some(home) = shell.home.as_ref() {
-        let room = home.dir(crate::home::Slot::Kits);
-        let r = crate::ledgerx::root_of(home).and_then(|root| crate::home::machine_dir().and_then(|m| crate::kitsindex::relink(&m, &root, &room, v.as_deref())));
-        if let Err(f) = r.map(|_| ()) {
-            if f.which() != Some(crate::fault::Known::Ledger) {
-                shell.faults.push(f);
-            }
+    let relinked = match shell.home.as_ref() {
+        Some(home) => {
+            let room = home.dir(crate::home::Slot::Kits);
+            crate::ledgerx::root_of(home).and_then(|root| crate::home::machine_dir().and_then(|m| crate::kitsindex::relink(&m, &root, &room, v.as_deref())))
         }
-    }
+        None => Ok(0),
+    };
     shell.reread_kits();
-    Ok(v)
+    match relinked {
+        Ok(n) => Ok((v, n)),
+        Err(f) if f.which() == Some(crate::fault::Known::Ledger) => Ok((v, 0)),
+        Err(f) => Err(f),
+    }
 }
 
 pub(super) fn fetch_ledger(shell: &mut Shell, from: &str, password: crate::secret::Secret) -> Result<Spawned, crate::fault::Fault> {
@@ -74,7 +76,7 @@ pub(super) fn fetch_ledger(shell: &mut Shell, from: &str, password: crate::secre
     }))
 }
 
-pub(super) fn check_tail(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
+pub(super) fn check_tail(shell: &mut Shell, every: bool) -> Result<Spawned, crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     let open_ask = crate::exitgate::ask_of(shell)?;
     let reg = shell.identities.as_ref().ok_or_else(|| Fault::known(Known::NoIdentity, String::new()))?;
@@ -88,10 +90,10 @@ pub(super) fn check_tail(shell: &mut Shell) -> Result<Spawned, crate::fault::Fau
         for (root, addr) in seats {
             let Ok(h) = crate::home::Home::open(&root) else { continue };
             let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
-            if matches!(crate::restorex::read(&h), Ok(None)) && !(is_open && wanted) {
+            if !every && matches!(crate::restorex::read(&h), Ok(None)) && !(is_open && wanted) {
                 continue;
             }
-            let own_net = if is_open { Ok(false) } else { crate::settings::Settings::read(&h).map(|s| s.chain_id.is_some()) };
+            let own_net = if is_open { Ok(false) } else { crate::settings::Settings::read(&h).map(|s| s.chain_id().is_some()) };
             match own_net {
                 Ok(false) => {
                     let mut a = open_ask.clone();
@@ -106,6 +108,9 @@ pub(super) fn check_tail(shell: &mut Shell) -> Result<Spawned, crate::fault::Fau
             }
         }
         if asks.is_empty() && checked.is_empty() {
+            if every {
+                return Err(Fault::known(Known::NoHome, String::new()));
+            }
             return Err(Fault::known(Known::SubjectMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail215).to_string())));
         }
         for ask in asks {
@@ -141,7 +146,7 @@ pub fn ask_unwritten(shell: &mut Shell) {
 
 pub(super) fn tail_if_due(shell: &mut Shell) {
     if shell.take_tail_due() {
-        if let Err(f) = check_tail(shell) {
+        if let Err(f) = check_tail(shell, false) {
             shell.faults.push(f);
         }
     }
@@ -158,17 +163,10 @@ struct FetchFrom {
 
 impl FetchFrom {
     fn ask(&self, root: &std::path::Path) -> Result<crate::exitgate::Ask, crate::fault::Fault> {
-        let ground = zikaron_seal::ground::Ground {
-            chain_id: Some(self.g.chain),
-            registry: Some(self.g.registry.0),
-            from_block: self.g.from_block,
-            endpoints: Vec::new(),
-            earlier: self.g.earlier.iter().map(|w| zikaron_seal::ground::Earlier { chain_id: w.chain, registry: w.registry.0, from_block: w.from_block }).collect(),
-            publish: None,
-            rest: Vec::new(),
-            rest_on: false,
-            log_asks: None,
-        };
+        use zikaron_seal::ground::{Chain, Standing};
+        let mut list = vec![Chain { revocations: self.g.sites.revocations, book: self.g.sites.book, ..Chain::new(self.g.chain, Standing::Write, self.g.registry.0, self.g.from_block) }];
+        list.extend(self.g.earlier.iter().map(|w| Chain { revocations: w.sites.revocations, book: w.sites.book, ..Chain::new(w.chain, Standing::Earlier, w.registry.0, w.from_block) }));
+        let ground = zikaron_seal::ground::Ground { list, ..Default::default() };
         Ok(zikaron_send::gate::ask(root.to_path_buf(), &ground, &self.eps, self.g.senders.first().cloned())?)
     }
 }
@@ -226,7 +224,7 @@ fn fetch_from(shell: &mut Shell, from: &str) -> Result<FetchFrom, crate::fault::
     }
     let home = shell.home.as_ref().ok_or_else(|| Fault::known(Known::NoHome, String::new()))?;
     if matches!(crate::restorex::read(home), Ok(None)) {
-        return Err(Fault::known(Known::SubjectMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail215).to_string())));
+        return Err(Fault::known(Known::NothingToFetch, home.root().display().to_string()));
     }
     let root = home.root().to_path_buf();
     let who = shell.anchor.ok_or_else(|| Fault::known(Known::KeyNotStored, String::new()))?;
@@ -249,7 +247,15 @@ pub(super) fn fetch_aside(shell: &mut Shell, from: &str, password: crate::secret
     }
     Ok(shell.tasks.spawn(Kind::Fetch, move || {
         let items = crate::backup::ledger_of(&f.at, password.expose(), &f.id, f.seat)?;
-        at_odds(&[], &items)?;
+        let home = crate::home::Home::open(&f.root)?;
+        let have = home.ledger()?.pile()?.items;
+        if at_odds(&have, &items)?.is_none() {
+            let landed = crate::restorex::land(&home, &items)?;
+            let pile = home.ledger()?.pile()?.items;
+            let ask = f.ask(&f.root)?;
+            let tail = crate::exitgate::tail(&ask)?;
+            return Ok(Done::Fetched { root: f.root, landed, entries: pile.len(), tail, from: None, on: Some(crate::restorex::On::asked(&ask)) });
+        }
         let staged = crate::local::stage_fresh_home(&f.root)?;
         let done = (|| -> Result<(usize, usize, crate::restorex::Tail, crate::restorex::On), crate::fault::Fault> {
             let landed = crate::restorex::land(&staged, &items)?;

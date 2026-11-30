@@ -173,7 +173,7 @@ pub enum Done {
         places: std::collections::BTreeMap<String, zikaron_seal::queue::Place>,
         r#gen: u64,
     },
-    Kit { root: std::path::PathBuf, publish: Option<String>, path: String, kit_id: String, entries: usize, files: usize, pulled: Vec<String>, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, unreadable: Vec<(String, crate::fault::Fault)>, withdrawn: Vec<String>, facts: crate::kitsindex::RowFacts },
+    Kit { root: std::path::PathBuf, publish: Option<String>, path: String, kit_id: String, entries: usize, files: usize, pulled: Vec<String>, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, unreadable: Vec<(String, crate::fault::Fault)>, withdrawn: Vec<String>, facts: crate::kitsindex::RowFacts, companion: Option<String> },
     Grants { r#gen: u64, rows: Vec<crate::grantx::Row> },
     Book {
         who: String,
@@ -197,8 +197,9 @@ pub enum Done {
     FaceBooks(crate::facex::Books),
     RerootFee(crate::action::FeeReading),
     FaceJoined(Box<crate::facex::Joined>),
-    NetRead { chain_id: u64, registry: crate::key::Address, nodes: Vec<String>, reading: crate::widex::Reading },
-    BasisRead { chain: u64, registry: crate::key::Address, from_block: u64, reading: crate::widex::Reading, said: Option<crate::fault::Fault>, after_nodes: bool, asked: crate::action::BasisStamp },
+    ChainChecked { cells: Vec<String>, record: zikaron_seal::ground::Chain, verdicts: crate::own::Verdicts, then: crate::action::Then },
+    ChainRead { chain: u64, verdicts: crate::own::Verdicts },
+    ChainsRead(Vec<(u64, crate::own::Verdicts)>),
     Submitted {
         tx: String,
         chain: u64,
@@ -222,6 +223,7 @@ pub enum Done {
         waited: u64,
         kept: Option<zikaron_send::batch::Kept>,
         whole: Option<(Result<crate::queue::Queue, crate::fault::Fault>, u64)>,
+        unbumped: Option<crate::fault::Fault>,
     },
     Diligence(Box<crate::diligx::Read>),
     Verified(Box<crate::verifyx::Verified>),
@@ -239,6 +241,7 @@ pub enum Done {
     Keystore(Keystore),
     Vault(Vault),
     FaceCleared { root: Option<std::path::PathBuf>, then: Box<crate::action::Action> },
+    Others(Box<crate::action::OthersRead>),
 }
 
 #[derive(Clone, Debug)]
@@ -247,10 +250,17 @@ pub enum Vault {
     Changed,
     Recovered,
     Gate(Box<crate::action::Action>),
-    Identity { row: crate::identity::Row, restored: bool, fresh: bool, was: Option<(String, crate::roles::Role)> },
+    Identity { row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String> },
     PrimarySet { id: String },
     Restored { summary: crate::backup::Summary },
     RerootMade { id: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    Window,
+    Generated,
+    Imported,
 }
 
 #[derive(Clone, Debug)]
@@ -340,6 +350,7 @@ pub struct Tasks {
     count_root: Option<std::path::PathBuf>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     started: std::collections::BTreeMap<Kind, u64>,
+    settled: std::collections::BTreeMap<Kind, (u64, u64)>,
 }
 
 impl Default for Tasks {
@@ -371,6 +382,7 @@ impl Tasks {
             count_root: None,
             waker: None,
             started: std::collections::BTreeMap::new(),
+            settled: std::collections::BTreeMap::new(),
         }
     }
 
@@ -451,6 +463,15 @@ impl Tasks {
 
     pub fn landings(&self, k: Kind) -> u64 {
         self.landings.get(&k).copied().unwrap_or(0)
+    }
+
+    pub fn ran_with(&self, k: Kind, serial: u64) -> bool {
+        let Some(last) = self.flying_serial.get(&k).copied() else { return false };
+        match self.settled.get(&k) {
+            _ if last > serial => true,
+            Some((s, at)) if *s == last => *at >= serial,
+            _ => true,
+        }
     }
 
     pub fn answered_since(&self, k: Kind, stamp: u64) -> bool {
@@ -551,6 +572,7 @@ impl Tasks {
                         self.flying_nodes.remove(&o.kind);
                         self.turnless.remove(&o.kind);
                     }
+                    self.settled.insert(o.kind, (o.serial, self.serial));
                     o.earlier = o.epoch != self.epoch;
                     o.renoded = o.kind.reads_nodes() && o.nodes != self.nodes;
                     o.stale = (o.kind.follows_source() && o.earlier) || o.renoded;

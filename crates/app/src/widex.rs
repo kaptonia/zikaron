@@ -126,12 +126,15 @@ pub enum Ask {
     Agreed,
 }
 
+#[derive(Clone)]
 struct Window {
     chain_id: u64,
     from_block: u64,
     registries: Vec<Address>,
     eps: Vec<Endpoint>,
     from: Vec<(Address, String, u64)>,
+    sites: zikaron_anchor::revoke::Sites,
+    gate: Option<Net>,
 }
 
 fn basis_of(w: &Window, to_block: u64, senders: &[String]) -> Value {
@@ -152,9 +155,9 @@ fn arr<'a>(v: &'a Value, k: &str) -> Vec<Value> {
     }
 }
 
-fn windows(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], missed: &mut Vec<Missed>) -> Vec<Window> {
+fn windows(main: Option<(&[Endpoint], &Ground)>, nets: &[Net]) -> Vec<Window> {
     let mut out: Vec<Window> = Vec::new();
-    let mut add = |chain_id: u64, registry: Address, from_block: u64, eps: Vec<Endpoint>, name: String| {
+    let mut add = |chain_id: u64, registry: Address, from_block: u64, eps: Vec<Endpoint>, name: String, sites: zikaron_anchor::revoke::Sites| {
         match out.iter_mut().find(|w| w.chain_id == chain_id) {
             Some(w) => {
                 w.from_block = w.from_block.min(from_block);
@@ -171,33 +174,26 @@ fn windows(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], missed: &mut Vec<
                     None => w.from.push((registry, name, from_block)),
                 }
             }
-            None => out.push(Window { chain_id, from_block, registries: vec![registry], eps, from: vec![(registry, name, from_block)] }),
+            None => out.push(Window { chain_id, from_block, registries: vec![registry], eps, from: vec![(registry, name, from_block)], sites, gate: None }),
         }
     };
     if let Some((eps, g)) = main {
         let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == g.chain).cloned().collect();
-        add(g.chain, g.registry, g.from_block, mine, crate::readnets::chain_name(g.chain, None));
+        add(g.chain, g.registry, g.from_block, mine, crate::readnets::chain_name(g.chain, None), g.sites);
         for w in &g.earlier {
             let theirs: Vec<Endpoint> = eps.iter().filter(|e| e.chain == w.chain).cloned().collect();
-            add(w.chain, w.registry, w.from_block, theirs, crate::readnets::chain_name(w.chain, None));
+            add(w.chain, w.registry, w.from_block, theirs, crate::readnets::chain_name(w.chain, None), w.sites);
         }
     }
     for n in nets {
-        let is_main = main.map(|(_, g)| n.is(g.chain, &g.registry)).unwrap_or(false);
-        let (reading, _, n) = gate_counted_against(n, crate::pinned::CODE_HASH);
-        let n = &n;
-        if is_main && !reading.admits() {
+        if out.iter().any(|w| w.chain_id == n.chain_id) {
             continue;
         }
-        if !reading.admits() {
-            missed.push(Missed { chain_id: n.chain_id, registry: n.registry, from_block: n.from_block, name: n.name(), reading, nodes: n.nodes.len() });
-            continue;
-        }
-        add(n.chain_id, n.registry, n.from_block, n.endpoints(), n.name());
+        out.push(Window { chain_id: n.chain_id, from_block: n.from_block, registries: vec![n.registry], eps: Vec::new(), from: vec![(n.registry, n.name(), n.from_block)], sites: n.sites, gate: Some(n.clone()) });
     }
     for w in out.iter_mut() {
         let read: Vec<[u8; 20]> = w.registries.iter().map(|r| r.0).collect();
-        w.registries = zikaron_anchor::revoke::registries(w.chain_id, &read).into_iter().map(Address).collect();
+        w.registries = w.sites.registries(&read).into_iter().map(Address).collect();
     }
     out.sort_by_key(|w| w.chain_id);
     out
@@ -208,60 +204,158 @@ pub fn scan(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], senders: &[Strin
 }
 
 pub fn scan_picked(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], senders: &[String], ask: Ask, pick: &zikaron_anchor::scan::Pick) -> Result<Wide, Fault> {
-    let mut missed: Vec<Missed> = Vec::new();
-    let mut read: Vec<Value> = Vec::new();
-    let mut chains: Vec<Value> = Vec::new();
-    let mut emitters = Emitters::new();
-    let (mut asked, mut single_source, mut unanswered) = (0usize, false, Vec::new());
-    let mut first: Option<Fault> = None;
-    let mut read_any = false;
-    for w in windows(main, nets, &mut missed) {
-        let pass = (|| -> Result<(Value, Option<Emitters>, usize, bool, Vec<String>), Fault> {
-            let (head, _) = crate::chainx::head_block(&w.eps, w.chain_id)?;
-            let bytes = zikaron::json::canon_bytes(&basis_of(&w, head.max(w.from_block), senders));
-            match ask {
-                Ask::First => {
-                    let (s, e, said) = crate::auditx::scan_table_picked(&w.eps, &bytes, pick).map_err(Fault::from)?;
-                    Ok((s.fragment, Some(e), s.asked, true, said))
-                }
-                Ask::Agreed => match crate::auditx::scan_agreed_bytes_picked(&w.eps, &bytes, crate::auditx::Facts::Bare, pick)? {
-                    Scan::Basis(a) => Ok((a.fragment, None, a.asked, a.single_source, a.unanswered)),
-                    Scan::NoLabel { .. } => Err(Fault::known(Known::AuditInput, crate::lang::both_of(|| crate::lang::t(Key::Tail083).to_string()))),
-                },
-            }
-        })();
-        match pass {
-            Ok((fragment, e, n, single, said)) => {
-                read_any = true;
-                if let Some(b) = fragment.member("basis") {
-                    chains.extend(arr(b, "chains"));
-                }
-                read.push(fragment);
-                emitters.extend(e.unwrap_or_default());
-                asked += n;
-                single_source |= single;
-                unanswered.extend(said);
-            }
-            Err(f) => {
-                unanswered.push(f.evidence());
-                first.get_or_insert(f);
-                let nodes = w.eps.len();
-                for (registry, name, from_block) in w.from {
-                    missed.push(Missed { chain_id: w.chain_id, registry, from_block, name, reading: Reading::Down, nodes });
-                }
-            }
-        }
+    scan_landing(main, nets, senders, ask, pick, &mut |_| {})
+}
+
+pub struct Part<'a> {
+    pub wide: &'a Wide,
+    pub reading: &'a [u64],
+    pub all: usize,
+    pub unread: &'a [Missed],
+}
+
+impl Part<'_> {
+    pub fn done(&self) -> usize {
+        self.all - self.reading.len()
     }
-    if !read_any {
-        let names = named(&missed);
-        return Err(match first {
+
+    pub fn all(&self) -> usize {
+        self.all
+    }
+}
+
+#[derive(Clone)]
+struct Read {
+    fragment: Value,
+    emitters: Option<Emitters>,
+    asked: usize,
+    single: bool,
+    said: Vec<String>,
+}
+
+#[derive(Clone)]
+struct Miss {
+    fault: Option<Fault>,
+    reading: Reading,
+    said: Vec<String>,
+}
+
+fn read_window(w: Window, senders: &[String], ask: Ask, pick: &zikaron_anchor::scan::Pick) -> Result<Read, Miss> {
+    let mut w = w;
+    if let Some(n) = w.gate.take() {
+        let (reading, _, n) = gate_counted_against(&n, crate::pinned::CODE_HASH);
+        if !reading.admits() {
+            return Err(Miss { fault: None, reading, said: Vec::new() });
+        }
+        w.eps = n.endpoints();
+    }
+    let down = |f: Fault| Miss { fault: Some(f), reading: Reading::Down, said: Vec::new() };
+    let (head, _) = crate::chainx::head_block(&w.eps, w.chain_id).map_err(down)?;
+    let bytes = zikaron::json::canon_bytes(&basis_of(&w, head.max(w.from_block), senders));
+    match ask {
+        Ask::First => {
+            let (s, e, said) = crate::auditx::scan_table_picked(&w.eps, &bytes, pick).map_err(|u| Miss { said: u.unanswered, ..down(u.fault) })?;
+            Ok(Read { fragment: s.fragment, emitters: Some(e), asked: s.asked, single: true, said })
+        }
+        Ask::Agreed => match crate::auditx::scan_agreed_bytes_picked(&w.eps, &bytes, crate::auditx::Facts::Bare, pick).map_err(down)? {
+            Scan::Basis(a) => Ok(Read { fragment: a.fragment, emitters: None, asked: a.asked, single: a.single_source, said: a.unanswered }),
+            Scan::NoLabel { .. } => Err(down(Fault::known(Known::AuditInput, crate::lang::both_of(|| crate::lang::t(Key::Tail083).to_string())))),
+        },
+    }
+}
+
+#[derive(Default)]
+struct Gathered {
+    read: Vec<(u64, Read)>,
+    missed: Vec<Missed>,
+    unanswered: Vec<String>,
+    first: Option<Fault>,
+}
+
+impl Gathered {
+    fn take(&mut self, w: &Window, got: zikaron_anchor::endpoints::Got<Read, Miss>) {
+        use zikaron_anchor::endpoints::Got;
+        let (fault, reading, said) = match got {
+            Got::Read(r) => {
+                self.read.push((w.chain_id, r));
+                self.read.sort_by_key(|(c, _)| *c);
+                return;
+            }
+            Got::Failed(m) => (m.fault, m.reading, m.said),
+            Got::Late | Got::Lost => (Some(crate::chainx::late(w.chain_id)), Reading::Down, Vec::new()),
+        };
+        if let Some(f) = fault {
+            if said.is_empty() {
+                self.unanswered.push(f.evidence());
+            }
+            self.first.get_or_insert(f);
+        }
+        self.unanswered.extend(said);
+        let nodes = w.gate.as_ref().map_or(w.eps.len(), |n| n.nodes.len());
+        for (registry, name, from_block) in &w.from {
+            self.missed.push(Missed { chain_id: w.chain_id, registry: *registry, from_block: *from_block, name: name.clone(), reading, nodes });
+        }
+        self.missed.sort_by_key(|m| m.chain_id);
+    }
+
+    fn wide(&self) -> Wide {
+        let mut chains: Vec<Value> = Vec::new();
+        let mut emitters = Emitters::new();
+        let (mut asked, mut single_source) = (0usize, false);
+        let mut unanswered = self.unanswered.clone();
+        let mut fragments: Vec<Value> = Vec::new();
+        for (_, r) in &self.read {
+            if let Some(b) = r.fragment.member("basis") {
+                chains.extend(arr(b, "chains"));
+            }
+            fragments.push(r.fragment.clone());
+            emitters.extend(r.emitters.clone().unwrap_or_default());
+            asked += r.asked;
+            single_source |= r.single;
+            unanswered.extend(r.said.iter().cloned());
+        }
+        let fragment = zikaron_anchor::scan::joined(&fragments, zikaron_anchor::scan::basis_of_chains(chains));
+        let count = arr(&fragment, "anchors").len() + zikaron_anchor::scan::candidates_in(&fragment).len();
+        Wide { fragment, anchors: count, asked, single_source, unanswered, emitters, missed: self.missed.clone() }
+    }
+}
+
+pub fn scan_landing(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], senders: &[String], ask: Ask, pick: &zikaron_anchor::scan::Pick, part: &mut dyn FnMut(Part<'_>)) -> Result<Wide, Fault> {
+    scan_landing_said(main, nets, senders, ask, pick, part).map_err(Fault::from)
+}
+
+pub fn scan_landing_said(main: Option<(&[Endpoint], &Ground)>, nets: &[Net], senders: &[String], ask: Ask, pick: &zikaron_anchor::scan::Pick, part: &mut dyn FnMut(Part<'_>)) -> Result<Wide, crate::auditx::Unread> {
+    let ws = windows(main, nets);
+    let each: Vec<zikaron_anchor::endpoints::Each<Window>> = ws.iter().map(|w| zikaron_anchor::endpoints::Each::new(w.chain_id, w.clone(), None)).collect();
+    let (senders_in, pick_in) = (senders.to_vec(), pick.clone());
+    let mut gathered = Gathered::default();
+    let mut reading: Vec<u64> = ws.iter().map(|w| w.chain_id).collect();
+    let all = ws.len();
+    zikaron_anchor::endpoints::each_chain(
+        each,
+        move |_, w| read_window(w, &senders_in, ask, &pick_in),
+        |chain, got| {
+            let Some(w) = ws.iter().find(|w| w.chain_id == chain) else { return };
+            reading.retain(|c| *c != chain);
+            gathered.take(w, got.clone());
+            if !reading.is_empty() && reading.len() < all {
+                let mut unread = gathered.missed.clone();
+                for w in ws.iter().filter(|w| reading.contains(&w.chain_id)) {
+                    unread.extend(w.from.iter().map(|(registry, name, from_block)| Missed { chain_id: w.chain_id, registry: *registry, from_block: *from_block, name: name.clone(), reading: Reading::Down, nodes: w.eps.len() }));
+                }
+                part(Part { wide: &gathered.wide(), reading: &reading, all, unread: &unread });
+            }
+        },
+    );
+    if gathered.read.is_empty() {
+        let names = named(&gathered.missed);
+        let fault = match gathered.first.take() {
             Some(f) => Fault::known(f.which().unwrap_or(Known::ScanRefused), format!("{} · {}", f.tail(), names)),
             None => Fault::known(Known::ScanRefused, names),
-        });
+        };
+        return Err(crate::auditx::Unread { fault, unanswered: gathered.unanswered });
     }
-    let fragment = zikaron_anchor::scan::joined(&read, Value::Obj(vec![("chains".to_string(), Value::Arr(chains))]));
-    let count = arr(&fragment, "anchors").len() + zikaron_anchor::scan::candidates_in(&fragment).len();
-    Ok(Wide { fragment, anchors: count, asked, single_source, unanswered, emitters, missed })
+    Ok(gathered.wide())
 }
 
 pub fn with_unread_windows(fragment: &Value, missed: &[Missed], senders: &[String]) -> Value {
@@ -331,16 +425,24 @@ pub fn named(missed: &[Missed]) -> String {
     missed.iter().map(|m| format!("{} {}", m.name, crate::lang::t(m.key()))).collect::<Vec<_>>().join(" · ")
 }
 
-pub fn listed(at: Option<&crate::kitsindex::AnchoredOn>, main: Option<&Ground>, nets: &[Net]) -> bool {
+pub fn listed(at: Option<&crate::kitsindex::AnchoredOn>, held: &[zikaron_seal::ground::Chain]) -> bool {
     let Some(a) = at else { return true };
     let Some(reg) = Address::parse(&a.registry) else { return false };
-    main.map(|g| g.chain == a.chain_id && g.registry == reg).unwrap_or(false) || nets.iter().any(|n| n.is(a.chain_id, &reg))
+    zikaron_seal::ground::holds(held, a.chain_id, &reg.0)
+}
+
+pub fn basis_key(ground: Option<&Ground>, nets: &[Net]) -> Vec<u8> {
+    let window = |chain: u64, registry: String, from: u64| Value::Obj(vec![("chainId".to_string(), Value::Int(chain)), ("fromBlock".to_string(), Value::Int(from)), ("registry".to_string(), Value::Str(registry))]);
+    let mut chains: Vec<Value> = ground.map(|g| window(g.chain, g.registry.hex(), g.from_block)).into_iter().collect();
+    chains.extend(ground.iter().flat_map(|g| g.earlier.iter().map(|w| window(w.chain, w.registry.hex(), w.from_block))));
+    chains.extend(nets.iter().map(|n| window(n.chain_id, n.registry.hex(), n.from_block)));
+    zikaron::json::canon_bytes(&Value::Arr(chains))
 }
 
 pub fn carrier(main: Option<&Ground>, nets: &[Net]) -> Ground {
     match (main, nets.first()) {
         (Some(g), _) => g.clone(),
-        (None, Some(n)) => Ground { chain: n.chain_id, registry: n.registry, from_block: n.from_block, to_block: n.from_block, senders: Vec::new(), earlier: Vec::new() },
-        (None, None) => Ground { chain: 0, registry: Address([0u8; 20]), from_block: 0, to_block: 0, senders: Vec::new(), earlier: Vec::new() },
+        (None, Some(n)) => Ground { chain: n.chain_id, registry: n.registry, from_block: n.from_block, to_block: n.from_block, senders: Vec::new(), earlier: Vec::new(), sites: n.sites },
+        (None, None) => Ground { chain: 0, registry: Address([0u8; 20]), from_block: 0, to_block: 0, senders: Vec::new(), earlier: Vec::new(), sites: zikaron_anchor::revoke::Sites::default() },
     }
 }

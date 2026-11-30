@@ -20,7 +20,7 @@ impl Win {
                 Some(WorkLine { name: human_summary(r, chain_now), work, id: r.id.clone(), seq: r.seq, lamp: r.lamp, deleted, row: r.clone() })
             })
             .collect();
-        out.sort_by(|a, b| b.seq.cmp(&a.seq));
+        out.sort_by(|a, b| b.row.pos().cmp(&a.row.pos()));
         out
     }
 

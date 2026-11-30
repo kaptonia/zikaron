@@ -52,7 +52,7 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
 }
 
 pub(super) fn backfill_root(shell: &mut Shell) {
-    if !shell.rooted || shell.unfetched.is_some() || shell.settings.chain_id.is_none() {
+    if !shell.rooted || shell.unfetched.is_some() || shell.settings.chain_id().is_none() {
         return;
     }
     let known: Option<Vec<String>> = match (shell.audit.as_ref(), shell.remembered.as_ref()) {

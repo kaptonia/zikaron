@@ -37,7 +37,8 @@ impl Win {
     }
 
     pub(super) fn wiz_network_pick(&self) -> String {
-        self.ux.wiz_network.clone().or_else(|| self.wiz_network_chosen()).unwrap_or_else(|| crate::machine::pick(&self.shell.machine))
+        let raw = self.ux.wiz_network.clone().or_else(|| self.wiz_network_chosen()).unwrap_or_else(|| crate::machine::pick(&self.shell.machine));
+        crate::own::NetPick::of_name(&raw).name().to_string()
     }
 
     pub(super) fn wiz_network_chosen(&self) -> Option<String> {

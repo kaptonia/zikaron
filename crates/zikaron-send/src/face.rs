@@ -8,6 +8,7 @@ pub struct Lane {
     pub chain: u64,
     pub registry: [u8; 20],
     pub from_block: u64,
+    pub sites: zikaron_anchor::revoke::Sites,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +123,7 @@ pub fn accessions(eps: &[Endpoint], b: &Basis, root: &[u8; 20]) -> Result<Vec<Va
                 }).collect();
                 zikaron_anchor::judge::two_places_alike(&read) || zikaron_anchor::action::read_while_cut(read.iter().map(|(p, _)| *p))
             },
+            |g: &Got| matches!(g, Some(Ok(_))),
         )
     };
     let mut read = ask(nodes, places.clone());
@@ -254,29 +256,44 @@ enum Pass {
     Again(Vec<(u64, Left)>),
 }
 
+fn together<P: Send + 'static, R: Send + 'static>(parts: Vec<(u64, P)>, within: Option<std::time::Duration>, read: impl Fn(u64, P) -> Result<R, Left> + Send + Sync + 'static) -> Vec<(u64, Result<R, Left>)> {
+    let each: Vec<zikaron_anchor::endpoints::Each<P>> = parts.into_iter().map(|(c, p)| zikaron_anchor::endpoints::Each::new(c, p, within)).collect();
+    zikaron_anchor::endpoints::each_chain(each, read, |_, _| {})
+        .into_iter()
+        .map(|(c, got)| {
+            let r = match got {
+                zikaron_anchor::endpoints::Got::Read(r) => Ok(r),
+                zikaron_anchor::endpoints::Got::Failed(l) => Err(l),
+                zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => Err(Left::Unread(Trouble::text(Code::Unreachable, c.to_string()))),
+            };
+            (c, r)
+        })
+        .collect()
+}
+
 fn once(eps: &[Endpoint], root: &[u8; 20], given: &[Lane], pile: &[Vec<u8>], facts: &dyn Facts) -> Pass {
     let mut left: Vec<(u64, Left)> = Vec::new();
 
-    let mut heads: Vec<(Lane, [u8; 20], u64, u64)> = Vec::new();
-    for l in given.iter().copied() {
-        let book = match crate::book::state(eps, l.chain) {
+    let all: Vec<Endpoint> = eps.to_vec();
+    let shared = std::sync::Arc::new(all);
+    let on = shared.clone();
+    let firsts = together(given.iter().map(|l| (l.chain, *l)).collect(), Some(zikaron_anchor::patience::within(3)), move |_, l: Lane| {
+        let book = match crate::book::state(&on, l.chain, l.sites.book) {
             Ok(crate::book::State::At(a)) => a,
-            Ok(crate::book::State::Off) => {
-                left.push((l.chain, Left::NoBook));
-                continue;
-            }
-            Ok(crate::book::State::Wrong) => {
-                left.push((l.chain, Left::BookWrong));
-                continue;
-            }
-            Err(t) => {
-                left.push((l.chain, Left::BookUnread(t)));
-                continue;
-            }
+            Ok(crate::book::State::Off) => return Err(Left::NoBook),
+            Ok(crate::book::State::Wrong) => return Err(Left::BookWrong),
+            Err(t) => return Err(Left::BookUnread(t)),
         };
-        match node::head_time(eps, l.chain) {
-            Ok((time, number, _)) => heads.push((l, book, number, time)),
-            Err(t) => left.push((l.chain, Left::HeadUnread(t))),
+        match node::head_time(&on, l.chain) {
+            Ok((time, number, _)) => Ok((l, book, number, time)),
+            Err(t) => Err(Left::HeadUnread(t)),
+        }
+    });
+    let mut heads: Vec<(Lane, [u8; 20], u64, u64)> = Vec::new();
+    for (c, r) in firsts {
+        match r {
+            Ok(h) => heads.push(h),
+            Err(l) => left.push((c, l)),
         }
     }
     let Some(moment) = zikaron_glue::face::moment(&heads.iter().map(|h| h.3).collect::<Vec<_>>()) else {
@@ -287,54 +304,58 @@ fn once(eps: &[Endpoint], root: &[u8; 20], given: &[Lane], pile: &[Vec<u8>], fac
     let head_of: Vec<(u64, u64)> = heads.iter().map(|h| (h.0.chain, h.3)).collect();
     let early = left.len();
 
+    let on = shared.clone();
+    let ends = together(heads.into_iter().map(|h| (h.0.chain, h)).collect(), None, move |_, (l, book, head, _): (Lane, [u8; 20], u64, u64)| match last_by(&on, l.chain, head, moment) {
+        Ok(Some(end)) => {
+            let from = if l.sites.revocations.is_some() { l.sites.revocations_from.min(l.from_block) } else { l.from_block };
+            let book_from = l.sites.book_from;
+            Ok(Basis { chain: l.chain, from_block: from.min(end), to_block: end, registries: l.sites.registries(&[l.registry]), book, book_from_block: book_from.min(end) })
+        }
+        Ok(None) => Err(Left::NoBlockBy),
+        Err(t) => Err(Left::Unread(t)),
+    });
     let mut basis: Vec<Basis> = Vec::new();
-    for (l, book, head, _) in heads {
-        match last_by(eps, l.chain, head, moment) {
-            Ok(Some(end)) => {
-                let from = zikaron_anchor::revoke::row(l.chain).map_or(l.from_block, |r| r.from_block.min(l.from_block));
-                let book_from = zikaron_anchor::book::from_block(l.chain).unwrap_or(0);
-                basis.push(Basis {
-                    chain: l.chain,
-                    from_block: from.min(end),
-                    to_block: end,
-                    registries: zikaron_anchor::revoke::registries(l.chain, &[l.registry]),
-                    book,
-                    book_from_block: book_from.min(end),
-                });
-            }
-            Ok(None) => left.push((l.chain, Left::NoBlockBy)),
-            Err(t) => left.push((l.chain, Left::Unread(t))),
+    for (c, r) in ends {
+        match r {
+            Ok(b) => basis.push(b),
+            Err(l) => left.push((c, l)),
         }
     }
 
+    let (on, who) = (shared.clone(), *root);
+    let read = together(basis.iter().map(|b| (b.chain, b.clone())).collect(), None, move |_, b: Basis| accessions(&on, &b, &who).map_err(Left::Unread));
     let mut accs: Vec<(u64, Vec<Value>)> = Vec::new();
-    basis.retain(|b| match accessions(eps, b, root) {
-        Ok(xs) => {
-            accs.push((b.chain, xs));
-            true
+    for (c, r) in read {
+        match r {
+            Ok(xs) => accs.push((c, xs)),
+            Err(l) => left.push((c, l)),
         }
-        Err(t) => {
-            left.push((b.chain, Left::Unread(t)));
-            false
-        }
-    });
+    }
+    basis.retain(|b| accs.iter().any(|(c, _)| *c == b.chain));
     let all: Vec<Value> = accs.iter().flat_map(|(_, xs)| xs.iter().cloned()).collect();
     let keys: Vec<String> = zikaron_glue::face::keys_in_reach(root, &all).iter().map(|k| zikaron::hexfmt::encode(k)).collect();
 
     let have: std::collections::BTreeSet<[u8; 32]> = pile.iter().map(|b| zikaron::cryptox::sha256(b)).collect();
+    let collected = std::sync::Arc::new(crate::Collected::of(facts));
+    let (on, keys_in, have_in, seen) = (shared.clone(), keys.clone(), have.clone(), collected.clone());
+    let read = together(basis.iter().map(|b| (b.chain, b.clone())).collect(), None, move |_, b: Basis| {
+        anchors(&on, &b, &keys_in, &*seen).and_then(|a| carried(&on, b.chain, &a, &have_in).map(|c| (a, c))).map_err(Left::Unread)
+    });
+    collected.replay(facts);
     let mut recs: Vec<Value> = Vec::new();
     let mut more: Vec<Vec<u8>> = Vec::new();
-    basis.retain(|b| match anchors(eps, b, &keys, facts).and_then(|a| carried(eps, b.chain, &a, &have).map(|c| (a, c))) {
-        Ok((a, c)) => {
-            recs.extend(a);
-            more.extend(c);
-            true
+    let mut kept_chains: Vec<u64> = Vec::new();
+    for (c, r) in read {
+        match r {
+            Ok((a, m)) => {
+                recs.extend(a);
+                more.extend(m);
+                kept_chains.push(c);
+            }
+            Err(l) => left.push((c, l)),
         }
-        Err(t) => {
-            left.push((b.chain, Left::Unread(t)));
-            false
-        }
-    });
+    }
+    basis.retain(|b| kept_chains.contains(&b.chain));
     let late: Vec<(u64, Left)> = left[early..].to_vec();
     let standing = head_of.iter().filter(|(c, _)| basis.iter().any(|b| b.chain == *c)).map(|(_, t)| *t);
     if !late.is_empty() && zikaron_glue::face::moment(&standing.collect::<Vec<_>>()).is_some_and(|m| m > moment) {
@@ -379,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_chain_with_no_book_is_left_out_and_none_left_is_no_input() {
-        let got = input(&[], &[0x11; 20], &[Lane { chain: 31_337, registry: [0x22; 20], from_block: 0 }], &[], &crate::Bare);
+        let got = input(&[], &[0x11; 20], &[Lane { chain: 31_337, registry: [0x22; 20], from_block: 0, sites: zikaron_anchor::revoke::Sites::table(31_337) }], &[], &crate::Bare);
         assert_eq!(got, Err(NotRead::NoChain(vec![(31_337, Left::NoBook)])));
     }
 }

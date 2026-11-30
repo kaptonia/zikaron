@@ -57,7 +57,7 @@ pub enum Action {
     SelfCheck,
     Measure,
     Quit,
-    SwitchRole,
+    SwitchRole { to: crate::roles::Role },
     ReadIdentities,
     NewIdentity,
     ConfirmIdentity { answers: Vec<(usize, crate::secret::Secret)>, label: String, network: String },
@@ -104,11 +104,11 @@ pub enum Action {
     Annotate { subject: String, note_md: String },
     Retract { subject: String, note_md: String },
     Audit,
-    SetBasis { chain: String, registry: String, from_block: String },
-    MoveChain { chain: String, registry: String, from_block: String, nodes: String },
+    MoveChain { chain: String },
     SetAuditEvery { secs: u64 },
     SetAutoAnchor { on: bool },
     SetHideLocalDeletions { on: bool },
+    SetShowReleased { on: bool },
     TakeContent { source: crate::anchorx::Source, path: String },
     RecordWork { note_md: String, files: Vec<String>, for_: Option<crate::anchorx::For> },
     RegisterRepo { path: String },
@@ -120,7 +120,7 @@ pub enum Action {
     SendBatch { count: usize },
     BumpFee { tx: String, cap: u64 },
     PickKit { from: String, to: String, ids: String },
-    ExportKit { from: String, to: String, ids: String, attach: String, note: String, out: String, form: String, recipient: String, recipient_key: String, originals: String, companion: bool },
+    ExportKit { from: String, to: String, ids: String, attach: String, note: String, out: String, form: String, recipient: String, recipient_key: String, originals: String, companion: bool, since: String, until: String, leave_out: Vec<String> },
     VetAttachments { paths: Vec<String> },
     Peek { ask: crate::peekx::Ask },
     DraftGrant { draft: Box<crate::grantx::Draft>, exclusive: bool, terms_file: Option<String> },
@@ -138,6 +138,7 @@ pub enum Action {
     ForgetAddress { address: String },
     Diligence { address: String, dir: String, work: String, from: String, to: String },
     SaveSnapshot { to: String },
+    ReadOther { address: String, dir: String, diligence: bool, work: String, from: String, to: String, snapshot: String },
     VerifyWork { path: String, work: String, then_to: String },
     ExtractOriginals { kit: String, to: String },
     CleanExports { yes: String },
@@ -162,13 +163,17 @@ pub enum Action {
     CheckPublished { local: String },
     FetchLedger { from: String, password: crate::secret::Secret },
     FetchAside { from: String, password: crate::secret::Secret },
-    CheckTail,
+    CheckTail { every: bool },
     ViewOldData { root: String },
     LeaveOldData,
     TakeWriter,
-    SaveReadNetwork { was: Option<(u64, String)>, name: String, chain: String, registry: String, from_block: String, nodes: String },
-    RemoveReadNetwork { chain: u64, registry: String },
-    ReadReadNetwork { chain: u64, registry: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    RemoveChain { chain: String },
+    ReadChains,
+    ListChains,
+    ListKits,
     ReadCliPath,
     SetCliPath { on: bool },
     SetCliAnchor { to: crate::machine::CliAnchor },
@@ -178,8 +183,8 @@ pub enum Action {
     SendAsked { count: usize },
     SetProxy { choice: String },
     SetRestMode { on: bool },
-    AddRest { base: String, key: crate::secret::Secret },
-    RemoveRest { base: String },
+    AddRest { chain: String, base: String, key: crate::secret::Secret },
+    RemoveRest { chain: String, base: String },
     FaceReread,
     FaceHome { chain: u64 },
     FaceAccount { platform: String, handle: String, note: String },
@@ -196,6 +201,7 @@ pub enum Action {
     FaceRerootMake { answers: Vec<(usize, crate::secret::Secret)>, label: String, chain: u64 },
     FaceRerootFee { go: bool },
     FaceJoined { root: String, to: String },
+    MakeIdentity { label: String, role: Option<crate::roles::Role>, out: String },
 }
 
 }
@@ -314,6 +320,7 @@ impl Action {
             | Action::ExportBackup { .. }
             | Action::RestoreBackup { how: RestoreHow::FirstRun | RestoreHow::Settings { .. }, .. }
             | Action::ConfirmIdentity { .. }
+            | Action::MakeIdentity { .. }
             | Action::ImportIdentity { .. }
             | Action::DeleteIdentity { .. }
             | Action::BackupKey { .. }
@@ -344,7 +351,7 @@ impl Action {
             | Action::ReadIdentities
             | Action::NewIdentity
             | Action::DropFresh
-            | Action::SwitchRole
+            | Action::SwitchRole { .. }
             | Action::SwitchIdentity { .. }
             | Action::SetPin { .. }
             | Action::Unlock { .. }
@@ -378,18 +385,22 @@ impl Action {
             | Action::SetLogAsks { .. }
             | Action::SetRestMode { .. }
             | Action::RemoveRest { .. }
-            | Action::SaveReadNetwork { .. }
-            | Action::RemoveReadNetwork { .. }
-            | Action::ReadReadNetwork { .. }
+            | Action::AddChain { .. }
+            | Action::CheckChain { .. }
+            | Action::ChooseChain { .. }
+            | Action::RemoveChain { .. }
+            | Action::ReadChains
+            | Action::ListChains
+            | Action::ListKits
             | Action::Adopt { .. }
             | Action::ReadLedger
             | Action::OpenEntry { .. }
             | Action::Audit
-            | Action::SetBasis { .. }
             | Action::MoveChain { .. }
             | Action::SetAuditEvery { .. }
             | Action::SetAutoAnchor { .. }
             | Action::SetHideLocalDeletions { .. }
+            | Action::SetShowReleased { .. }
             | Action::QueueEntry { .. }
             | Action::TakeContent { .. }
             | Action::RegisterRepo { .. }
@@ -423,6 +434,7 @@ impl Action {
             | Action::CheckDelivery { .. }
             | Action::Diligence { .. }
             | Action::SaveSnapshot { .. }
+            | Action::ReadOther { .. }
             | Action::SetReviewEvery { .. }
             | Action::SetLang { .. }
             | Action::SetZone { .. }
@@ -439,7 +451,7 @@ impl Action {
             | Action::CheckPublished { .. }
             | Action::FetchLedger { .. }
             | Action::FetchAside { .. }
-            | Action::CheckTail
+            | Action::CheckTail { .. }
             | Action::RememberAddress { .. }
             | Action::ForgetAddress { .. }
             | Action::SetKitLink { .. }
@@ -454,10 +466,11 @@ impl Action {
     pub fn feature(&self) -> Feature {
         match self {
             Action::Show(_) | Action::SelfCheck | Action::Quit => Feature::H1,
-            Action::SwitchRole
+            Action::SwitchRole { .. }
             | Action::ReadIdentities
             | Action::NewIdentity
             | Action::ConfirmIdentity { .. }
+            | Action::MakeIdentity { .. }
             | Action::DropFresh
             | Action::ImportIdentity { .. }
             | Action::NameIdentity { .. }
@@ -494,13 +507,16 @@ impl Action {
             | Action::AddRest { .. }
             | Action::RemoveRest { .. }
             | Action::ChooseNetwork { .. }
-            | Action::SaveReadNetwork { .. }
-            | Action::RemoveReadNetwork { .. }
-            | Action::ReadReadNetwork { .. }
+            | Action::AddChain { .. }
+            | Action::CheckChain { .. }
+            | Action::ChooseChain { .. }
+            | Action::RemoveChain { .. }
+            | Action::ReadChains
+            | Action::ListChains
             | Action::SetProxy { .. } => Feature::H4,
             Action::Genesis { .. } | Action::Adopt { .. } => Feature::H5,
             Action::ReadLedger | Action::OpenEntry { .. } | Action::Annotate { .. } | Action::Retract { .. } | Action::SetHideLocalDeletions { .. } => Feature::W1,
-            Action::Audit | Action::SetBasis { .. } | Action::MoveChain { .. } | Action::SetAuditEvery { .. } => Feature::W2,
+            Action::Audit | Action::MoveChain { .. } | Action::SetAuditEvery { .. } => Feature::W2,
             Action::QueueEntry { .. } | Action::SetAutoAnchor { .. } | Action::SetCliAnchor { .. } | Action::SendAsked { .. } => Feature::W4,
             Action::TakeContent { .. }
             | Action::RecordWork { .. }
@@ -508,7 +524,7 @@ impl Action {
             | Action::CheckRepo
             | Action::TakeDropped { .. } => Feature::W3,
             Action::EstimateGas { .. } | Action::SendBatch { .. } | Action::BumpFee { .. } => Feature::W4,
-            Action::PickKit { .. } | Action::ExportKit { .. } | Action::SetKitLink { .. } | Action::DropKitCopy { .. } | Action::VetAttachments { .. } => Feature::W5,
+            Action::PickKit { .. } | Action::ExportKit { .. } | Action::SetKitLink { .. } | Action::DropKitCopy { .. } | Action::ListKits | Action::VetAttachments { .. } => Feature::W5,
             Action::Peek { ask } => match ask {
                 crate::peekx::Ask::Kit { .. } | crate::peekx::Ask::Names { .. } => Feature::W5,
                 crate::peekx::Ask::Files { .. } => Feature::W1,
@@ -533,11 +549,13 @@ impl Action {
             | Action::FaceName { .. }
             | Action::FaceRelease { .. }
             | Action::FaceReseat { .. }
-            | Action::FaceConsent { .. } => Feature::H2,
+            | Action::FaceConsent { .. }
+            | Action::SetShowReleased { .. } => Feature::H2,
             Action::ReadBook { .. }
             | Action::RememberAddress { .. }
             | Action::ForgetAddress { .. } => Feature::W14,
-            Action::Diligence { .. } | Action::SaveSnapshot { .. } | Action::AuditOthers => Feature::D1,
+            Action::Diligence { .. } | Action::SaveSnapshot { .. } | Action::AuditOthers | Action::ReadOther { diligence: true, .. } => Feature::D1,
+            Action::ReadOther { diligence: false, .. } => Feature::W14,
             Action::VerifyWork { .. } => Feature::D2,
             Action::ExtractOriginals { .. } => Feature::D2,
             Action::CleanExports { .. } => Feature::W5,
@@ -553,7 +571,7 @@ impl Action {
             Action::SetPublish { .. } | Action::CheckPublished { .. } => Feature::W14,
             Action::FetchLedger { .. } => Feature::H8,
             Action::FetchAside { .. } => Feature::H8,
-            Action::CheckTail => Feature::H8,
+            Action::CheckTail { .. } => Feature::H8,
             Action::CheckPayload { .. } | Action::AuditCheck => Feature::P1,
         }
     }
@@ -565,10 +583,11 @@ impl Action {
             Action::SelfCheck => None,
             Action::Measure => None,
             Action::Quit => None,
-            Action::SwitchRole => None,
+            Action::SwitchRole { .. } => None,
             Action::ReadIdentities => None,
             Action::NewIdentity => None,
             Action::ConfirmIdentity { .. } => None,
+            Action::MakeIdentity { .. } => None,
             Action::DropFresh => None,
             Action::ImportIdentity { .. } => None,
             Action::SwitchIdentity { .. } => None,
@@ -609,9 +628,10 @@ impl Action {
             Action::SetEndpoints { .. } => None,
             Action::SetLogAsks { .. } => None,
             Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } => None,
-            Action::SaveReadNetwork { .. } => None,
-            Action::RemoveReadNetwork { .. } => None,
-            Action::ReadReadNetwork { .. } => None,
+            Action::AddChain { .. } | Action::CheckChain { .. } | Action::ListChains | Action::ListKits => None,
+            Action::ChooseChain { .. } => None,
+            Action::RemoveChain { .. } => None,
+            Action::ReadChains => None,
             Action::Genesis { .. } => None,
             Action::Adopt { .. } => None,
             Action::ReadLedger => None,
@@ -619,11 +639,11 @@ impl Action {
             Action::Annotate { .. } => None,
             Action::Retract { .. } => None,
             Action::Audit => None,
-            Action::SetBasis { .. } => None,
             Action::MoveChain { .. } => None,
             Action::SetAuditEvery { .. } => None,
             Action::SetAutoAnchor { .. } => None,
             Action::SetHideLocalDeletions { .. } => None,
+            Action::SetShowReleased { .. } => None,
             Action::TakeContent { .. } => None,
             Action::RecordWork { .. } => None,
             Action::RegisterRepo { .. } => None,
@@ -662,6 +682,7 @@ impl Action {
             Action::ForgetAddress { .. } => None,
             Action::Diligence { .. } => None,
             Action::SaveSnapshot { .. } => None,
+            Action::ReadOther { .. } => None,
             Action::VerifyWork { .. } => None,
             Action::ExtractOriginals { .. } => None,
             Action::CleanExports { .. } => None,
@@ -692,7 +713,7 @@ impl Action {
             Action::CheckPublished { .. } => None,
             Action::FetchLedger { .. } => None,
             Action::FetchAside { .. } => None,
-            Action::CheckTail => None,
+            Action::CheckTail { .. } => None,
         }
     }
 
@@ -709,6 +730,8 @@ impl Action {
                 | Action::ReadIdentities
                 | Action::ListHeld
                 | Action::Measure
+                | Action::ListChains
+                | Action::ListKits
         )
     }
 
@@ -772,15 +795,32 @@ impl Action {
             Action::Annotate { .. } => Some("annotate"),
             Action::Retract { .. } => Some("retract"),
             Action::RecordWork { .. } => Some("history"),
-            Action::SendBatch { .. } | Action::BumpFee { .. } | Action::SendAsked { .. } => Some("anchor"),
+            Action::SendBatch { .. } | Action::SendAsked { .. } => Some("anchor"),
+            Action::BumpFee { .. } => Some("anchor-bump"),
+            Action::Resume => Some("anchor-resume"),
+            Action::EstimateGas { .. } => Some("anchor-estimate"),
+            Action::QueueEntry { .. } => Some("queue-entry"),
+            Action::Reconcile => Some("reconcile"),
+            Action::CheckTail { .. } => Some("tail-check"),
+            Action::SelfCheck => Some("self-check"),
             Action::Audit => Some("audit"),
-            Action::DraftGrant { .. } | Action::MigrateGrants => Some("grant"),
+            Action::DraftGrant { .. } => Some("grant"),
+            Action::MigrateGrants => Some("grants-migrate"),
             Action::ExportKit { .. } => Some("kit-export"),
             Action::VerifyWork { .. } => Some("kit-verify"),
             Action::Revoke { .. } => Some("revoke"),
-            Action::Upgrade => Some("migrate"),
-            Action::ReadBook { .. } => Some("scan"),
-            Action::ReviewVault => Some("check-grant"),
+            Action::Upgrade | Action::UpgradeCost => Some("migrate"),
+            Action::ReadBook { .. } | Action::ReadOther { diligence: false, .. } => Some("book-read"),
+            Action::Diligence { .. } | Action::SaveSnapshot { .. } | Action::ReadOther { diligence: true, .. } => Some("diligence"),
+            Action::RememberAddress { .. } => Some("address-remember"),
+            Action::ForgetAddress { .. } => Some("address-forget"),
+            Action::ReviewVault => Some("held-review"),
+            Action::ImportGrant { .. } | Action::ImportGrantDir { .. } => Some("held-import"),
+            Action::ListHeld => Some("held-list"),
+            Action::SetUpstream { .. } => Some("held-upstream"),
+            Action::NoteHeld { .. } => Some("held-note"),
+            Action::SetReviewEvery { .. } => Some("review-every"),
+            Action::FaceReseat { .. } => Some("face-reseat"),
             Action::ExportBadge { .. } => Some("badge"),
             Action::CleanExports { .. } => Some("clean"),
             Action::ExportGrantFile { .. } => Some("grant-package"),
@@ -793,7 +833,54 @@ impl Action {
             Action::FaceKey { .. } => Some("face-key"),
             Action::FaceName { .. } => Some("face-name"),
             Action::FaceRelease { .. } => Some("face-release"),
-            Action::EstimateGas { .. } => None,
+            Action::SetAutoAnchor { .. } => Some("auto-anchor"),
+            Action::SetAuditEvery { .. } => Some("audit-every"),
+            Action::SetZone { .. } => Some("zone-set"),
+            Action::SetProxy { .. } => Some("proxy-set"),
+            Action::SetEndpoints { .. } => Some("endpoints-set"),
+            Action::ReadCliPath | Action::SetCliPath { .. } => Some("cli-path"),
+            Action::MakeIdentity { .. } => Some("key-new"),
+            Action::ImportIdentity { .. } => Some("key-import"),
+            Action::ReadIdentities => Some("key-list"),
+            Action::NameIdentity { .. } => Some("key-label"),
+            Action::SwitchIdentity { .. } => Some("identity-switch"),
+            Action::SwitchRole { .. } => Some("role-switch"),
+            Action::BackupKey { .. } => Some("key-export"),
+            Action::DeleteIdentity { .. } => Some("key-delete"),
+            Action::RevealWords { .. } => Some("key-words"),
+            Action::SetPrimary { .. } => Some("key-primary"),
+            Action::PeekBackup { .. } => Some("vault-backup-peek"),
+            Action::ExportBackup { .. } => Some("vault-backup"),
+            Action::ResetEmptyKeybox => Some("vault-reset"),
+            Action::Reseal { .. } => Some("vault-reseal"),
+            Action::ChooseNetwork { .. } => Some("network-choose"),
+            Action::ChangeHome { .. } => Some("home-change"),
+            Action::MigrateHome { .. } => Some("home-move"),
+            Action::Measure => Some("home-measure"),
+            Action::SetCap { .. } => Some("home-cap"),
+            Action::TakeWriter => Some("take-writer"),
+            Action::FetchLedger { .. } => Some("ledger-fetch"),
+            Action::Adopt { .. } => Some("adopt"),
+            Action::ExportMirror { .. } => Some("mirror-export"),
+            Action::ListChains => Some("chain-list"),
+            Action::CheckChain { .. } => Some("chain-test"),
+            Action::AddChain { .. } => Some("chain-add"),
+            Action::RemoveChain { .. } => Some("chain-remove"),
+            Action::MoveChain { .. } => Some("chain-move"),
+            Action::AddRest { .. } => Some("rest-add"),
+            Action::RemoveRest { .. } => Some("rest-remove"),
+            Action::SetRestMode { .. } => Some("rest-mode"),
+            Action::SetLogAsks { .. } => Some("log-asks"),
+            Action::FaceConsent { .. } => Some("face-consent"),
+            Action::SetPublish { .. } => Some("publish-set"),
+            Action::CheckPublished { .. } => Some("publish-check"),
+            Action::ListKits => Some("kit-copies"),
+            Action::SetKitLink { .. } => Some("kit-link"),
+            Action::DropKitCopy { .. } => Some("kit-drop"),
+            Action::RegisterRepo { .. } => Some("repo-add"),
+            Action::CheckRepo => Some("repo-check"),
+            Action::RecheckAll => Some("recheck"),
+            Action::FetchAside { .. } => Some("ledger-fetch"),
             _ => None,
         }
     }
@@ -822,11 +909,12 @@ pub enum Applied {
     AutoLockSet { on: bool, secs: u64 },
     PrimarySet { id: String },
     BackupRestored(crate::backup::Summary),
-    Resumed(bool),
+    Resumed(Result<(), crate::fault::Fault>),
     CaughtUp { audit: bool, review: bool, resume: bool },
     NetworkChosen { name: String, filled: bool },
     AutoAnchor(bool),
     HideLocalDeletions(bool),
+    ShowReleased(bool),
     Recovered,
     WordsShown,
     WordsHidden,
@@ -847,7 +935,6 @@ pub enum Applied {
     Opened { id: String, bytes: usize },
     Annotated(String),
     Retracted { id: String, dropped: bool, queued: usize, local: bool, next: Next },
-    Basis { chain: u64 },
     Every(u64),
     Took { source: crate::anchorx::Source, hex: String },
     Recorded { id: String, queued: usize, next: Next },
@@ -862,20 +949,23 @@ pub enum Applied {
     Granted { id: String, queued: usize, next: Next },
     Queued { id: String, queued: usize, next: Next },
     GrantFileExported { path: String, why: crate::home::Why, hops: usize, terms: usize, ledger: bool, files: usize, kit_id: String, original: bool, taken: Vec<String>, left_out: Vec<String>, sealed: bool },
-    PublishSet { url: Option<String> },
-    ReadNets(usize),
+    PublishSet { url: Option<String>, relinked: usize },
+    ChainsListed(usize),
+    KitsListed(usize),
+    ChainRemoved { chain: u64 },
     Clashed(usize),
     Revoked { id: String, queued: usize, next: Next, notice: Option<Notice> },
     GrantsMigrated { count: usize, queued: usize, next: Next },
     Storied { grant: String, revocations: usize },
     Upgraded { stage: String, queued: usize, next: Next },
-    Moved { queued: usize, left_out: bool },
+    UpgradeWalked { stage: String, queued: usize, wait: bool },
+    Moved { queued: usize },
     Rotated { stage: String },
     Booked { address: String, on: bool },
     Snapshot { path: String, bytes: usize },
     Held { ids: Vec<String>, grant: String, renewed: usize },
     HeldRenewed { grant: String },
-    HeldPartly { ids: Vec<String>, refused: usize, renewed: usize },
+    HeldPartly { ids: Vec<String>, refused: usize, renewed: usize, left: Vec<(String, crate::fault::Fault)> },
     Upstream { grant: String },
     HeldNoted { grant: String },
     ReviewEvery(u64),
@@ -893,6 +983,7 @@ pub enum Applied {
     RerootMade { id: String },
     CliPassAdded { pass: crate::secret::Secret, row: zikaron_seal::credential::Row },
     CliPassDropped { tag: String },
+    SeatKept(crate::roles::Role),
 }
 
 fn after_vault_shut(shell: &mut Shell) {
@@ -964,13 +1055,8 @@ fn clean_exports(shell: &mut Shell, yes: bool) -> Applied {
 
 fn sealing_for(shell: &Shell, root: &str) -> Result<([u8; 20], crate::addressedx::Main, Vec<crate::readnets::Net>), crate::fault::Fault> {
     let grantee = crate::key::Address::parse(root.trim()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::AddressShape, root.trim().to_string()))?;
-    let main = crate::addressedx::Main {
-        chain: shell.settings.chain_id,
-        registry: shell.settings.registry.map(|a| a.0),
-        from_block: shell.settings.from_block,
-        nodes: shell.endpoints.iter().filter(|e| Some(e.chain) == shell.settings.chain_id).map(|e| e.url.clone()).collect(),
-    };
-    Ok((grantee.0, main, read_nets_now()?))
+    let main = crate::addressedx::main_of(&shell.settings, &shell.endpoints);
+    Ok((grantee.0, main, shell.settings.watched()))
 }
 
 pub fn gate_landed(shell: &mut Shell, root: Option<std::path::PathBuf>, then: Action, pass: &crate::exitgate::Pass, stale: bool) -> Option<Applied> {
@@ -1004,7 +1090,10 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
-    if a.pin_asked().is_some() {
+    if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && shell.machine.cli_anchor != zikaron_seal::machine::CliAnchor::Send {
+        return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
+    }
+    if pin_wanted(&a).is_some() {
         if a.writes_ledger() {
             if let Err(f) = shell.may_write_entries() {
                 return shell.trouble(f);
@@ -1013,12 +1102,51 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
         let mut rest = a;
         let pin = rest.hand_pin().unwrap_or_default();
         rest.forget_pin();
+        if shell.opened.is_some() {
+            return body(shell, rest);
+        }
         return vault(shell, move || {
             crate::keybox::check_pin(pin.expose())?;
             Ok(crate::task::Vault::Gate(Box::new(rest)))
         });
     }
     body(shell, a)
+}
+
+pub fn pin_wanted(a: &Action) -> Option<&crate::secret::Secret> {
+    match a {
+        Action::FaceConsent { pin, .. } if pin.is_empty() => None,
+        _ => a.pin_asked(),
+    }
+}
+
+pub const COMPANION_BY_DEFAULT: bool = true;
+
+pub fn needs_audit(shell: &Shell, a: &Action) -> bool {
+    match a {
+        Action::MoveChain { .. } => true,
+        Action::Upgrade | Action::UpgradeCost => shell
+            .home
+            .as_ref()
+            .and_then(|h| h.ledger().ok())
+            .and_then(|l| l.pile().ok())
+            .is_some_and(|p| p.items.iter().any(|b| zikaron_glue::book::check(b).is_ok_and(|e| e.law == zikaron_glue::book::Law::One))),
+        Action::ExportKit { since, until, .. } => !since.trim().is_empty() || !until.trim().is_empty(),
+        _ => false,
+    }
+}
+
+pub fn audit_first(shell: &Shell, a: &Action) -> bool {
+    shell.audit_report_in_step().is_none() && shell.rooted && needs_audit(shell, a)
+}
+
+pub fn face_first(a: &Action) -> bool {
+    matches!(a, Action::FaceHome { .. } | Action::FaceAccount { .. } | Action::FaceKey { .. } | Action::FaceName { .. } | Action::FaceRelease { .. } | Action::FaceReroot { .. } | Action::FaceOrigin { .. } | Action::FaceReseat { .. })
+}
+
+pub fn apply_opened(shell: &mut Shell, a: Action, opened: crate::keybox::Opened) -> Applied {
+    shell.opened = Some(opened);
+    apply(shell, a)
 }
 
 fn vault(shell: &mut Shell, work: impl FnOnce() -> Result<crate::task::Vault, crate::fault::Fault> + Send + 'static) -> Applied {
@@ -1068,7 +1196,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::BackupRestored(summary)
         }
-        Ok(Vault::Identity { row, restored, fresh, was }) => identity_landed(shell, row, restored, fresh, was),
+        Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Ok(Vault::RerootMade { id }) => {
             shell.new_words = None;
             shell.new_label = None;
@@ -1271,7 +1399,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Applied::Stopped(shell.tasks.shutdown())
         }
 
-        Action::SwitchRole => match switch_role(shell) {
+        Action::SwitchRole { to } => match switch_role(shell, to) {
             Ok(a) => a,
             Err(f) => shell.trouble(f),
         },
@@ -1291,6 +1419,10 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Err(f) => shell.trouble(f),
         },
         Action::ConfirmIdentity { answers, label, network } => match confirm_identity(shell, &answers, &label, &network) {
+            Ok(started) => started,
+            Err(f) => shell.trouble(f),
+        },
+        Action::MakeIdentity { label, role, out } => match make_identity(shell, &label, role, &out) {
             Ok(started) => started,
             Err(f) => shell.trouble(f),
         },
@@ -1525,7 +1657,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                     crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail002).to_string()),
                 ));
             };
-            let chain = shell.settings.chain_id;
+            let chain = shell.settings.chain_id();
             match shell.tasks.spawn(Kind::Chain, move || read_chain(&eps, &who, chain))
             {
                 Spawned::Started => Applied::Started(Kind::Chain),
@@ -1534,7 +1666,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         }
         Action::ReadChainTime => {
             let eps = shell.endpoints.clone();
-            let chain = shell.settings.chain_id.unwrap_or(0);
+            let chain = shell.settings.chain_id().unwrap_or(0);
             match shell.tasks.spawn(Kind::ChainTime, move || crate::chainx::head_time(&eps, chain).map(|(at, _, _)| Done::ChainTime(at))) {
                 Spawned::Started => Applied::Started(Kind::ChainTime),
                 Spawned::InFlight => Applied::Refused(Kind::ChainTime),
@@ -1552,12 +1684,12 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(on) => Applied::RestMode(on),
             Err(f) => shell.trouble(f),
         },
-        Action::AddRest { base, key } => match add_rest(shell, &base, &key) {
+        Action::AddRest { chain, base, key } => match add_rest(shell, &chain, &base, &key) {
             Ok(rest::Added::Row(base)) => Applied::RestAdded { base },
             Ok(rest::Added::Keyed(base)) => Applied::RestKeyed { base },
             Err(f) => shell.trouble(f),
         },
-        Action::RemoveRest { base } => match remove_rest(shell, &base) {
+        Action::RemoveRest { chain, base } => match remove_rest(shell, &chain, &base) {
             Ok(left) => Applied::RestRemoved { left },
             Err(f) => shell.trouble(f),
         },
@@ -1626,14 +1758,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             },
             Err(f) => shell.trouble(f),
         },
-        Action::SetBasis { chain, registry, from_block } => match set_basis(shell, &chain, &registry, &from_block) {
-            Ok(audit::Basis::Saved(c)) => Applied::Basis { chain: c },
-            Ok(audit::Basis::Checking(Spawned::Started)) => Applied::Started(Kind::Basis),
-            Ok(audit::Basis::Checking(Spawned::InFlight)) => Applied::Refused(Kind::Basis),
-            Err(f) => shell.trouble(f),
-        },
-        Action::MoveChain { chain, registry, from_block, nodes } => match move_chain(shell, &chain, &registry, &from_block, &nodes) {
-            Ok((queued, left_out)) => Applied::Moved { queued, left_out },
+        Action::MoveChain { chain } => match move_chain(shell, &chain) {
+            Ok(queued) => Applied::Moved { queued },
             Err(f) => shell.trouble(f),
         },
         Action::SetAuditEvery { secs } => {
@@ -1648,6 +1774,10 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         },
         Action::SetHideLocalDeletions { on } => match shell.commit_settings(|s| s.hide_local_deletions = on) {
             Ok(()) => Applied::HideLocalDeletions(on),
+            Err(f) => shell.trouble(f),
+        },
+        Action::SetShowReleased { on } => match shell.commit_settings(|s| s.show_released = on) {
+            Ok(()) => Applied::ShowReleased(on),
             Err(f) => shell.trouble(f),
         },
         Action::TakeContent { source, path } => {
@@ -1749,8 +1879,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
-        Action::ExportKit { from, to, ids, attach, note, out, form, recipient, recipient_key, originals, companion } => {
-            match export_kit(shell, &from, &to, &ids, &attach, &note, &out, &form, &recipient, &recipient_key, &originals, companion) {
+        Action::ExportKit { from, to, ids, attach, note, out, form, recipient, recipient_key, originals, companion, since, until, leave_out } => {
+            match export_kit(shell, &from, &to, &ids, &attach, &note, &out, &form, &recipient, &recipient_key, &originals, companion, (&since, &until), &leave_out) {
                 Ok(s) => match s {
                     Spawned::Started => Applied::Started(Kind::Kit),
                     Spawned::InFlight => Applied::Refused(Kind::Kit),
@@ -1879,6 +2009,11 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Err(f) => shell.trouble(f),
             }
         }
+        Action::ReadOther { address, dir, diligence, work, from, to, snapshot } => match reader::read_other(shell, &address, &dir, diligence, &work, &from, &to, &snapshot) {
+            Ok(Spawned::Started) => Applied::Started(if diligence { Kind::Diligence } else { Kind::Book }),
+            Ok(Spawned::InFlight) => Applied::Refused(if diligence { Kind::Diligence } else { Kind::Book }),
+            Err(f) => shell.trouble(f),
+        },
         Action::SaveSnapshot { to } => match save_snapshot(shell, &to) {
             Ok(bytes) => Applied::Snapshot { path: to.trim().to_string(), bytes },
             Err(f) => shell.trouble(f),
@@ -1928,18 +2063,18 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         Action::ImportGrantDir { dir } => match import_grant_dir(shell, &dir) {
             Ok((ids, renewed, refused)) if refused.is_empty() => Applied::Held { ids, grant: String::new(), renewed },
             Ok((ids, renewed, mut refused)) if ids.is_empty() && renewed == 0 => {
-                let last = refused.pop().expect("非空");
-                for f in refused {
+                let (_, last) = refused.pop().expect("非空");
+                for (_, f) in refused {
                     shell.trouble(f);
                 }
                 shell.trouble(last)
             }
             Ok((ids, renewed, refused)) => {
                 let n = refused.len();
-                for f in refused {
+                for (_, f) in refused.iter().cloned() {
                     shell.trouble(f);
                 }
-                Applied::HeldPartly { ids, refused: n, renewed }
+                Applied::HeldPartly { ids, refused: n, renewed, left: refused }
             }
             Err(f) => shell.trouble(f),
         },
@@ -2033,26 +2168,49 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(_) => gate_first(shell, Action::ExportGrantFile { id, to, original, seal_to, key: None }),
             Err(f) => shell.trouble(f),
         },
-        Action::SaveReadNetwork { was, name, chain, registry, from_block, nodes } => {
-            match save_read_network(shell, was, &name, &chain, &registry, &from_block, &nodes) {
-                Ok(n) => Applied::ReadNets(n),
+        Action::AddChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::add_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::RemoveReadNetwork { chain, registry } => match remove_read_network(shell, chain, &registry) {
-            Ok(n) => Applied::ReadNets(n),
+        Action::ChooseChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::choose_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+                Err(f) => shell.trouble(f),
+            }
+        }
+        Action::CheckChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::test_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+                Err(f) => shell.trouble(f),
+            }
+        }
+        Action::ListChains => Applied::ChainsListed(shell.settings.chains.len()),
+        Action::ListKits => match shell.home {
+            Some(_) => Applied::KitsListed(shell.kits_here().map_or(0, |r| r.len())),
+            None => shell.trouble(crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())),
+        },
+        Action::RemoveChain { chain } => match chain::remove_chain(shell, &chain) {
+            Ok(chain) => Applied::ChainRemoved { chain },
             Err(f) => shell.trouble(f),
         },
-        Action::ReadReadNetwork { chain, registry } => match read_read_network(shell, chain, &registry) {
-            Ok(Spawned::Started) => Applied::Started(Kind::ReadNet),
-            Ok(Spawned::InFlight) => Applied::Refused(Kind::ReadNet),
+        Action::ReadChains => match chain::read_chains(shell) {
+            Ok(Spawned::Started) => Applied::Started(Kind::ChainReads),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainReads),
             Err(f) => shell.trouble(f),
         },
         Action::SetPublish { url } => match set_publish(shell, &url) {
-            Ok(url) => Applied::PublishSet { url },
+            Ok((url, relinked)) => Applied::PublishSet { url, relinked },
             Err(f) => shell.trouble(f),
         },
-        Action::CheckTail => match check_tail(shell) {
+        Action::CheckTail { every } => match check_tail(shell, every) {
             Ok(Spawned::Started) => Applied::Started(Kind::Fetch),
             Ok(Spawned::InFlight) => Applied::Refused(Kind::Fetch),
             Err(f) => shell.trouble(f),
@@ -2130,16 +2288,17 @@ use zikaron_send::batch::Batch;
 pub const ANCHOR_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod anchor;
+pub use self::anchor::dropped_source;
 mod archive;
 mod audit;
 mod badge;
 mod check;
-mod readnet;
 mod rest;
 mod delivery;
 mod diligence;
 mod face;
 pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_row, unseated, unseated_of, FeeReading};
+pub(crate) use self::face::{barred as face_barred, said_of as face_said};
 mod genesis;
 mod grant;
 mod grant_file;
@@ -2150,6 +2309,7 @@ mod home;
 mod identity;
 pub use self::check::one_place;
 pub use self::diligence::{snapshot_of, Snapshot};
+pub use self::reader::OthersRead;
 pub use self::identity::seats_with_entries;
 mod keys;
 mod office;
@@ -2162,12 +2322,13 @@ mod sentinel;
 mod chain;
 mod rotate;
 mod upgrade;
+pub use self::upgrade::{upgrade_now, upgrade_seen, upgrade_turn, UpTurn, Walked};
 mod vault;
 mod verify;
 use self::anchor::*;
 use self::archive::*;
 use self::rest::*;
-pub use self::rest::add_refused;
+pub use self::rest::{add_refused, key_read_in};
 use self::audit::*;
 use self::badge::*;
 
@@ -2192,8 +2353,6 @@ fn set_lang(shell: &mut Shell, lang: crate::lang::Lang) -> Result<crate::lang::L
 
 pub use self::check::*;
 pub use self::reader::OthersAsk;
-pub use self::audit::{basis_read, basis_stamp, BasisStamp};
-pub use self::readnet::*;
 pub use self::rotate::{old_words_held_elsewhere, words_note, words_pending, words_settle, WordsNote};
 pub use crate::identity::{seat_ledger, SeatLedger};
 use self::delivery::*;
@@ -2207,7 +2366,7 @@ use self::upgrade::*;
 pub use self::rotate::{follow_office, last_move, ledger_root, seat_before, LedgerFaces, rotation_owed, rotation_stage, start_stage, sweep_key, sweep_open, swept_now, RotateStep};
 use self::rotate::enrolment_read;
 use self::rotate::rotate;
-pub use self::chain::moved_ids;
+pub use self::chain::{carried, chain_checked, moved_ids, record_of, to_carry, Cells, Then};
 use self::chain::move_chain;
 use self::grants::*;
 pub use self::home::*;

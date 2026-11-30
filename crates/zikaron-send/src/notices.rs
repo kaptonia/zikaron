@@ -58,8 +58,8 @@ impl Unread {
     }
 }
 
-pub fn read(eps: &[Endpoint], chain: u64) -> Result<Read, Unread> {
-    let Some(venue) = revoke::venue(chain) else { return Err(Unread::NoVenue) };
+pub fn read(eps: &[Endpoint], chain: u64, sites: revoke::Sites, asked: &zikaron_anchor::scan::NoticesFor) -> Result<Read, Unread> {
+    let Some(venue) = sites.venue(chain) else { return Err(Unread::NoVenue) };
     if !eps.iter().any(|e| e.chain == chain) {
         return Err(Unread::NoNode);
     }
@@ -74,7 +74,7 @@ pub fn read(eps: &[Endpoint], chain: u64) -> Result<Read, Unread> {
     if !gate.admits() {
         return Err(Unread::Contract(gate));
     }
-    match crate::book::state(&eps, chain).map_err(Unread::Trouble)? {
+    match crate::book::state(&eps, chain, sites.book).map_err(Unread::Trouble)? {
         crate::book::State::At(_) => {}
         crate::book::State::Off => return Err(Unread::NoVenue),
         crate::book::State::Wrong => return Err(Unread::Book),
@@ -88,7 +88,7 @@ pub fn read(eps: &[Endpoint], chain: u64) -> Result<Read, Unread> {
         }
     }
     let (urls, eps): (Vec<String>, Vec<Box<dyn zikaron_anchor::rpc::Endpoint + Send>>) = opened.into_iter().unzip();
-    let got = zikaron_anchor::scan::notices_agreed(eps, &venue, head);
+    let got = zikaron_anchor::scan::notices_agreed(eps, &venue, head, asked);
     let read: Vec<(String, Value)> = got.read.into_iter().map(|(i, v)| (urls[i].clone(), v)).collect();
     for (i, r) in got.refused {
         refused.push(Why::Text(format!("{}: {}", urls[i], crate::agree::scan_tail(&r))));

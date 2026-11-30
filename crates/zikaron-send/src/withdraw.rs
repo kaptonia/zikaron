@@ -1,3 +1,4 @@
+use zikaron_anchor::revoke::Sites;
 use crate::node::{Endpoint, NodeAddr};
 use crate::{one, Code, Trouble};
 use zikaron::json::Value;
@@ -29,16 +30,17 @@ pub struct Noticed {
     pub back: Back,
 }
 
-pub fn call_of(chain: u64, entry: &[u8; 32], grant: &[u8; 32]) -> Option<one::Call> {
-    Some(one::Call::notice(chain, zikaron_anchor::revoke::at(chain)?, entry, grant))
+pub fn call_of(chain: u64, sites: Sites, entry: &[u8; 32], grant: &[u8; 32]) -> Option<one::Call> {
+    Some(one::Call::notice(chain, sites.revocations?, entry, grant))
 }
 
-pub fn notice(through: one::Through, eps: &[Endpoint], urls: &[NodeAddr], chain: u64, g: &[u8], entry: &[u8; 32], signer: &dyn one::PlainSigner, wait: std::time::Duration) -> Result<Noticed, Trouble> {
+#[allow(clippy::too_many_arguments)]
+pub fn notice(through: one::Through, eps: &[Endpoint], urls: &[NodeAddr], chain: u64, sites: Sites, g: &[u8], entry: &[u8; 32], signer: &dyn one::PlainSigner, wait: std::time::Duration) -> Result<Noticed, Trouble> {
     let grant = zikaron::cryptox::sha256(g);
     let from = signer.from().ok_or_else(|| Trouble::text(Code::KeyMalformed, ""))?;
-    let mut call = call_of(chain, entry, &grant).ok_or_else(|| Trouble::text(Code::NoNoticeVenue, chain.to_string()))?;
+    let mut call = call_of(chain, sites, entry, &grant).ok_or_else(|| Trouble::text(Code::NoNoticeVenue, chain.to_string()))?;
     let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-    if let Ok(r) = crate::notices::read(&mine, chain) {
+    if let Ok(r) = crate::notices::read(&mine, chain, sites, &zikaron_glue::notices::asked_for(&[g])) {
         if let Some(stood) = stood(g, &r.value) {
             return Ok(stood);
         }
@@ -49,11 +51,11 @@ pub fn notice(through: one::Through, eps: &[Endpoint], urls: &[NodeAddr], chain:
     }
     let e = crate::batch::estimate(&crate::batch::GasAsk { chain, call: zikaron_anchor::send::estimate_call(&from, &call.to, &call.data), data: call.data.clone(), eps: mine.clone() })?;
     let fell = one::send(through, urls, &call, signer, e.fees, wait)?;
-    Ok(Noticed { back: back(&mine, chain, g), fell })
+    Ok(Noticed { back: back(&mine, chain, sites, g), fell })
 }
 
-pub fn already(eps: &[Endpoint], chain: u64, g: &[u8]) -> Option<Noticed> {
-    let n = crate::notices::read(eps, chain).ok()?.value;
+pub fn already(eps: &[Endpoint], chain: u64, sites: Sites, g: &[u8]) -> Option<Noticed> {
+    let n = crate::notices::read(eps, chain, sites, &zikaron_glue::notices::asked_for(&[g])).ok()?.value;
     stood(g, &n)
 }
 
@@ -70,11 +72,11 @@ pub fn counted_in(g: &[u8], n: &Value) -> Option<([u8; 32], u64)> {
     Some((tx, block))
 }
 
-pub fn unrecorded(eps: &[Endpoint], pile: &[Vec<u8>], noticed: &[crate::checked::Notice]) -> Vec<crate::checked::Notice> {
-    unrecorded_said(eps, pile, noticed).0
+pub fn unrecorded(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<u8>], noticed: &[crate::checked::Notice]) -> Vec<crate::checked::Notice> {
+    unrecorded_said(eps, sites, pile, noticed).0
 }
 
-pub fn unrecorded_said(eps: &[Endpoint], pile: &[Vec<u8>], noticed: &[crate::checked::Notice]) -> (Vec<crate::checked::Notice>, Vec<u64>) {
+pub fn unrecorded_said(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<u8>], noticed: &[crate::checked::Notice]) -> (Vec<crate::checked::Notice>, Vec<u64>) {
     let mut wanted: Vec<(u64, [u8; 32], Vec<u8>)> = Vec::new();
     for e in pile.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).filter(|e| e.kind == zikaron_glue::book::Kind::Revocation) {
         let Some(named) = e.body.member("grant").and_then(Value::as_str) else { continue };
@@ -92,7 +94,8 @@ pub fn unrecorded_said(eps: &[Endpoint], pile: &[Vec<u8>], noticed: &[crate::che
     chains.dedup();
     for chain in chains {
         let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
-        let Ok(r) = crate::notices::read(&mine, chain) else {
+        let on: Vec<&[u8]> = wanted.iter().filter(|w| w.0 == chain).map(|w| w.2.as_slice()).collect();
+        let Ok(r) = crate::notices::read(&mine, chain, sites(chain), &zikaron_glue::notices::asked_for(&on)) else {
             unread.push(chain);
             continue;
         };
@@ -105,7 +108,7 @@ pub fn unrecorded_said(eps: &[Endpoint], pile: &[Vec<u8>], noticed: &[crate::che
     (out, unread)
 }
 
-pub fn read_back<E>(eps: &[Endpoint], pile: &[Vec<u8>], waiting: &[String], noticed: &[crate::checked::Notice], mut keep: impl FnMut(crate::checked::Notice) -> Result<bool, E>) -> Result<Vec<u64>, E> {
+pub fn read_back<E>(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<u8>], waiting: &[String], noticed: &[crate::checked::Notice], mut keep: impl FnMut(crate::checked::Notice) -> Result<bool, E>) -> Result<Vec<u64>, E> {
     let mut chains: Vec<u64> = waiting.iter().filter_map(|g| member_chain(pile, g)).collect();
     chains.sort_unstable();
     chains.dedup();
@@ -116,7 +119,7 @@ pub fn read_back<E>(eps: &[Endpoint], pile: &[Vec<u8>], waiting: &[String], noti
             unread.push(chain);
             continue;
         }
-        let (found, not) = unrecorded_said(&mine, &on_chain(pile, chain), noticed);
+        let (found, not) = unrecorded_said(&mine, sites, &on_chain(pile, chain), noticed);
         unread.extend(not);
         for n in found {
             keep(n)?;
@@ -154,8 +157,8 @@ pub fn member_chain(pile: &[Vec<u8>], grant: &str) -> Option<u64> {
     pair(pile, grant).map(|p| p.member.chain)
 }
 
-pub fn back(eps: &[Endpoint], chain: u64, g: &[u8]) -> Back {
-    match crate::notices::read(eps, chain) {
+pub fn back(eps: &[Endpoint], chain: u64, sites: Sites, g: &[u8]) -> Back {
+    match crate::notices::read(eps, chain, sites, &zikaron_glue::notices::asked_for(&[g])) {
         Ok(r) => judged(g, &r.value),
         Err(u) => unread(&u),
     }

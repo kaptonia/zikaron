@@ -76,8 +76,8 @@ pub fn seated_here(reg: &crate::identity::Registry, to: &Address) -> Result<(), 
     Ok(())
 }
 
-pub fn seated_in_book(eps: &[crate::chainx::Endpoint], chain: u64, to: &Address) -> Result<(), Fault> {
-    let crate::chainx::book::State::At(at) = crate::chainx::book::state(eps, chain)? else { return Ok(()) };
+pub fn seated_in_book(eps: &[crate::chainx::Endpoint], chain: u64, book: Option<[u8; 20]>, to: &Address) -> Result<(), Fault> {
+    let crate::chainx::book::State::At(at) = crate::chainx::book::state(eps, chain, book)? else { return Ok(()) };
     let root = crate::chainx::book::address(eps, chain, &at, zikaron_anchor::book::Call::Root, &to.0)?;
     if root != to.0 || crate::chainx::book::entered(eps, chain, &at, &to.0)? {
         return Err(taken(Fault::known(Known::AlreadyRooted, to.hex()), crate::lang::Key::FaultWhatGivenInBook));

@@ -124,7 +124,7 @@ fn the_duplicate_check_reads_each_node_up_to_its_own_head() {
     for behind in [0x40u64, 0x41] {
         let (ahead, a) = chain_node(|_| 0x41);
         let (slow, b) = chain_node(move |_| behind);
-        let t = batch::on_chain(&urls(&[&ahead, &slow]), CHAIN, &REG, &ME, &[HASH], 0, &[]).expect_err("held already");
+        let t = batch::on_chain(&urls(&[&ahead, &slow]), CHAIN, &REG, zikaron_anchor::revoke::Sites::table(CHAIN), &ME, &[HASH], 0, &[]).expect_err("held already");
         assert_eq!(t.code, Code::OnChain, "{behind:#x}: {t:?}");
         assert_eq!((asked(&a, "eth_blockNumber"), asked(&b, "eth_blockNumber")), (1, 1), "{behind:#x}: one head question each, nothing waited for");
         assert!(asked(&b, "eth_getLogs") >= 1, "{behind:#x}: the node behind is asked too, up to its own head");

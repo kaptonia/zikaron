@@ -110,9 +110,9 @@ pub fn replay_fragment(path: &str) -> Result<Value, Refused> {
             }
         }
     }
-    let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> = replays
+    let mut eps: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> = replays
         .iter_mut()
-        .map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint))
+        .map(|(c, r)| (*c, r as &mut (dyn rpc::Endpoint + Send)))
         .collect();
     finish(scan::run(&basis_bytes, &mut eps))
 }

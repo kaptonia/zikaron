@@ -18,12 +18,63 @@ pub(crate) fn barred(b: Barred) -> Fault {
         "FACE_SEALED" => Known::FaceSealed,
         _ => Known::SubjectMissing,
     };
-    let f = Fault::known(k, b.detail()).owned(crate::fault::Owned::Reason(zikaron_glue::door::Own::Face));
+    let f = Fault::known(k, b.detail()).owned(crate::fault::Owned::Reason(zikaron_glue::door::Own::Face)).said_as(said_of(&b));
     match b {
         Barred::NoHome { unsent: true, .. } => f.worded(None, Some(crate::lang::Key::FaultNextFaceUnsent)),
         Barred::HomeUnread { .. } => f.worded(Some(crate::lang::Key::FaultWhatFaceHomeUnread), Some(crate::lang::Key::FaultNextFaceHomeUnread)).no_answer(),
         _ => f,
     }
+}
+
+pub(crate) fn shown_char(c: char) -> String {
+    if matches!(c, ' ' | '\u{a0}' | '\u{3000}') {
+        crate::lang::t(crate::lang::Key::FaceSaySpace).to_string()
+    } else if c.is_control() || c.is_whitespace() || zikaron_glue::face::names::barred(c) {
+        format!("U+{:04X}", c as u32)
+    } else {
+        c.to_string()
+    }
+}
+
+pub(crate) fn said_of(b: &Barred) -> Option<crate::lang::Words> {
+    use crate::lang::{both_of, fill1, t, Key as L};
+    use zikaron_glue::face::Unwritten as U;
+    let k = match b {
+        Barred::Unwritten(U::HandleChar(c)) => return Some(both_of(|| fill1(L::FaceSayHandleChar, &shown_char(*c)))),
+        Barred::Unwritten(U::NameBarred(c)) => return Some(both_of(|| fill1(L::FaceSayNameChar, &shown_char(*c)))),
+        Barred::Unwritten(U::Label { member: "platform" }) => L::FaceSayPlatformLabel,
+        Barred::Unwritten(U::Label { .. }) => L::FaceSayRoleLabel,
+        Barred::Unwritten(U::HandleEnds) => L::FaceSayHandleEnds,
+        Barred::Unwritten(U::HandleLength(_)) => L::FaceSayHandleLength,
+        Barred::Unwritten(U::NoteLength(_)) => L::FaceSayNoteLength,
+        Barred::Unwritten(U::NameLength(_)) => L::FaceSayNameLength,
+        Barred::Unwritten(U::SameRoot { member: "from" }) => L::FaceSayFromRoot,
+        Barred::Unwritten(U::SameRoot { .. }) => L::FaceSayToRoot,
+        Barred::Unwritten(U::Shape | U::NoRoot) => return None,
+        Barred::Row(w) if w.starts_with("bound ") => L::FaceSayBound,
+        Barred::Row(w) if w.starts_with("not bound ") => L::FaceSayNotBound,
+        Barred::Row(w) if w.starts_with("seated ") => L::FaceSaySeated,
+        Barred::Row(w) if w.starts_with("queued ") => L::FaceSayQueued,
+        Barred::Row(w) if w.starts_with("origin ") => L::FaceSayOrigin,
+        Barred::Row(w) if w.starts_with("made ") => L::FaceSayRerootMade,
+        Barred::Row(_) => return None,
+        Barred::Consent(w) => match w.as_str() {
+            "PREFIX" | "FORM" => L::FaceSayNotConsent,
+            "ROOT" => L::FaceSayConsentRoot,
+            "SIGNER" => L::FaceSayConsentSigner,
+            "MISSING" => L::FaceSayNoConsent,
+            "FORM role" => L::FaceSayConsentRole,
+            "FORM sig" => L::FaceSayConsentSig,
+            "FORM root" => L::FaceSayConsentFor,
+            _ => return None,
+        },
+        Barred::HomeChain { outside: true, .. } => L::FaceSayOutside,
+        Barred::HomeChain { outside: false, .. } => L::FaceSayStands,
+        Barred::Waiting { home: Some(_), .. } => L::FaceSayHomeWritten,
+        Barred::Waiting { home: None, .. } => L::FaceSayWritten,
+        Barred::Unread(_) | Barred::Rotating { .. } | Barred::NoHome { .. } | Barred::HomeUnread { .. } | Barred::Address(_) | Barred::Subject(_) | Barred::NoEntry(_) | Barred::Sealed { .. } => return None,
+    };
+    Some(both_of(|| t(k)))
 }
 
 fn table_of(shell: &Shell) -> Result<Table, String> {
@@ -45,7 +96,8 @@ pub(super) fn ready(shell: &Shell) -> Result<gate::Ready, Fault> {
         crate::facex::State::NotRead(m) => Some(crate::facex::missing_machine(m)),
     };
     let sent = shell.queue.sent_ids();
-    gate::ready(items, table_of(shell), &key.hex()).map(|r| r.with_sent(sent)).map_err(|b| {
+    let queued: Vec<String> = shell.queue.items.iter().map(|q| q.id.clone()).collect();
+    gate::ready(items, table_of(shell), &key.hex()).map(|r| r.with_sent(sent).with_queued(queued)).map_err(|b| {
         let unread = matches!(b, gate::Barred::Unread(_));
         match (unread, machine) {
             (true, Some(m)) => barred(b).in_machine_words(m),
@@ -104,9 +156,10 @@ pub(super) fn home_first(shell: &mut Shell, chain: u64) -> Applied {
     let seat_root: [u8; 20] = zikaron::hexfmt::decode(r.writer.root()).and_then(|b| b.try_into().ok()).unwrap_or([0; 20]);
     let key = shell.anchor.map(|a| a.0).unwrap_or([0; 20]);
     let lineage = gate::lineage_of(&r.items);
+    let book = shell.settings.sites(chain).book;
     match shell.tasks.spawn(Kind::Gate, move || {
         crate::chainx::speak();
-        crate::chainx::book::seated(&eps, chain, &seat_root, &key, &lineage).map_err(|t| Fault::from(t).owned(crate::fault::Owned::Reason(zikaron_glue::door::Own::Face)))?;
+        crate::chainx::book::seated(&eps, chain, book, &seat_root, &key, &lineage).map_err(|t| Fault::from(t).owned(crate::fault::Owned::Reason(zikaron_glue::door::Own::Face)))?;
         Ok(Done::FaceCleared { root, then: Box::new(Action::FaceHome { chain }) })
     }) {
         Spawned::Started => Applied::Started(Kind::Gate),
@@ -182,7 +235,7 @@ pub(super) fn face_reseat(shell: &mut Shell, entry: &str) -> Result<Applied, Fau
 pub(super) fn face_consent(shell: &mut Shell, identity: &str, role: &str) -> Result<String, Fault> {
     let text = identity.trim();
     let hex = text.strip_prefix(zikaron_glue::face::MARKER_PREFIX).unwrap_or(text);
-    let root = Address::parse(hex).ok_or_else(|| Fault::known(Known::ConsentRefused, "FORM root".to_string()))?;
+    let root = Address::parse(hex).ok_or_else(|| Fault::known(Known::ConsentRefused, "FORM root".to_string()).said_as(said_of(&Barred::Consent("FORM root".to_string()))))?;
     let key = signing_key(shell, crate::sign::Use::Sign(crate::sign::Face::Consent))?;
     Ok(crate::sign::sign_consent(&key, &root.0, role.trim())?.text())
 }
@@ -198,7 +251,7 @@ pub(super) fn face_origin(shell: &mut Shell, from: &str) -> Result<(String, Enqu
 }
 
 pub fn reroot_row(chain: u64) -> Result<&'static crate::deploy::Deployment, Fault> {
-    crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain && zikaron_anchor::book::at(chain).is_some()).ok_or_else(|| barred(Barred::HomeChain { outside: true, chain }))
+    crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain && zikaron_anchor::book::at(chain).is_some()).ok_or_else(|| barred(Barred::HomeChain { outside: true, chain }).said_as(Some(crate::lang::both_of(|| crate::lang::t(crate::lang::Key::FaceSayNoRegistry)))))
 }
 
 pub fn reroot_nodes(settings: &crate::settings::Settings, chain: u64) -> Result<Vec<String>, Fault> {
@@ -271,7 +324,7 @@ pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> 
     let pair = shell.face_pair.clone().filter(|p| p.side == crate::facex::Side::Old).ok_or_else(|| barred(Barred::Unread("pair".to_string())))?;
     let chain = pair.other_chain.ok_or_else(|| barred(Barred::Unread("chain".to_string())))?;
     let registry = reroot_row(chain)?.registry_address();
-    let eps: Vec<crate::chainx::Endpoint> = reroot_nodes(&shell.settings, chain)?.iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).collect();
+    let eps: Vec<crate::chainx::Endpoint> = reroot_nodes(&shell.settings, chain)?.iter().map(|u| crate::chainx::Endpoint::at(chain, u.as_str())).collect();
     let urls: Vec<crate::chainx::NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
     let r = ready_or_sealed(shell)?;
     let entry = gate::written_reroot(&r.0).and_then(|(id, _)| r.0.iter().find(|b| zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b)) == id).cloned()).ok_or_else(|| barred(Barred::NoEntry("reroot".to_string())))?;
@@ -301,7 +354,7 @@ pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> 
         if !now.can_send() {
             return Err(Fault::known(Known::InsufficientFunds, format!("{chain} {} < {}", now.office_has, now.give.saturating_add(now.cost))));
         }
-        let pass = crate::exitgate::pass(&ask)?;
+        let pass = crate::exitgate::pass_touching(&ask, &crate::exitgate::Touches::None)?;
         let fund = zikaron_send::one::Call::transfer(chain, to.0, now.give);
         let (_, ff) = zikaron_send::one::estimate(&eps, &office.0, &fund)?;
         let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &fund, &current, ff, std::time::Duration::from_secs(60))?;
@@ -325,7 +378,7 @@ pub(super) fn joined_read(shell: &mut Shell, root: &str, to: &str) -> Result<Spa
     let a = Address::parse(root.trim()).ok_or_else(|| barred(Barred::Address(root.trim().to_string())))?;
     let b = Address::parse(to.trim()).ok_or_else(|| barred(Barred::Address(to.trim().to_string())))?;
     let eps = shell.endpoints.clone();
-    let chains = shell.basis_chains();
+    let chains = shell.basis_sites();
     let local = |x: &Address| shell.identities.as_ref().and_then(|reg| reg.rows.iter().find(|r| r.address(crate::roles::Role::Author) == Some(*x)).map(|r| r.id.clone()));
     let (ia, ib) = (local(&a), local(&b));
     Ok(shell.tasks.spawn(Kind::FaceJoined, move || {
@@ -333,4 +386,100 @@ pub(super) fn joined_read(shell: &mut Shell, root: &str, to: &str) -> Result<Spa
         let second = crate::facex::pair_read(&eps, &chains, crate::facex::Side::Old, b, ib);
         Ok(Done::FaceJoined(Box::new(crate::facex::Joined { first, second })))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zikaron_glue::door::Reply;
+    use zikaron_glue::face::Unwritten as U;
+
+    fn said(b: Barred) -> (String, String) {
+        let f = barred(b);
+        let zh = crate::lang::both_of(|| f.human().to_string());
+        (zh.zh, zh.en)
+    }
+
+    #[test]
+    fn each_face_refusal_says_its_own_sentence_and_its_code_and_detail_stay() {
+        let id = format!("0x{}", "ab".repeat(32));
+        let forms: Vec<(Barred, &str, &str)> = vec![
+            (Barred::Unwritten(U::Label { member: "role" }), "FACE_UNWRITABLE", "角色只能使用小写字母、数字或连字符。"),
+            (Barred::Unwritten(U::Label { member: "platform" }), "FACE_UNWRITABLE", "平台只能使用小写字母、数字或连字符。"),
+            (Barred::Unwritten(U::HandleChar('林')), "FACE_UNWRITABLE", "账号名里不能有「林」:只能使用英文字母、数字与常见符号。"),
+            (Barred::Unwritten(U::HandleChar('\u{3000}')), "FACE_UNWRITABLE", "账号名里不能有「空格」:只能使用英文字母、数字与常见符号。"),
+            (Barred::Unwritten(U::HandleChar('\t')), "FACE_UNWRITABLE", "账号名里不能有「U+0009」:只能使用英文字母、数字与常见符号。"),
+            (Barred::Unwritten(U::HandleEnds), "FACE_UNWRITABLE", "账号名的开头和结尾不能是空格。"),
+            (Barred::Unwritten(U::HandleLength(129)), "FACE_UNWRITABLE", "账号名要 1 至 128 个字符。"),
+            (Barred::Unwritten(U::NoteLength(281)), "FACE_UNWRITABLE", "附言太长:至多 280 字节(约 90 个汉字)。"),
+            (Barred::Unwritten(U::NameLength(33)), "FACE_UNWRITABLE", "显示名要 1 至 32 个字。"),
+            (Barred::Unwritten(U::NameBarred(' ')), "FACE_UNWRITABLE", "显示名里不能有「空格」。"),
+            (Barred::Unwritten(U::NameBarred('\u{200D}')), "FACE_UNWRITABLE", "显示名里不能有「U+200D」。"),
+            (Barred::Unwritten(U::NameBarred('\u{E000}')), "FACE_UNWRITABLE", "显示名里不能有「U+E000」。"),
+            (Barred::Unwritten(U::SameRoot { member: "to" }), "FACE_UNWRITABLE", "不能换根到这个身份自己。"),
+            (Barred::Unwritten(U::SameRoot { member: "from" }), "FACE_UNWRITABLE", "起源不能是这个身份自己。"),
+            (Barred::Row(format!("bound account x alice")), "FACE_ROW", "这一项已经关联着。"),
+            (Barred::Row(format!("bound key {id} payout")), "FACE_ROW", "这一项已经关联着。"),
+            (Barred::Row(format!("not bound {id}")), "FACE_ROW", "这一项没有关联着,无从解除。"),
+            (Barred::Row(format!("seated {id}")), "FACE_ROW", "这一条已经落座,不用重签。"),
+            (Barred::Row(format!("queued {id}")), "FACE_ROW", "这一条已在待上链队列里,先上链。"),
+            (Barred::Row(format!("origin {id}")), "FACE_ROW", "这个根已经写过起源。"),
+            (Barred::Row(format!("made {id}")), "FACE_ROW", "这个身份已经换过根,新身份已在本机。"),
+            (Barred::Consent("PREFIX".into()), "CONSENT_REFUSED", "这不是一份同意文本。"),
+            (Barred::Consent("FORM".into()), "CONSENT_REFUSED", "这不是一份同意文本。"),
+            (Barred::Consent("ROOT".into()), "CONSENT_REFUSED", "这份同意是签给别的身份的。"),
+            (Barred::Consent("SIGNER".into()), "CONSENT_REFUSED", "这份同意不是这个地址签的。"),
+            (Barred::Consent("MISSING".into()), "CONSENT_REFUSED", "还没有同意:贴入对方签出的同意文本。"),
+            (Barred::Consent("FORM role".into()), "CONSENT_REFUSED", "这份同意里的角色写法不对。"),
+            (Barred::Consent("FORM sig".into()), "CONSENT_REFUSED", "这份同意里的签名不完整。"),
+            (Barred::HomeChain { outside: true, chain: 31_338 }, "FACE_HOME_CHAIN", "这条链不在这本账的网络里。"),
+            (Barred::HomeChain { outside: false, chain: 1 }, "FACE_HOME_CHAIN", "世系链已经是这条链。"),
+            (Barred::Waiting { entry: id.clone(), home: Some(1) }, "FACE_HOME_CHAIN", "这条链的立链条目已经写下,等它上链。"),
+            (Barred::Waiting { entry: id.clone(), home: None }, "FACE_ROW", "这一项已经写下,等它上链。"),
+        ];
+        let mut ens = std::collections::BTreeSet::new();
+        for (b, code, zh) in forms {
+            let detail = b.detail();
+            let f = barred(b.clone());
+            assert_eq!(f.which().map(|k| k.as_str()), Some(code), "{b:?}");
+            assert_eq!(f.tail(), detail, "{b:?}: the detail machines read stays");
+            let (z, e) = said(b.clone());
+            assert_eq!(z, zh, "{b:?}");
+            assert!(!e.is_empty() && e != z, "{b:?}: an English sentence of its own");
+            ens.insert(e);
+            let Reply::Refused { code: door, zh: door_zh, .. } = crate::door::refused(&f) else { panic!("{b:?}: refused through the door") };
+            assert_eq!(door, code);
+            let known = f.which().expect("known");
+            assert!(door_zh.starts_with(crate::lang::both_of(|| crate::lang::t(known.what())).zh.trim_end_matches('。')), "{b:?}: the door's words as today: {door_zh}");
+        }
+        assert!(ens.len() >= 26, "the sentences differ form by form: {ens:?}");
+        for b in [Barred::Unwritten(U::Shape), Barred::Row("other".into()), Barred::Consent("other".into())] {
+            let f = barred(b.clone());
+            let known = f.which().expect("known");
+            assert_eq!(f.human(), crate::lang::t(known.what()), "{b:?}: a form outside the table keeps the code's sentence");
+        }
+    }
+
+    #[test]
+    fn a_role_not_a_label_says_the_same_sentence_on_both_roads() {
+        let key = crate::key::Secret::take([0x42; 32]).expect("a key");
+        let here = crate::sign::sign_consent(&key, &[0x11; 20], "Release").expect_err("refused");
+        let gate = barred(Barred::Unwritten(U::Label { member: "role" }));
+        assert_eq!(here.which(), gate.which());
+        assert_eq!(here.tail(), "role Release", "the road that signs here keeps its detail");
+        let both = |f: &Fault| crate::lang::both_of(|| f.human().to_string());
+        assert_eq!(both(&here), both(&gate));
+        assert_eq!(both(&here).zh, "角色只能使用小写字母、数字或连字符。");
+    }
+
+    #[test]
+    fn a_registry_missing_on_the_chain_and_a_marker_not_read_say_their_own_sentence() {
+        let f = reroot_row(31_338).expect_err("no registry");
+        assert_eq!((f.which().map(|k| k.as_str()), f.tail()), (Some("FACE_HOME_CHAIN"), "outside 31338"));
+        assert_eq!(crate::lang::both_of(|| f.human().to_string()).zh, "这条链上没有可用的登记合约。");
+        let words = said_of(&Barred::Consent("FORM root".into())).expect("a sentence");
+        assert_eq!(words.zh, "身份地址或标记写得不对。");
+        assert_eq!(shown_char('a'), "a");
+        assert_eq!(shown_char('\u{FE0F}'), "U+FE0F");
+    }
 }

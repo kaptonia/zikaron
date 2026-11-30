@@ -27,8 +27,8 @@ fn seat_now(shell: &app::shell::Shell) -> (Option<Role>, Role) {
 }
 
 #[test]
-fn an_identity_lands_on_the_seat_in_use_when_it_has_it() {
-    if super::alone_in(module_path!(), "an_identity_lands_on_the_seat_in_use_when_it_has_it") {
+fn an_identity_is_entered_at_the_seat_it_was_left_in() {
+    if super::alone_in(module_path!(), "an_identity_is_entered_at_the_seat_it_was_left_in") {
         return;
     }
     super::vault_open();
@@ -37,17 +37,19 @@ fn an_identity_lands_on_the_seat_in_use_when_it_has_it() {
     let words = |w: &str| app::action::ImportForm::Words(w.to_string().into());
     let a = import(&mut shell, words("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"), Role::Author, "a");
     assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author), "the first identity: the author seat");
-    answers!(app::action::apply_settled(&mut shell, Action::SwitchRole), Applied::Seated(Role::Grantee));
+    answers!({ let to = shell.other_role(); app::action::apply_settled(&mut shell, Action::SwitchRole { to }) }, Applied::Seated(Role::Grantee));
     let b = import(&mut shell, words("legal winner thank year wave sausage worth useful legal winner thank yellow"), Role::Grantee, "b");
     assert_eq!(seat_now(&shell), (Some(Role::Grantee), Role::Grantee), "imported on the grantee seat: stays");
     let key = app::action::ImportForm::PrivateKey { key: format!("0x{}", "11".repeat(32)).into(), keyfile: None };
     let c = import(&mut shell, key, Role::Author, "c");
     assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author), "an author-only key lands on the author seat");
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: a.clone() }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author));
-    answers!(app::action::apply_settled(&mut shell, Action::SwitchRole), Applied::Seated(Role::Grantee));
+    assert_eq!(seat_now(&shell), (Some(Role::Grantee), Role::Grantee), "a was left on the grantee seat: entered there, not at the author seat in use");
+    answers!({ let to = shell.other_role(); app::action::apply_settled(&mut shell, Action::SwitchRole { to }) }, Applied::Seated(Role::Author));
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: b }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Grantee), Role::Grantee), "switched on the grantee seat: stays");
+    assert_eq!(seat_now(&shell), (Some(Role::Grantee), Role::Grantee), "b was left on the grantee seat: entered there, not at the author seat in use");
+    answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: a }), Applied::IdentitySwitched { .. });
+    assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author), "a was last left on the author seat: entered there");
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: c }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author), "the seat in use is not its: the author seat");
+    assert_eq!(seat_now(&shell), (Some(Role::Author), Role::Author), "c holds the author seat alone: entered there");
 }

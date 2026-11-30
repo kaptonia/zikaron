@@ -125,16 +125,18 @@ pub fn steps(ui: &mut egui::Ui, steps: &[Step], current: usize) -> Option<usize>
     hit
 }
 
-pub fn radio_row(ui: &mut egui::Ui, id: egui::Id, on: bool, title: &str, pill: Option<&str>, sub: &str) -> egui::Response {
+#[allow(clippy::too_many_arguments)]
+pub fn radio_row(ui: &mut egui::Ui, id: egui::Id, on: bool, open: bool, title: &str, pill: Option<&str>, sub: &str) -> egui::Response {
     let w = ui.available_width();
     let text_x = 14.0 + 8.0 + 8.0 + 10.0;
-    let mut job = egui::text::LayoutJob::single_section(sub.to_string(), egui::TextFormat { font_id: crate::tokens::Type::Small.font(), color: c(C::Ink2), line_height: Some(crate::tokens::Type::Small.line()), ..Default::default() });
+    let (ink, sub_ink) = if open { (c(C::Ink), c(C::Ink2)) } else { (c(C::Ink3), c(C::Ink3)) };
+    let mut job = egui::text::LayoutJob::single_section(sub.to_string(), egui::TextFormat { font_id: crate::tokens::Type::Small.font(), color: sub_ink, line_height: Some(crate::tokens::Type::Small.line()), ..Default::default() });
     job.wrap.max_width = (w - text_x - 14.0).max(1.0);
     let sub_g = ui.fonts_mut(|f| f.layout_job(job));
     let two = !sub.is_empty();
     let lines_h = crate::tokens::Type::Strong.line() + if two { 2.0 + sub_g.size().y.max(crate::tokens::Type::Small.line()) } else { 0.0 };
     let h = 12.0 + lines_h + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), if open { egui::Sense::click() } else { egui::Sense::hover() });
     let lit = motion::flag(ui.ctx(), id.with("on"), on, tokens::FAST);
     let dot = motion::to(ui.ctx(), id.with("dot"), if on { 1.0 } else { 0.0 }, tokens::FAST, Curve::Spring);
     let p = ui.painter().clone();
@@ -152,7 +154,7 @@ pub fn radio_row(ui: &mut egui::Ui, id: egui::Id, on: bool, title: &str, pill: O
     }
     let x = rect.left() + text_x;
     let ty = rect.center().y - lines_h / 2.0;
-    let tr = p.text(pos2(x, ty + crate::tokens::Type::Strong.line() / 2.0), egui::Align2::LEFT_CENTER, title, crate::tokens::Type::Strong.font(), c(C::Ink));
+    let tr = p.text(pos2(x, ty + crate::tokens::Type::Strong.line() / 2.0), egui::Align2::LEFT_CENTER, title, crate::tokens::Type::Strong.font(), ink);
     if let Some(s) = pill {
         let pw = crate::mark::pill_w(ui, s, false);
         let pr = Rect::from_min_size(pos2(tr.right() + 8.0, tr.center().y - tokens::PILL_H / 2.0), vec2(pw, tokens::PILL_H));
@@ -160,7 +162,11 @@ pub fn radio_row(ui: &mut egui::Ui, id: egui::Id, on: bool, title: &str, pill: O
         crate::mark::pill(&mut child, s, crate::palette::Tone::Ok);
     }
     if two {
-        p.galley(pos2(x, ty + crate::tokens::Type::Strong.line() + 2.0), sub_g, c(C::Ink2));
+        p.galley(pos2(x, ty + crate::tokens::Type::Strong.line() + 2.0), sub_g, sub_ink);
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    if open {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
 }

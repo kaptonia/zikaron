@@ -31,15 +31,10 @@ pub const AUDIT_EVERY_DEFAULT: u64 = 300;
 pub struct Settings {
     pub role: Role,
     pub cap_bytes: u64,
-    pub endpoints: Vec<String>,
-    pub rest: Vec<String>,
+    pub chains: Vec<zikaron_seal::ground::Chain>,
     pub rest_on: bool,
     pub log_asks: Option<u64>,
     pub mirror: Option<MirrorRecord>,
-    pub chain_id: Option<u64>,
-    pub registry: Option<Address>,
-    pub from_block: u64,
-    pub earlier: Vec<zikaron_seal::ground::Earlier>,
     pub audit_every: u64,
     pub repo: Option<RepoRecord>,
     pub book: Vec<String>,
@@ -52,10 +47,13 @@ pub struct Settings {
     pub extra: Vec<(String, Value)>,
     pub auto_anchor: bool,
     pub hide_local_deletions: bool,
+    pub show_released: bool,
     pub network: Option<String>,
     pub publish: Option<String>,
     pub grant_notes: Vec<(String, String)>,
     pub issuer_notes: Vec<(String, String)>,
+    pub old_form: bool,
+    pub testing: bool,
 }
 
 pub const REVIEW_EVERY_DEFAULT: u64 = 600;
@@ -65,15 +63,10 @@ impl Default for Settings {
         Settings {
             role: Role::Author,
             cap_bytes: CAP_DEFAULT,
-            endpoints: Vec::new(),
-            rest: Vec::new(),
+            chains: Vec::new(),
             rest_on: false,
             log_asks: None,
             mirror: None,
-            chain_id: None,
-            registry: None,
-            from_block: 0,
-            earlier: Vec::new(),
             audit_every: AUDIT_EVERY_DEFAULT,
             repo: None,
             book: Vec::new(),
@@ -85,19 +78,22 @@ impl Default for Settings {
             zone: None,
             auto_anchor: false,
             hide_local_deletions: false,
+            show_released: false,
             network: None,
             publish: None,
             grant_notes: Vec::new(),
             issuer_notes: Vec::new(),
             extra: Vec::new(),
+            old_form: false,
+            testing: false,
         }
     }
 }
 
-const MEMBERS: [&str; 26] = [
-    "alarmed", "auditEvery", "autoAnchor", "book", "capBytes", "chainId", "earlier", "endpoints", "fromBlock", "grantNotes",
+const MEMBERS: [&str; 29] = [
+    "alarmed", "auditEvery", "autoAnchor", "book", "capBytes", zikaron_seal::ground::CHAINS, "chainId", "earlier", "endpoints", "fromBlock", "grantNotes",
     "hideLocalDeletions", "issuerNotes", "lang", "mirror", "network", "publish", "registry", "repo", zikaron_seal::ground::REST,
-    zikaron_seal::ground::REST_ON, zikaron_seal::ground::LOG_ASKS, "reviewEvery", "role", "swept", "upstreams", "zone",
+    zikaron_seal::ground::REST_ON, zikaron_seal::ground::LOG_ASKS, "reviewEvery", "role", "showReleased", "swept", "testMode", "upstreams", "zone",
 ];
 
 fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
@@ -151,19 +147,16 @@ impl Settings {
             }
             None => None,
         };
-        let ground = zikaron_seal::ground::of_settings(&v);
+        let old_form = !zikaron_seal::ground::has_chains(&v);
+        let machine: Vec<zikaron_seal::readnets::Row> = if old_form { crate::home::machine_dir().ok().and_then(|m| zikaron_seal::readnets::read(&m).ok()).unwrap_or_default() } else { Vec::new() };
+        let ground = zikaron_seal::ground::of_settings_on(&v, &machine);
         Ok(Settings {
             role,
             cap_bytes: cap,
-            endpoints: ground.endpoints,
-            rest: ground.rest,
+            chains: ground.list,
             rest_on: ground.rest_on,
             log_asks: ground.log_asks.filter(|n| zikaron_anchor::action::asks_within(*n)),
             mirror,
-            chain_id: ground.chain_id,
-            registry: ground.registry.map(Address),
-            from_block: ground.from_block,
-            earlier: ground.earlier,
             audit_every: match field(&v, "auditEvery") {
                 Some(Value::Int(n)) => *n,
                 _ => AUDIT_EVERY_DEFAULT,
@@ -222,7 +215,9 @@ impl Settings {
                 _ => None,
             },
             auto_anchor: matches!(field(&v, "autoAnchor"), Some(Value::Bool(true))),
+            testing: matches!(field(&v, "testMode"), Some(Value::Bool(true))),
             hide_local_deletions: matches!(field(&v, "hideLocalDeletions"), Some(Value::Bool(true))),
+            show_released: matches!(field(&v, "showReleased"), Some(Value::Bool(true))),
             network: match field(&v, "network") {
                 Some(Value::Str(x)) if crate::deploy::named(x).is_some() => Some(x.clone()),
                 _ => None,
@@ -237,6 +232,7 @@ impl Settings {
                 Value::Obj(ms) => ms.iter().filter(|(k, _)| !MEMBERS.contains(&k.as_str())).cloned().collect(),
                 _ => Vec::new(),
             },
+            old_form,
         })
     }
 
@@ -260,18 +256,9 @@ impl Settings {
         let mut m = vec![
             ("auditEvery".to_string(), Value::Int(self.audit_every)),
             ("capBytes".to_string(), Value::Int(self.cap_bytes)),
-            ("fromBlock".to_string(), Value::Int(self.from_block)),
             ("role".to_string(), Value::Str(self.role.as_str().to_string())),
         ];
-        if let Some(c) = self.chain_id {
-            m.push(("chainId".to_string(), Value::Int(c)));
-        }
-        if let Some(r) = self.registry {
-            m.push(("registry".to_string(), Value::Str(r.hex())));
-        }
-        if !self.earlier.is_empty() {
-            m.push((zikaron_seal::ground::EARLIER.to_string(), Value::Arr(self.earlier.iter().map(|e| e.value()).collect())));
-        }
+        m.push((zikaron_seal::ground::CHAINS.to_string(), zikaron_seal::ground::chains_value(&self.chains)));
         if let Some(n) = &self.network {
             m.push(("network".to_string(), Value::Str(n.clone())));
         }
@@ -306,15 +293,6 @@ impl Settings {
                     ("path".to_string(), Value::Str(r.path.clone())),
                 ]),
             ));
-        }
-        if !self.endpoints.is_empty() {
-            m.push((
-                "endpoints".to_string(),
-                Value::Arr(self.endpoints.iter().map(|x| Value::Str(x.clone())).collect()),
-            ));
-        }
-        if !self.rest.is_empty() {
-            m.push((zikaron_seal::ground::REST.to_string(), Value::Arr(self.rest.iter().map(|x| Value::Str(x.clone())).collect())));
         }
         if self.rest_on {
             m.push((zikaron_seal::ground::REST_ON.to_string(), Value::Bool(true)));
@@ -365,6 +343,12 @@ impl Settings {
         if self.hide_local_deletions {
             m.push(("hideLocalDeletions".to_string(), Value::Bool(true)));
         }
+        if self.show_released {
+            m.push(("showReleased".to_string(), Value::Bool(true)));
+        }
+        if self.testing {
+            m.push(("testMode".to_string(), Value::Bool(true)));
+        }
         m.push(("reviewEvery".to_string(), Value::Int(self.review_every)));
         for (k, v) in &self.extra {
             if !m.iter().any(|(n, _)| n == k) {
@@ -376,17 +360,90 @@ impl Settings {
     }
 
     pub fn ground(&self) -> zikaron_seal::ground::Ground {
-        zikaron_seal::ground::Ground {
-            chain_id: self.chain_id,
-            registry: self.registry.map(|r| r.0),
-            from_block: self.from_block,
-            endpoints: self.endpoints.clone(),
-            earlier: self.earlier.clone(),
-            publish: self.publish.clone(),
-            rest: self.rest.clone(),
-            rest_on: self.rest_on,
-            log_asks: self.log_asks,
+        zikaron_seal::ground::Ground { list: self.chains.clone(), publish: self.publish.clone(), rest_on: self.rest_on, log_asks: self.log_asks }
+    }
+
+    pub fn write_chain(&self) -> Option<&zikaron_seal::ground::Chain> {
+        self.chains.iter().find(|c| c.standing == zikaron_seal::ground::Standing::Write)
+    }
+
+    pub fn chain_id(&self) -> Option<u64> {
+        self.write_chain().map(|c| c.chain_id)
+    }
+
+    pub fn registry(&self) -> Option<Address> {
+        self.write_chain().map(|c| Address(c.registry))
+    }
+
+    pub fn from_block(&self) -> u64 {
+        self.write_chain().map_or(0, |c| c.from_block)
+    }
+
+    pub fn test_mode(&self) -> bool {
+        self.testing
+    }
+
+    pub fn bare(&self) -> bool {
+        self.write_chain().is_none()
+    }
+
+    pub fn chain(&self, chain: u64) -> Option<&zikaron_seal::ground::Chain> {
+        self.chains.iter().find(|c| c.chain_id == chain)
+    }
+
+    pub fn earlier(&self) -> Vec<zikaron_seal::ground::Earlier> {
+        self.ground().earlier()
+    }
+
+    pub fn watched(&self) -> Vec<crate::readnets::Net> {
+        let g = self.ground();
+        self.chains.iter().filter(|c| c.standing == zikaron_seal::ground::Standing::Watch).map(|c| crate::readnets::Net::of(c, &g)).collect()
+    }
+
+    pub fn endpoints(&self) -> Vec<String> {
+        self.ground().endpoints()
+    }
+
+    pub fn rest_rows(&self) -> Vec<(u64, String)> {
+        self.chains.iter().flat_map(|c| c.rest.iter().map(move |b| (c.chain_id, b.clone()))).collect()
+    }
+
+    pub fn sites(&self, chain: u64) -> zikaron_anchor::revoke::Sites {
+        crate::chainx::sites_of(self.chain(chain), chain)
+    }
+
+    pub fn put_chain(&mut self, c: zikaron_seal::ground::Chain) {
+        zikaron_seal::ground::put(&mut self.chains, c);
+    }
+
+    pub fn put_write(&mut self, chain_id: u64, registry: Address, from_block: u64, nodes: Vec<String>) {
+        let kept = self.chain(chain_id).cloned();
+        let c = zikaron_seal::ground::Chain {
+            standing: zikaron_seal::ground::Standing::Write,
+            registry: registry.0,
+            from_block,
+            nodes,
+            ..kept.unwrap_or_else(|| zikaron_seal::ground::Chain::new(chain_id, zikaron_seal::ground::Standing::Write, registry.0, from_block))
+        };
+        self.put_chain(c);
+    }
+
+    pub fn put_write_specs(&mut self, chain_id: u64, registry: Address, from_block: u64, specs: &[String]) {
+        let mut nodes: Vec<String> = Vec::new();
+        for (c, u) in specs.iter().filter_map(|x| zikaron_seal::ground::node_of(x)) {
+            if c == chain_id && !u.is_empty() && !nodes.contains(&u) {
+                nodes.push(u);
+            }
         }
+        self.put_write(chain_id, registry, from_block, nodes);
+    }
+
+    pub fn drop_write(&mut self) {
+        self.chains.retain(|c| c.standing != zikaron_seal::ground::Standing::Write);
+    }
+
+    pub fn chain_mut(&mut self, chain: u64) -> Option<&mut zikaron_seal::ground::Chain> {
+        self.chains.iter_mut().find(|c| c.chain_id == chain)
     }
 
     pub fn log_asks(&self) -> u64 {
@@ -402,7 +459,7 @@ impl Settings {
 pub fn migrate(from: &Home, to: &std::path::Path) -> Result<Home, Fault> {
     crate::trace::mark(crate::feature::Feature::H3);
     outside_home(from.root(), to)?;
-    if to.exists() && std::fs::read_dir(to).map(|mut d| d.next().is_some()).unwrap_or(false) {
+    if to.exists() && std::fs::read_dir(to).map(|mut d| d.next().is_some()).unwrap_or(true) {
         return Err(Fault::known(Known::Occupied, to.display().to_string()));
     }
     copy_tree(from.root(), to)?;

@@ -71,6 +71,42 @@ pub fn names_table(names: &[(String, String)]) -> Vec<u8> {
     zikaron::json::canon_bytes(&Value::Obj(vec![(names_member::NAMES.to_string(), Value::Arr(arr))]))
 }
 
+pub fn unclashed<K: PartialEq>(wanted: &[(String, K)], room: &[&str]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::with_capacity(wanted.len());
+    let mut taken: Vec<String> = room.iter().map(|r| r.to_string()).collect();
+    for (i, (name, key)) in wanted.iter().enumerate() {
+        if let Some(j) = wanted[..i].iter().position(|(n, k)| n == name && k == key) {
+            let same = out[j].0.clone();
+            out.push((same, true));
+            continue;
+        }
+        let mut n = 1usize;
+        let landed = loop {
+            let tried = numbered(name, n);
+            match kit_segment(&tried) {
+                Some(top) if taken.contains(&top) => n += 1,
+                Some(top) => {
+                    taken.push(top);
+                    break tried;
+                }
+                None => break tried,
+            }
+        };
+        out.push((landed, false));
+    }
+    out
+}
+
+fn numbered(name: &str, n: usize) -> String {
+    if n == 1 {
+        return name.to_string();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => format!("{stem} ({n}).{ext}"),
+        _ => format!("{name} ({n})"),
+    }
+}
+
 pub fn put_original(name: &str, bytes: Vec<u8>, into: &mut crate::pack::Bundle) -> Result<String, String> {
     let inside = if name.contains('/') { None } else { kit_rel(name) }.ok_or_else(|| name.to_string())?;
     if inside != name {

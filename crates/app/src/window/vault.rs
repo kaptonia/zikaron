@@ -21,7 +21,7 @@ fn undecided_note(u: zikaron_glue::book::Undecided) -> Key {
 
 pub(super) fn verdict_face(verdict: &str, states: &[(String, String)]) -> (Key, PillTone, Mark) {
     use zikaron_kit::tokens::CheckVerdict as V;
-    let revoked = states.iter().any(|(tok, st)| tok == zikaron_kit::tokens::Check::Revoked.as_str() && state_mark(st) == Mark::Bad);
+    let revoked = crate::vaultx::revoked_in(states);
     if verdict == V::Green.as_str() {
         (Key::U3CheckAllPass, PillTone::Ok, Mark::Ok)
     } else if revoked {

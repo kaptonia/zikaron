@@ -1,13 +1,7 @@
 use super::*;
 use super::works::{anchor_rows, detail_acts, DetailActs, DATE_W};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SendNow {
-    Can(usize),
-    Reading,
-    Out,
-    Nothing,
-}
+pub(super) use crate::shell::SendNow;
 
 impl Win {
     pub(super) fn ensure_rows(&mut self, now: f64) {
@@ -163,7 +157,7 @@ impl Win {
             Some(Verdict::HandedOn(_)) => (Mark::Ok, t(Key::V2HandedOn)),
             Some(Verdict::Normal) => (Mark::Ok, t(Key::V2Normal)),
             Some(Verdict::Abnormal) => (Mark::Bad, t(Key::V2Abnormal)),
-            None if self.shell.settings.chain_id.is_none() || self.shell.settings.registry.is_none() || self.shell.endpoints.is_empty() => (Mark::Warn, t(Key::U3AuditChipNoNetwork)),
+            None if self.shell.settings.chain_id().is_none() || self.shell.settings.registry().is_none() || self.shell.endpoints.is_empty() => (Mark::Warn, t(Key::U3AuditChipNoNetwork)),
             None => (Mark::Todo, t(Key::U3AuditChipNever)),
         };
         let total = match verdict {
@@ -230,16 +224,7 @@ impl Win {
     }
 
     pub(super) fn send_now(&self) -> SendNow {
-        let n = self.shell.sendable_now();
-        if n > 0 {
-            SendNow::Can(n)
-        } else if self.shell.sendable_reading() {
-            SendNow::Reading
-        } else if !self.shell.queue.submitted().is_empty() {
-            SendNow::Out
-        } else {
-            SendNow::Nothing
-        }
+        self.shell.send_now()
     }
 
     pub(super) fn send_all_ready(&self) -> bool {

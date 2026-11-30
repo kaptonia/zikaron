@@ -19,7 +19,7 @@ impl Kept for Queue {
     fn read(home: &Home) -> Result<Queue, Fault> {
         crate::reads::touch();
         let p = home.dir(Slot::Settings).join(FILE);
-        let chain = crate::settings::Settings::read(home)?.chain_id.unwrap_or(0);
+        let chain = crate::settings::Settings::read(home)?.chain_id().unwrap_or(0);
         let Some(bytes) = crate::local::read(&p, crate::local::Doc::Queue)? else {
             return Ok(Queue { chain, ..Queue::default() });
         };

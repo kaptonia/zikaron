@@ -115,7 +115,7 @@ fn a_write_tools_home_is_named_by_the_table() {
     }
     static OTHER: zikaron_cli::mcp::Table = zikaron_cli::mcp::Table {
         name: "other",
-        not_writes: &["init"],
+        withheld: &[],
         reads: &[],
         writes_too: &[],
         home_optional: &[],

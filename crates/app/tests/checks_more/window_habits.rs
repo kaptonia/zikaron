@@ -264,7 +264,7 @@ fn a_new_grant_starts_from_the_chain_time_read_as_it_opens() {
     let (heard, fresh) = (1_790_000_000_u64, 1_790_000_000_u64 + 5 * 86_400);
     let staged = |url: &str| {
         let mut s = shell(&ctx);
-        s.settings.chain_id = Some(31337);
+        super::chain_alone(&mut s.settings, Some(31337));
         s.endpoints = vec![app::chainx::Endpoint::at(31337, url)];
         s.note_chain_time(heard);
         s

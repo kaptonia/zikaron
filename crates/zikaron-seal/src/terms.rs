@@ -167,8 +167,8 @@ pub fn package_parts<E>(
         ledger: ledger.to_vec(),
         terms,
         publish: ground.publish.clone(),
-        anchored_on: match (ground.chain_id, ground.registry) {
-            (Some(chain_id), Some(r)) => Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block, registry: zikaron::hexfmt::encode(&r) }),
+        anchored_on: match (ground.chain_id(), ground.registry()) {
+            (Some(chain_id), Some(r)) => Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block(), registry: zikaron::hexfmt::encode(&r) }),
             _ => None,
         },
         anchors: last.map(|a| a.rows.iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id: entry_id.clone(), chain_id: *chain_id, tx: tx.clone() }).collect()).unwrap_or_default(),

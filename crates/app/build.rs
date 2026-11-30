@@ -1,16 +1,3 @@
-//! Build script: generates the third-party notices for the app's dependency tree on the target being built,
-//! using the same generator as the packages (`zikaron_pack::notices`), and writes them to `OUT_DIR`, where
-//! `about::NOTICES` embeds them. The build fails if the notices cannot be generated.
-//!
-//! On Windows targets it also writes a compiled resource file (version info and icon) directly, without a
-//! resource compiler, and passes it to the linker. On macOS targets it records that the app is built for
-//! SDK 26 (`macos_sdk.rs`).
-//!
-//! It also gives the build the moment of its source (`ZIKARON_SOURCE_EPOCH`, `about::source_epoch`, the about
-//! window's date): `SOURCE_DATE_EPOCH` when the build is given one (a package build), else the time of the commit the
-//! source stands at, read from the repository; neither, nothing (the about window then shows no date). One commit gives
-//! one moment however often it is built.
-
 use std::path::{Path, PathBuf};
 
 include!("macos_sdk.rs");
@@ -43,18 +30,14 @@ fn main() {
     }
 }
 
-/// The sizes of the window icon, one image each (PNG, which the system reads inside an icon since Vista).
 const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
-/// Resource type ids: `RT_ICON`, `RT_GROUP_ICON`, `RT_VERSION`.
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
-/// English (United States), and the Unicode code page of the version strings.
 const LANGUAGE: u16 = 0x0409;
 const CODE_PAGE: u16 = 1200;
 
-/// A compiled resource file (`.res`): an empty first entry, the icon images, the icon group, the version.
 fn resources(icons: &Path, version: &str) -> Vec<u8> {
     let mut out = entry(0, 0, &[]);
     let mut group = Vec::new();
@@ -69,7 +52,6 @@ fn resources(icons: &Path, version: &str) -> Vec<u8> {
         assert!(png.starts_with(b"\x89PNG") && side(16) == Some(*size) && side(20) == Some(*size), "windows resources: {} is not a {size}x{size} PNG", file.display());
         let id = (i + 1) as u16;
         out.extend(entry(RT_ICON, id, &png));
-        // `GRPICONDIRENTRY`: width and height (0 is 256), colours, reserved, planes, bits, bytes, id.
         let edge = if *size >= 256 { 0 } else { *size as u8 };
         group.extend_from_slice(&[edge, edge, 0, 0]);
         group.extend_from_slice(&1u16.to_le_bytes());
@@ -82,7 +64,6 @@ fn resources(icons: &Path, version: &str) -> Vec<u8> {
     out
 }
 
-/// One resource: the header (sizes, numbered type and name, flags, language) and the data, padded to four bytes.
 fn entry(kind: u16, id: u16, data: &[u8]) -> Vec<u8> {
     let mut h = Vec::new();
     h.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -112,8 +93,6 @@ fn utf16z(s: &str) -> Vec<u8> {
     s.encode_utf16().chain(std::iter::once(0)).flat_map(|c| c.to_le_bytes()).collect()
 }
 
-/// One block of the version resource: length, value length, kind (1 text, 0 binary), key, value, children,
-/// each part starting on four bytes.
 fn block(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let mut b = vec![0, 0];
     b.extend_from_slice(&value_len.to_le_bytes());
@@ -130,7 +109,6 @@ fn block(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8
     b
 }
 
-/// `VS_VERSIONINFO`: the fixed part (version numbers, an application for 32-bit Windows) and the strings.
 fn version_info(version: &str) -> Vec<u8> {
     let n: Vec<u16> = version.split('.').map(|x| x.parse().unwrap_or(0)).chain(std::iter::repeat(0)).take(4).collect();
     let (ms, ls) = ((u32::from(n[0]) << 16) | u32::from(n[1]), (u32::from(n[2]) << 16) | u32::from(n[3]));
@@ -160,9 +138,6 @@ fn version_info(version: &str) -> Vec<u8> {
     block("VS_VERSION_INFO", &fixed, fixed.len() as u16, false, &[string_info, var_info])
 }
 
-/// The moment of the source this build is of, for the about window (`ZIKARON_SOURCE_EPOCH`): `SOURCE_DATE_EPOCH` when
-/// set, else the commit time of the repository's head; empty when neither reads. The build reruns when either changes
-/// (the variable, the head or the branch it names), and only then.
 fn source_epoch(workspace: &Path) {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let git = |args: &[&str]| -> Option<String> {

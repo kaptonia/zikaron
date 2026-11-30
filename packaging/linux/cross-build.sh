@@ -38,6 +38,8 @@ cargo zigbuild --release --locked --target "$TRIPLE.2.31" -p app -p zikaron-cli
 BIN="$TARGET_DIR/$TRIPLE/release"
 # The built binaries carry no path of this machine (`zikaron-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$BIN/app" "$BIN/zikaron"
+# Each binary needs only the libraries its closed table names (`zikaron-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$BIN/app" "$BIN/zikaron"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

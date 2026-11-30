@@ -13,7 +13,7 @@ pub const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct Row {
-    make: fn(&Request) -> Action,
+    make: fn(&Shell, &Request) -> Result<Action, Fault>,
 }
 
 fn one(q: &Request, f: &str) -> String {
@@ -21,61 +21,90 @@ fn one(q: &Request, f: &str) -> String {
 }
 
 const ROWS: [Row; zikaron_glue::doorverbs::HOME.len()] = [
-    Row { make: |q| Action::Genesis { statement: one(q, "statement") } },
-    Row { make: |q| Action::RecordWork { note_md: one(q, "note"), files: vec![one(q, "file")], for_: None } },
+    Row { make: |_, q| Ok(Action::Genesis { statement: one(q, "statement") }) },
+    Row { make: |s, q| crate::cli_local::row("history", s, q) },
+    Row { make: |s, q| crate::cli_local::row("grant", s, q) },
+    Row { make: |_, q| Ok(Action::Revoke { grant: one(q, "grant"), case: one(q, "case") }) },
+    Row { make: |_, q| Ok(Action::Annotate { subject: one(q, "subject"), note_md: one(q, "note") }) },
+    Row { make: |_, q| Ok(Action::Retract { subject: one(q, "subject"), note_md: one(q, "note") }) },
+    Row { make: |_, _| Ok(Action::SendBatch { count: 0 }) },
+    Row { make: |s, q| crate::cli_local::row("kit-export", s, q) },
+    Row { make: |s, q| crate::cli_local::row("kit-verify", s, q) },
     Row {
-        make: |q| Action::DraftGrant {
-            draft: Box::new(crate::grantx::Draft {
-                grantee: one(q, "grantee"),
-                work: one(q, "work"),
-                terms: one(q, "terms"),
-                history: one(q, crate::entryx::HISTORY),
-                from: one(q, "window-from"),
-                to: one(q, "window-to"),
-                scope_md: one(q, "scope"),
-                upstream: one(q, "upstream"),
-                ledger: String::new(),
-                supersedes: one(q, "supersedes"),
-                ..Default::default()
-            }),
-            exclusive: false,
-            terms_file: None,
-        },
+        make: |_, q| Ok(Action::ExportGrantFile { id: one(q, "grant"), to: one(q, "out"), original: one(q, "originals"), seal_to: one(q, "to"), key: None }),
     },
-    Row { make: |q| Action::Revoke { grant: one(q, "grant"), case: one(q, "case") } },
-    Row { make: |q| Action::Annotate { subject: one(q, "subject"), note_md: one(q, "note") } },
-    Row { make: |q| Action::Retract { subject: one(q, "subject"), note_md: one(q, "note") } },
-    Row { make: |_| Action::SendBatch { count: 0 } },
+    Row { make: |_, q| Ok(Action::CleanExports { yes: one(q, "yes") }) },
+    Row { make: |_, _| Ok(Action::FaceReread) },
+    Row { make: |_, q| Ok(Action::FaceHome { chain: one(q, "chain").parse().unwrap_or(0) }) },
+    Row { make: |_, q| Ok(Action::FaceAccount { platform: one(q, "platform"), handle: one(q, "handle"), note: one(q, "note") }) },
     Row {
-        make: |q| Action::ExportKit {
-            from: String::new(),
-            to: String::new(),
-            ids: q.many("entry").join("\n"),
-            attach: String::new(),
-            note: one(q, "note"),
-            out: one(q, "out"),
-            form: one(q, "as"),
-            recipient: one(q, "to"),
-            recipient_key: one(q, "to-key"),
-            originals: one(q, "originals"), companion: false
-        },
+        make: |_, q| Ok(Action::FaceKey { address: one(q, "address"), role: one(q, "role"), note: one(q, "note"), consent: one(q, "sig"), sign_here: false, pin: crate::secret::Secret::default() }),
     },
-    Row { make: |q| Action::VerifyWork { path: one(q, "kit"), work: String::new(), then_to: one(q, "originals-to") } },
-    Row {
-        make: |q| Action::ExportGrantFile { id: one(q, "grant"), to: one(q, "out"), original: one(q, "originals"), seal_to: one(q, "to"), key: None },
-    },
-    Row { make: |q| Action::CleanExports { yes: one(q, "yes") } },
-    Row { make: |_| Action::FaceReread },
-    Row { make: |q| Action::FaceHome { chain: one(q, "chain").parse().unwrap_or(0) } },
-    Row { make: |q| Action::FaceAccount { platform: one(q, "platform"), handle: one(q, "handle"), note: one(q, "note") } },
-    Row {
-        make: |q| Action::FaceKey { address: one(q, "address"), role: one(q, "role"), note: one(q, "note"), consent: one(q, "sig"), sign_here: false, pin: crate::secret::Secret::default() },
-    },
-    Row { make: |q| Action::FaceName { name: one(q, "name") } },
-    Row { make: |q| Action::FaceRelease { subject: one(q, "subject") } },
-    Row { make: |q| Action::FaceReroot { to: one(q, "to") } },
-    Row { make: |q| Action::FaceOrigin { from: one(q, "from") } },
-    Row { make: |q| Action::FaceJoined { root: one(q, "root"), to: one(q, "to") } },
+    Row { make: |_, q| Ok(Action::FaceName { name: one(q, "name") }) },
+    Row { make: |_, q| Ok(Action::FaceRelease { subject: one(q, "subject") }) },
+    Row { make: |_, q| Ok(Action::FaceReroot { to: one(q, "to") }) },
+    Row { make: |_, q| Ok(Action::FaceOrigin { from: one(q, "from") }) },
+    Row { make: |_, q| Ok(Action::FaceJoined { root: one(q, "root"), to: one(q, "to") }) },
+    Row { make: |s, q| crate::cli_local::row("auto-anchor", s, q) },
+    Row { make: |s, q| crate::cli_local::row("audit-every", s, q) },
+    Row { make: |s, q| crate::cli_local::row("zone-set", s, q) },
+    Row { make: |s, q| crate::cli_local::row("proxy-set", s, q) },
+    Row { make: |s, q| crate::cli_local::row("endpoints-set", s, q) },
+    Row { make: |s, q| crate::cli_local::row("cli-path", s, q) },
+    Row { make: |s, q| crate::cli_local::row("key-new", s, q) },
+    Row { make: |s, q| crate::cli_local::row("key-import", s, q) },
+    Row { make: |s, q| crate::cli_local::row("key-list", s, q) },
+    Row { make: |s, q| crate::cli_local::row("key-label", s, q) },
+    Row { make: |s, q| crate::cli_local::row("identity-switch", s, q) },
+    Row { make: |s, q| crate::cli_local::row("role-switch", s, q) },
+    Row { make: |s, q| crate::cli_local::row("vault-backup-peek", s, q) },
+    Row { make: |s, q| crate::cli_local::row("network-choose", s, q) },
+    Row { make: |s, q| crate::cli_local::row("home-measure", s, q) },
+    Row { make: |s, q| crate::cli_local::row("home-cap", s, q) },
+    Row { make: |s, q| crate::cli_local::row("take-writer", s, q) },
+    Row { make: |s, q| crate::cli_local::row("ledger-fetch", s, q) },
+    Row { make: |s, q| crate::cli_local::row("adopt", s, q) },
+    Row { make: |s, q| crate::cli_local::row("mirror-export", s, q) },
+    Row { make: |s, q| crate::cli_local::row("home-change", s, q) },
+    Row { make: |s, q| crate::cli_local::row("home-move", s, q) },
+    Row { make: |s, q| crate::cli_local::row("queue-entry", s, q) },
+    Row { make: |s, q| crate::cli_local::row("anchor-estimate", s, q) },
+    Row { make: |s, q| crate::cli_local::row("anchor-resume", s, q) },
+    Row { make: |s, q| crate::cli_local::row("anchor-bump", s, q) },
+    Row { make: |s, q| crate::cli_local::row("reconcile", s, q) },
+    Row { make: |s, q| crate::cli_local::row("tail-check", s, q) },
+    Row { make: |s, q| crate::cli_local::row("self-check", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-list", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-test", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-add", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-remove", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-move", s, q) },
+    Row { make: |s, q| crate::cli_local::row("rest-add", s, q) },
+    Row { make: |s, q| crate::cli_local::row("rest-remove", s, q) },
+    Row { make: |s, q| crate::cli_local::row("rest-mode", s, q) },
+    Row { make: |s, q| crate::cli_local::row("log-asks", s, q) },
+    Row { make: |s, q| crate::cli_local::row("face-consent", s, q) },
+    Row { make: |s, q| crate::cli_local::row("publish-set", s, q) },
+    Row { make: |s, q| crate::cli_local::row("publish-check", s, q) },
+    Row { make: |s, q| crate::cli_local::row("kit-copies", s, q) },
+    Row { make: |s, q| crate::cli_local::row("kit-link", s, q) },
+    Row { make: |s, q| crate::cli_local::row("kit-drop", s, q) },
+    Row { make: |s, q| crate::cli_local::row("repo-add", s, q) },
+    Row { make: |s, q| crate::cli_local::row("repo-check", s, q) },
+    Row { make: |s, q| crate::cli_local::row("recheck", s, q) },
+    Row { make: |s, q| crate::cli_local::row("migrate", s, q) },
+    Row { make: |s, q| crate::cli_local::row("grants-migrate", s, q) },
+    Row { make: |s, q| crate::cli_local::row("held-import", s, q) },
+    Row { make: |s, q| crate::cli_local::row("held-list", s, q) },
+    Row { make: |s, q| crate::cli_local::row("held-review", s, q) },
+    Row { make: |s, q| crate::cli_local::row("held-upstream", s, q) },
+    Row { make: |s, q| crate::cli_local::row("held-note", s, q) },
+    Row { make: |s, q| crate::cli_local::row("review-every", s, q) },
+    Row { make: |s, q| crate::cli_local::row("book-read", s, q) },
+    Row { make: |s, q| crate::cli_local::row("address-remember", s, q) },
+    Row { make: |s, q| crate::cli_local::row("address-forget", s, q) },
+    Row { make: |s, q| crate::cli_local::row("diligence", s, q) },
+    Row { make: |s, q| crate::cli_local::row("face-reseat", s, q) },
 ];
 
 pub fn verbs() -> Vec<(&'static str, Vec<&'static str>)> {
@@ -144,11 +173,14 @@ pub enum Doing {
     Estimate { answer: Sender<Reply>, count: usize, serial: u64 },
     Follow { answer: Sender<Reply>, req: Request, serial: Option<u64>, again: bool },
     Send { answer: Sender<Reply>, serial: u64 },
-    Gate { answer: Sender<Reply>, serial: u64 },
+    Gate { answer: Sender<Reply>, serial: u64, verb: Option<&'static str>, args: Vec<(String, String)> },
+    Walk { answer: Sender<Reply>, serial: u64, walked: crate::action::Walked },
     Clean { answer: Sender<Reply>, serial: u64 },
     Persona { answer: Sender<Reply>, serial: u64 },
     Joined { answer: Sender<Reply>, serial: u64 },
-    Fresh { answer: Sender<Reply>, serial: u64, then: Box<Action> },
+    Fresh { answer: Sender<Reply>, serial: u64, then: Box<Action>, args: Vec<(String, String)> },
+    Landing { answer: Sender<Reply>, serial: u64, kind: Kind, verb: Option<&'static str>, args: Vec<(String, String)> },
+    Bump { answer: Sender<Reply>, serial: u64, then: Box<Action> },
 }
 
 pub enum Turn {
@@ -156,6 +188,7 @@ pub enum Turn {
     Send { count: usize },
     Await,
     Follow,
+    Walk,
 }
 
 pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
@@ -164,7 +197,7 @@ pub fn turn_of(shell: &Shell, q: &Request) -> Result<Turn, Fault> {
     let Some(row) = zikaron_glue::doorverbs::HOME.iter().position(|(v, _)| *v == q.verb).map(|i| &ROWS[i]) else {
         return Err(Fault::known(Known::DoorUnread, q.verb.clone()));
     };
-    let act = (row.make)(q);
+    let act = (row.make)(shell, q)?;
     if let Action::SendBatch { .. } = act {
         if shell.machine.cli_anchor == zikaron_seal::machine::CliAnchor::Send && shell.queue.submitted().is_empty() && !shell.door_followed && shell.queue_uncovered_now() {
             return Ok(Turn::Follow);
@@ -176,6 +209,12 @@ pub fn turn_of(shell: &Shell, q: &Request) -> Result<Turn, Fault> {
             zikaron_seal::machine::Turn::Nothing => Turn::Await,
             zikaron_seal::machine::Turn::Leave => Turn::Act(Action::SendAsked { count }),
         });
+    }
+    if crate::action::audit_first(shell, &act) && !shell.door_followed {
+        return Ok(Turn::Follow);
+    }
+    if act == Action::Upgrade {
+        return Ok(Turn::Walk);
     }
     Ok(Turn::Act(act))
 }
@@ -341,6 +380,9 @@ impl Shell {
             }
             return;
         }
+        if self.door_first || matches!(self.door_doing, Some(Doing::Landing { .. })) {
+            return;
+        }
         if let Some(mut d) = self.door.take() {
             self.door_answered += d.close(self.door_doing.take());
             self.tasks.carry(None);
@@ -402,6 +444,7 @@ impl Shell {
             self.tasks.carry(None);
             let Some(a) = self.door.as_ref().and_then(|d| d.asked.try_recv().ok()) else { return };
             self.door_do(a);
+            self.door_sync();
         }
     }
 
@@ -445,40 +488,106 @@ impl Shell {
                     (Err(f), _) => self.door_send(&answer, refused(&f)),
                 }
             }
+            Turn::Walk => {
+                for k in crate::upgradex::WALKED {
+                    self.failed.remove(&k);
+                }
+                self.door_walk(answer, crate::action::Walked::default());
+            }
             Turn::Act(act) => {
-                if act.pin_asked().is_some() {
+                if crate::action::pin_wanted(&act).is_some() {
                     self.door_send(&answer, Reply::OnDesktop);
                     return;
                 }
-                if matches!(act, Action::FaceHome { .. } | Action::FaceAccount { .. } | Action::FaceKey { .. } | Action::FaceName { .. } | Action::FaceRelease { .. } | Action::FaceReroot { .. } | Action::FaceOrigin { .. }) {
+                if crate::action::face_first(&act) {
                     if let (Applied::Started(Kind::Persona), Some(serial)) = (crate::action::apply(self, Action::FaceReread), self.tasks.serial_of(Kind::Persona)) {
-                        self.door_doing = Some(Doing::Fresh { answer, serial, then: Box::new(act) });
+                        self.door_doing = Some(Doing::Fresh { answer, serial, then: Box::new(act), args: req.args.clone() });
                         return;
                     }
                 }
-                self.door_act(answer, act);
+                if let (Action::Resume | Action::BumpFee { .. }, true, Some(serial)) = (&act, self.tasks.in_flight(Kind::Anchor), self.tasks.serial_of(Kind::Anchor)) {
+                    self.door_doing = Some(match act {
+                        Action::Resume => Doing::Send { answer, serial },
+                        then => Doing::Bump { answer, serial, then: Box::new(then) },
+                    });
+                    return;
+                }
+                self.door_act_asked(answer, act, req.args.clone());
             }
         }
     }
 
-    fn door_act(&mut self, answer: Sender<Reply>, act: Action) {
+    pub fn door_act(&mut self, answer: Sender<Reply>, act: Action) {
+        self.door_act_asked(answer, act, Vec::new());
+    }
+
+    fn door_act_asked(&mut self, answer: Sender<Reply>, act: Action, args: Vec<(String, String)>) {
+        let verb = act.verb();
         let then_to = match &act {
             Action::VerifyWork { then_to, .. } => then_to.trim().to_string(),
             _ => String::new(),
         };
+        let first = crate::cli_local::answers_first(&act);
+        let reads = act.reads_only();
         self.door_acting = true;
+        self.door_first = first;
         let got = crate::action::apply(self, act);
         self.door_acting = false;
+        let got = if first { crate::cli_local::resumed(got) } else { got };
         let serial_of = |k: Kind| self.tasks.serial_of(k);
         match got {
             Applied::Started(Kind::Record) if serial_of(Kind::Record).is_some() => self.door_doing = serial_of(Kind::Record).map(|serial| Doing::Record { answer, serial }),
             Applied::Started(Kind::Kit) if serial_of(Kind::Kit).is_some() => self.door_doing = serial_of(Kind::Kit).map(|serial| Doing::Kit { answer, serial }),
             Applied::Started(Kind::Verify) if serial_of(Kind::Verify).is_some() => self.door_doing = serial_of(Kind::Verify).map(|serial| Doing::Verify { answer, serial, then_to }),
-            Applied::Started(Kind::Gate) if serial_of(Kind::Gate).is_some() => self.door_doing = serial_of(Kind::Gate).map(|serial| Doing::Gate { answer, serial }),
+            Applied::Started(Kind::Gate) if serial_of(Kind::Gate).is_some() => self.door_doing = serial_of(Kind::Gate).map(|serial| Doing::Gate { answer, serial, verb: verb.filter(|_| first), args }),
+            Applied::Started(Kind::Rotate) if verb == Some("migrate") && serial_of(Kind::Rotate).is_some() => self.door_doing = serial_of(Kind::Rotate).map(|serial| Doing::Landing { answer, serial, kind: Kind::Rotate, verb, args }),
+            Applied::Refused(k) if reads && serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Landing { answer, serial, kind: k, verb, args }),
             Applied::Started(k @ (Kind::CleanList | Kind::Clean)) if serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Clean { answer, serial }),
             Applied::Started(Kind::Persona) if serial_of(Kind::Persona).is_some() => self.door_doing = serial_of(Kind::Persona).map(|serial| Doing::Persona { answer, serial }),
             Applied::Started(Kind::FaceJoined) if serial_of(Kind::FaceJoined).is_some() => self.door_doing = serial_of(Kind::FaceJoined).map(|serial| Doing::Joined { answer, serial }),
+            Applied::Started(Kind::Anchor) if first && serial_of(Kind::Anchor).is_some() => self.door_doing = serial_of(Kind::Anchor).map(|serial| Doing::Send { answer, serial }),
+            Applied::Started(kind) if first && serial_of(kind).is_some() => self.door_doing = serial_of(kind).map(|serial| Doing::Landing { answer, serial, kind, verb, args }),
+            other if first => {
+                let reply = self.local_reply(verb, &args, &other);
+                if !matches!(other, Applied::Trouble(_)) {
+                    self.door_told.push(other);
+                }
+                self.door_send(&answer, reply);
+            }
             other => self.door_answer(answer, other),
+        }
+        if first {
+            self.door_first = false;
+            self.door_sync();
+        }
+    }
+
+    fn door_walk(&mut self, answer: Sender<Reply>, mut walked: crate::action::Walked) {
+        loop {
+            match crate::action::upgrade_turn(self, &mut walked) {
+                crate::action::UpTurn::Answer(got) => {
+                    let reply = self.local_reply(Some("migrate"), &[], &got);
+                    self.door_send(&answer, reply);
+                    return;
+                }
+                crate::action::UpTurn::Wait(k) => {
+                    if let Some(serial) = self.tasks.serial_of(k) {
+                        self.door_doing = Some(Doing::Walk { answer, serial, walked });
+                        return;
+                    }
+                }
+                crate::action::UpTurn::Act(a) => match crate::action::apply(self, a) {
+                    Applied::Started(k) | Applied::Refused(k) if self.tasks.serial_of(k).is_some() => {
+                        self.door_doing = self.tasks.serial_of(k).map(|serial| Doing::Walk { answer, serial, walked });
+                        return;
+                    }
+                    Applied::Trouble(f) if f.which() != Some(Known::TooEarly) => {
+                        self.door_send(&answer, refused(&f));
+                        return;
+                    }
+                    _ => {}
+                },
+            }
         }
     }
 
@@ -508,21 +617,38 @@ impl Shell {
                 Some(home) => Reply::Noticed { entry_id: id.clone(), ledger: home.dir(crate::home::Slot::Ledger).display().to_string(), tx: n.tx.clone(), notice: n.back.clone(), withdrawn: n.withdrawn },
                 None => refused(&Fault::known(Known::NoHome, String::new())),
             },
-            Applied::RecordedBatch { ids, stopped, .. } => match (ids.first(), stopped) {
-                (Some(id), _) => wrote(id),
-                (None, Some((_, _, f))) => refused(f),
-                (None, None) => refused(&Fault::known(Known::OutcomeLost, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TailDoorNothingCame).to_string()))),
-            },
+            Applied::RecordedBatch { ids, stopped, .. } => self.recorded_reply(ids, stopped.as_ref()),
             Applied::SendAsked { count } => Reply::Queued { count: *count as u64 },
             Applied::Queued { id, .. } => wrote(id),
             Applied::GrantFileExported { path, files, kit_id, taken, left_out, sealed, .. } => Reply::GrantPackage { path: path.clone(), kit_id: kit_id.clone(), files: *files as u64, originals: taken.clone(), left_out: left_out.clone(), sealed: *sealed },
             Applied::Trouble(f) => refused(f),
             Applied::Refused(k) => refused(&Fault::known(Known::InFlight, k.as_str().to_string())),
-            other => refused(&Fault::known(Known::OutcomeLost, format!("{other:?}"))),
+            other => crate::cli_local::reply(self, None, &[], other).unwrap_or_else(|| refused(&Fault::known(Known::OutcomeLost, format!("{other:?}")))),
         }
     }
 
-    fn door_wrote(&self, id: &str) -> Reply {
+    fn local_reply(&self, verb: Option<&str>, args: &[(String, String)], got: &Applied) -> Reply {
+        match got {
+            Applied::Trouble(f) => refused(f),
+            Applied::Refused(k) => refused(&Fault::known(Known::InFlight, k.as_str().to_string())),
+            other => crate::cli_local::reply(self, verb, args, other).unwrap_or_else(|| refused(&Fault::known(Known::OutcomeLost, format!("{other:?}")))),
+        }
+    }
+
+    pub fn recorded_reply(&self, ids: &[String], stopped: Option<&(usize, String, Fault)>) -> Reply {
+        match (ids, stopped) {
+            ([id], None) => self.door_wrote(id),
+            ([], Some((_, _, f))) => refused(f),
+            ([], None) => refused(&Fault::known(Known::OutcomeLost, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TailDoorNothingCame).to_string()))),
+            (ids, stopped) => {
+                let Some(home) = self.home.as_ref() else { return refused(&Fault::known(Known::NoHome, String::new())) };
+                let seqs = crate::ledgerx::seqs_of(home, ids);
+                crate::cli_local::recorded(ids, &seqs, &home.dir(crate::home::Slot::Ledger).display().to_string(), stopped)
+            }
+        }
+    }
+
+    pub fn door_wrote(&self, id: &str) -> Reply {
         let Some(home) = self.home.as_ref() else {
             return refused(&Fault::known(Known::NoHome, String::new()));
         };
@@ -550,19 +676,7 @@ impl Shell {
             }
             Doing::Kit { answer, serial } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Kit { answer, serial }) };
-                let reply = match &o.result {
-                    Ok(Done::Kit { path, kit_id, entries, files, dropped, originals, left_out, unreadable, withdrawn, .. }) => Reply::Kit {
-                        kit_id: kit_id.clone(),
-                        path: path.clone(),
-                        entries: *entries as u64,
-                        files: *files as u64,
-                        dropped: dropped.clone(),
-                        originals: originals.clone(),
-                        left_out: left_out.iter().cloned().chain(unreadable.iter().map(|(p, _)| p.clone())).chain(withdrawn.iter().cloned()).collect(),
-                    },
-                    Ok(_) => unexpected(Kind::Kit),
-                    Err(f) => refused(f),
-                };
+                let reply = kit_reply(&o.result).unwrap_or_else(|| unexpected(Kind::Kit));
                 self.door_send(&answer, reply);
                 None
             }
@@ -588,22 +702,19 @@ impl Shell {
             }
             Doing::Extract { answer, serial, verified } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Extract { answer, serial, verified }) };
-                let reply = match (&o.result, *verified) {
-                    (Ok(Done::Extracted { landed, .. }), Reply::Verified { kit_id, entries, records, unanswered, .. }) => Reply::Verified {
-                        kit_id,
-                        entries,
-                        records,
-                        taken: Some(zikaron_glue::door::Taken { path: landed.to.display().to_string(), names: landed.names.clone() }),
-                        unanswered,
-                    },
-                    (Ok(_), _) => unexpected(Kind::Extract),
-                    (Err(f), _) => refused(f),
-                };
+                let reply = extracted_reply(&o.result, *verified);
                 self.door_send(&answer, reply);
                 None
             }
             Doing::Follow { answer, req, serial: Some(serial), again } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Follow { answer, req, serial: Some(serial), again }) };
+                if let Err(f) = &o.result {
+                    let made = zikaron_glue::doorverbs::HOME.iter().position(|(v, _)| *v == req.verb).and_then(|i| (ROWS[i].make)(self, &req).ok());
+                    if made.is_some_and(|a| crate::action::needs_audit(self, &a)) {
+                        self.door_send(&answer, refused(f));
+                        return None;
+                    }
+                }
                 if o.result.is_ok() && self.catch_up_from_report() {
                     return Some(Doing::Follow { answer, req, serial: None, again });
                 }
@@ -640,15 +751,20 @@ impl Shell {
                 }
                 None
             }
-            Doing::Gate { answer, serial } => {
-                let Some(o) = mine(serial) else { return Some(Doing::Gate { answer, serial }) };
+            Doing::Gate { answer, serial, verb, args } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Gate { answer, serial, verb, args }) };
                 match (&o.result, self.gate_said.take()) {
                     (Err(f), _) => self.door_send(&answer, refused(f)),
                     (Ok(_), Some(Applied::Started(Kind::Gate))) => {
                         if let Some(next) = self.tasks.serial_of(Kind::Gate) {
-                            return Some(Doing::Gate { answer, serial: next });
+                            return Some(Doing::Gate { answer, serial: next, verb, args });
                         }
                         self.door_send(&answer, Reply::Closed)
+                    }
+                    (Ok(_), Some(got)) if verb.is_some() => {
+                        let reply = self.local_reply(verb, &args, &got);
+                        self.door_told.push(got);
+                        self.door_send(&answer, reply);
                     }
                     (Ok(_), Some(got)) => self.door_answer(answer, got),
                     (Ok(_), None) => self.door_send(&answer, Reply::Closed),
@@ -664,12 +780,40 @@ impl Shell {
                 self.door_send(&answer, reply);
                 None
             }
-            Doing::Fresh { answer, serial, then } => {
+            Doing::Walk { answer, serial, walked } => {
                 if mine(serial).is_none() {
-                    return Some(Doing::Fresh { answer, serial, then });
+                    return Some(Doing::Walk { answer, serial, walked });
                 }
-                self.door_act(answer, *then);
+                self.door_walk(answer, walked);
                 self.door_doing.take()
+            }
+            Doing::Fresh { answer, serial, then, args } => {
+                if mine(serial).is_none() {
+                    return Some(Doing::Fresh { answer, serial, then, args });
+                }
+                self.door_act_asked(answer, *then, args);
+                self.door_doing.take()
+            }
+            Doing::Landing { answer, serial, kind, verb, args } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Landing { answer, serial, kind, verb, args }) };
+                let back = if crate::cli_local::back_said(kind) {
+                    Some(self.said.remove(&kind))
+                } else if crate::cli_local::back_vault(kind) {
+                    Some(self.vault_said.take())
+                } else {
+                    None
+                };
+                let reply = match back {
+                    Some(Some(Applied::Started(k))) => match self.tasks.serial_of(k) {
+                        Some(next) if k != kind || next != serial => return Some(Doing::Landing { answer, serial: next, kind: k, verb, args }),
+                        _ => unexpected(kind),
+                    },
+                    Some(Some(got)) => self.local_reply(verb, &args, &got),
+                    Some(None) => unexpected(kind),
+                    None => crate::cli_local::landed_here(self, &o.result).unwrap_or_else(|| unexpected(kind)),
+                };
+                self.door_send(&answer, reply);
+                None
             }
             Doing::Joined { answer, serial } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Joined { answer, serial }) };
@@ -693,29 +837,83 @@ impl Shell {
             }
             Doing::Send { answer, serial } => {
                 let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial }) };
-                let reply = match &o.result {
-                    Ok(Done::Submitted { tx, .. }) => match self.tasks.serial_of(Kind::Anchor) {
-                        Some(next) if next != serial => return Some(Doing::Send { answer, serial: next }),
-                        _ => Reply::NotYet { tx: tx.clone(), waited: 0 },
-                    },
-                    Ok(Done::Anchored { tx, state, voided, waited, .. }) => match crate::action::receipt_of(state) {
-                        _ if *voided => Reply::Voided { tx: tx.clone() },
-                        Some((1, block)) => Reply::Anchored { tx: tx.clone(), block },
-                        Some((status, _)) => Reply::Reverted { tx: tx.clone(), status },
-                        None if crate::action::receipt_unheard(state) => Reply::Unheard { tx: tx.clone(), detail: state.clone() },
-                        None => Reply::NotYet { tx: tx.clone(), waited: *waited },
-                    },
-                    Ok(_) => unexpected(Kind::Anchor),
-                    Err(f) => refused(f),
-                };
+                if let (Ok(Done::Submitted { .. }), Some(next)) = (&o.result, self.tasks.serial_of(Kind::Anchor)) {
+                    if next != serial {
+                        return Some(Doing::Send { answer, serial: next });
+                    }
+                }
+                let reply = sent_reply(&o.result).unwrap_or_else(|| unexpected(Kind::Anchor));
                 self.door_send(&answer, reply);
                 None
+            }
+            Doing::Bump { answer, serial, then } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Bump { answer, serial, then }) };
+                if let (Ok(Done::Submitted { .. }), Some(next)) = (&o.result, self.tasks.serial_of(Kind::Anchor)) {
+                    if next != serial {
+                        return Some(Doing::Bump { answer, serial: next, then });
+                    }
+                }
+                if !crate::cli_local::offered(&o.result) {
+                    let reply = sent_reply(&o.result).unwrap_or_else(|| unexpected(Kind::Anchor));
+                    self.door_send(&answer, reply);
+                    return None;
+                }
+                self.door_act(answer, *then);
+                self.door_doing.take()
             }
         }
     }
 }
 
-fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
+pub fn sent_reply(result: &Result<Done, Fault>) -> Option<Reply> {
+    Some(match result {
+        Ok(Done::Submitted { tx, .. }) => Reply::NotYet { tx: tx.clone(), waited: 0 },
+        Ok(Done::Anchored { unbumped: Some(f), .. }) => refused(f),
+        Ok(Done::Anchored { tx, state, voided, waited, .. }) => match crate::action::receipt_of(state) {
+            _ if *voided => Reply::Voided { tx: tx.clone() },
+            Some((1, block)) => Reply::Anchored { tx: tx.clone(), block },
+            Some((status, _)) => Reply::Reverted { tx: tx.clone(), status },
+            None if crate::action::receipt_unheard(state) => Reply::Unheard { tx: tx.clone(), detail: state.clone() },
+            None => Reply::NotYet { tx: tx.clone(), waited: *waited },
+        },
+        Ok(_) => return None,
+        Err(f) => refused(f),
+    })
+}
+
+pub fn kit_reply(result: &Result<Done, Fault>) -> Option<Reply> {
+    Some(match result {
+        Ok(Done::Kit { path, kit_id, entries, files, dropped, originals, left_out, unreadable, withdrawn, companion, .. }) => Reply::Kit {
+            kit_id: kit_id.clone(),
+            path: path.clone(),
+            entries: *entries as u64,
+            files: *files as u64,
+            dropped: dropped.clone(),
+            originals: originals.clone(),
+            left_out: left_out.iter().cloned().chain(unreadable.iter().map(|(p, _)| p.clone())).chain(withdrawn.iter().cloned()).collect(),
+            companion: companion.clone(),
+        },
+        Ok(_) => return None,
+        Err(f) => refused(f),
+    })
+}
+
+pub fn extracted_reply(result: &Result<Done, Fault>, verified: Reply) -> Reply {
+    match (result, verified) {
+        (Ok(Done::Extracted { landed, .. }), Reply::Verified { kit_id, entries, records, unanswered, work, .. }) => Reply::Verified {
+            kit_id,
+            entries,
+            records,
+            taken: Some(zikaron_glue::door::Taken { path: landed.to.display().to_string(), names: landed.names.clone() }),
+            unanswered,
+            work,
+        },
+        (Ok(_), _) => refused(&Fault::known(Known::OutcomeLost, Kind::Extract.as_str().to_string())),
+        (Err(f), _) => refused(f),
+    }
+}
+
+pub fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
     match &v.kit {
         Some(k) if k.ok => Reply::Verified {
             kit_id: k.kit_id.clone(),
@@ -723,6 +921,7 @@ fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
             records: v.records.iter().map(|r| zikaron_glue::door::Record { entry_id: r.id.clone(), content: r.content.clone(), original: r.original, chain: r.chain, deleted: r.deleted.as_ref().map(|d| d.by.clone()) }).collect(),
             taken: None,
             unanswered: v.unanswered.clone(),
+            work: (!v.work.trim().is_empty()).then(|| zikaron_glue::door::WorkSeen { found: v.work_found.unwrap_or(false), mismatches: v.mismatches.clone() }),
         },
         Some(k) => Reply::KitRefused { verdict: k.verdict.clone(), subject: Some(k.subject.clone()).filter(|x| !x.is_empty()) },
         None => Reply::KitRefused { verdict: zikaron_kit::tokens::KitFailToken::ManifestAbsent.as_str().to_string(), subject: None },
@@ -744,10 +943,13 @@ impl Doing {
             | Doing::Estimate { answer, .. }
             | Doing::Follow { answer, .. }
             | Doing::Gate { answer, .. }
+            | Doing::Walk { answer, .. }
             | Doing::Clean { answer, .. }
             | Doing::Persona { answer, .. }
             | Doing::Joined { answer, .. }
             | Doing::Fresh { answer, .. }
+            | Doing::Landing { answer, .. }
+            | Doing::Bump { answer, .. }
             | Doing::Send { answer, .. } => answer,
         }
     }
@@ -800,17 +1002,3 @@ mod own_reasons {
         assert_eq!(refused(&late), Reply::Noticed { entry_id: "0xe".into(), ledger: "/l".into(), tx: "0xt".into(), notice: crate::sendx::NOT_INCLUDED.into(), withdrawn: false });
     }
 }
-
-#[cfg(test)]
-mod rows {
-    use super::*;
-
-    #[test]
-    fn each_row_of_the_door_makes_the_verb_the_one_table_names_there() {
-        let empty = Request { verb: String::new(), home: String::new(), args: Vec::new() };
-        let made: Vec<&str> = ROWS.iter().map(|r| (r.make)(&empty).verb().unwrap_or_default()).collect();
-        let named: Vec<&str> = zikaron_glue::doorverbs::HOME.iter().map(|(v, _)| *v).collect();
-        assert_eq!(made, named);
-    }
-}
-

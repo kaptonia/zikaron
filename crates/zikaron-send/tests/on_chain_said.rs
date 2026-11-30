@@ -45,7 +45,7 @@ fn refusing_node(error: &'static str) -> u16 {
 }
 
 fn ask(url: &NodeAddr) -> zikaron_send::Trouble {
-    zikaron_send::batch::on_chain(std::slice::from_ref(url), 1, &[0x11; 20], &[0x22; 20], &[[0xaa; 32]], 0, &[]).expect_err("no node can say")
+    zikaron_send::batch::on_chain(std::slice::from_ref(url), 1, &[0x11; 20], zikaron_anchor::revoke::Sites::table(1), &[0x22; 20], &[[0xaa; 32]], 0, &[]).expect_err("no node can say")
 }
 
 #[test]

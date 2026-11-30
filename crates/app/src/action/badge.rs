@@ -13,7 +13,7 @@ pub(super) fn export_badge(shell: &mut Shell, grant: &str, out: &str) -> Result<
     let out = crate::home::landing(out)?;
     let (cards, reviewed_at) = shell.cards.clone().unwrap_or_default();
     let eps = shell.endpoints.clone();
-    let chain_id = shell.settings.chain_id;
+    let chain_id = shell.settings.chain_id();
     let ask = crate::exitgate::ask_of(shell)?;
     shell.badge = None;
     Ok(shell.tasks.spawn(Kind::Badge, move || {

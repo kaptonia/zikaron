@@ -44,6 +44,8 @@ export CARGO_ENCODED_RUSTFLAGS
 cargo build --release --locked -p app -p zikaron-cli
 # The built binaries carry no path of this machine (`zikaron-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$TARGET_DIR/release/app" "$TARGET_DIR/release/zikaron"
+# Each binary needs only the libraries its closed table names (`zikaron-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$TARGET_DIR/release/app" "$TARGET_DIR/release/zikaron"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

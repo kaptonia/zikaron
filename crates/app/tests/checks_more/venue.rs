@@ -47,10 +47,8 @@ pub(super) fn in_venue(shell: &mut app::shell::Shell, n: &Node) {
     let row = zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == CHAIN).expect("the chain's row");
     let spec = format!("{CHAIN}={}", n.url);
     let set = |s: &mut app::settings::Settings| {
-        s.chain_id = Some(CHAIN);
-        s.registry = app::key::Address::parse(row.registry);
-        s.from_block = row.from_block;
-        s.endpoints = vec![spec.clone()];
+        super::write_on(s, CHAIN, app::key::Address::parse(row.registry));
+        s.put_write_specs(CHAIN, app::key::Address::parse(row.registry).expect("the row's registry"), row.from_block, std::slice::from_ref(&spec));
     };
     if shell.commit_settings(&set).is_err() {
         set(&mut shell.settings);

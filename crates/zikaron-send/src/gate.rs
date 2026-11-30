@@ -20,6 +20,13 @@ pub trait Held: Facts {
     fn pile(&self) -> Result<Vec<Vec<u8>>, Self::Fail>;
     fn behind(&self, lacks: &[String]) -> Self::Fail;
     fn unread(&self, f: Self::Fail) -> Self::Fail;
+    fn unread_on(&self, chains: &[u64], f: Self::Fail) -> Self::Fail {
+        let _ = chains;
+        self.unread(f)
+    }
+    fn placed(&self) -> Vec<Placed> {
+        Vec::new()
+    }
 }
 
 impl<E: End + Facts> Held for E {
@@ -33,6 +40,28 @@ impl<E: End + Facts> Held for E {
     fn unread(&self, f: E::Fail) -> E::Fail {
         End::unread(self, f)
     }
+    fn unread_on(&self, chains: &[u64], f: E::Fail) -> E::Fail {
+        End::unread_on(self, chains, f)
+    }
+    fn placed(&self) -> Vec<Placed> {
+        End::read_queue(self).map(|q| placed_in(&q)).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Placed {
+    pub id: String,
+    pub chain: u64,
+    pub sent: bool,
+}
+
+pub fn placed_in(q: &zikaron_seal::queue::Queue) -> Vec<Placed> {
+    let mut out: Vec<Placed> = q.items.iter().map(|i| Placed { id: bare(&i.id), chain: i.step.awaited().map_or(i.chain, |(_, c)| c), sent: i.step.in_flight() }).collect();
+    out.extend(q.anchored.iter().map(|(id, c)| Placed { id: bare(id), chain: *c, sent: true }));
+    out.extend(q.blocks.iter().map(|b| Placed { id: bare(&b.id), chain: b.chain, sent: true }));
+    out.sort();
+    out.dedup();
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +77,7 @@ pub struct Lane {
     pub registry: [u8; 20],
     pub from_block: u64,
     pub eps: Vec<Endpoint>,
+    pub sites: zikaron_anchor::revoke::Sites,
 }
 
 impl Ask {
@@ -61,17 +91,17 @@ impl Ask {
 }
 
 pub fn ask(root: PathBuf, ground: &zikaron_seal::ground::Ground, eps: &[Endpoint], own: Option<String>) -> Result<Ask, Trouble> {
-    let chain = ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
-    let registry = ground.registry.ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
+    let chain = ground.chain_id().ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+    let registry = ground.registry().ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
     let of = |c: u64| -> Vec<Endpoint> { eps.iter().filter(|e| e.chain == c).cloned().collect() };
-    let first = Lane { chain, registry, from_block: ground.from_block, eps: of(chain) };
+    let first = Lane { chain, registry, from_block: ground.from_block(), eps: of(chain), sites: crate::sites::of(ground, chain) };
     if first.eps.is_empty() {
         return Err(Trouble::text(Code::NoEndpoint, chain.to_string()));
     }
     let mut lanes = vec![first];
     for c in ground.other_chains() {
         if let Some((registry, from_block)) = ground.window_of(c) {
-            lanes.push(Lane { chain: c, registry, from_block, eps: of(c) });
+            lanes.push(Lane { chain: c, registry, from_block, eps: of(c), sites: crate::sites::of(ground, c) });
         }
     }
     Ok(Ask { root, lanes, own })
@@ -85,6 +115,8 @@ pub struct Reading {
     pub verified: Vec<String>,
     pub missing: Vec<String>,
     pub unread: Vec<Why>,
+    pub unread_codes: Vec<Code>,
+    pub on_unread: Vec<String>,
 }
 
 fn bare(s: &str) -> String {
@@ -99,8 +131,20 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
     let moved_to = moved_to(ask, &pile);
     let senders = lineage(&pile, ask.own.as_deref(), moved_to.as_deref());
     let (mut anchors, mut chains, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, lane) in ask.lanes.iter().enumerate() {
-        match read_lane(lane, &senders, end) {
+    let mut unread_chains: Vec<u64> = Vec::new();
+    let mut unread_codes: Vec<Code> = Vec::new();
+    let collected = std::sync::Arc::new(crate::Collected::of(end));
+    let each: Vec<zikaron_anchor::endpoints::Each<Lane>> = ask.lanes.iter().map(|l| zikaron_anchor::endpoints::Each::new(l.chain, l.clone(), None)).collect();
+    let (facts, given) = (collected.clone(), senders.clone());
+    let got = zikaron_anchor::endpoints::each_chain(each, move |_, lane: Lane| read_lane(&lane, &given, &*facts), |_, _| {});
+    collected.replay(end);
+    for (i, (chain, got)) in got.into_iter().enumerate() {
+        let got = match got {
+            zikaron_anchor::endpoints::Got::Read(f) => Ok(f),
+            zikaron_anchor::endpoints::Got::Failed(t) => Err(t),
+            zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => Err(Trouble::text(Code::Unreachable, chain.to_string())),
+        };
+        match got {
             Ok(fragment) => {
                 for (into, member) in [(&mut anchors, fragment.member("anchors")), (&mut chains, fragment.member("basis").and_then(|b| b.member("chains")))] {
                     if let Some(zikaron::json::Value::Arr(xs)) = member {
@@ -108,13 +152,18 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
                     }
                 }
             }
-            Err(t) if i == 0 || t.code == Code::AuditInput => return Err(t.into()),
-            Err(t) => unread.push(Why::AtChain { chain: lane.chain, why: Box::new(Why::Each(vec![Why::Text(t.code.as_str().to_string()), t.why])) }),
+            Err(t) if t.code == Code::AuditInput => return Err(t.into()),
+            Err(t) if i == 0 => return Err(end.unread_on(&[chain], t.into())),
+            Err(t) => {
+                unread_chains.push(chain);
+                unread_codes.push(t.code);
+                unread.push(Why::AtChain { chain, why: Box::new(Why::Each(vec![Why::Text(t.code.as_str().to_string()), t.why])) });
+            }
         }
     }
     let fragment = zikaron::json::Value::Obj(vec![
         ("anchors".to_string(), zikaron::json::Value::Arr(anchors)),
-        ("basis".to_string(), zikaron::json::Value::Obj(vec![("chains".to_string(), zikaron::json::Value::Arr(chains))])),
+        ("basis".to_string(), zikaron_anchor::scan::basis_of_chains(chains)),
     ]);
     let mut on_chain: Vec<(u64, String)> = match fragment.member("anchors") {
         Some(zikaron::json::Value::Arr(a)) => a
@@ -134,7 +183,23 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
     let mut owners: Vec<&str> = ask.own.as_deref().into_iter().collect();
     owners.extend(moved_to.as_deref());
     let missing = missing_of(&pile, &fragment, &owners, &anchored, &verified);
-    Ok(Reading { senders, anchored, on_chain, verified, missing, unread })
+    let unanchored: Vec<String> = verified.iter().filter(|h| anchored.binary_search(h).is_err()).cloned().collect();
+    let on_unread = on_unread_of(&unanchored, &unread_chains, &end.placed());
+    Ok(Reading { senders, anchored, on_chain, verified, missing, unread, unread_codes, on_unread })
+}
+
+pub fn on_unread_of(unanchored: &[String], unread: &[u64], placed: &[Placed]) -> Vec<String> {
+    if unread.is_empty() {
+        return Vec::new();
+    }
+    unanchored
+        .iter()
+        .filter(|id| {
+            let at: Vec<&Placed> = placed.iter().filter(|p| p.id == bare(id)).collect();
+            at.is_empty() || at.iter().any(|p| p.sent && (p.chain == 0 || unread.contains(&p.chain)))
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn lineage(pile: &[Vec<u8>], own: Option<&str>, moved_to: Option<&str>) -> Vec<String> {
@@ -153,11 +218,20 @@ pub fn lineage_bytes(lineage: &[String]) -> Vec<[u8; 20]> {
 
 fn book_office(own: Option<&str>, lanes: &[Lane]) -> Option<String> {
     let own: [u8; 20] = zikaron::hexfmt::decode(&format!("0x{}", bare(own?)))?.try_into().ok()?;
-    lanes.iter().find_map(|l| {
-        crate::book::ahead(&l.eps, l.chain, &[(zikaron_anchor::book::Call::Current, own)], &|_| Vec::new());
-        let crate::book::State::At(at) = crate::book::state(&l.eps, l.chain).ok()? else { return None };
-        let k = crate::book::address(&l.eps, l.chain, &at, zikaron_anchor::book::Call::Current, &own).ok()?;
-        (k != own).then(|| zikaron::hexfmt::encode(&k))
+    let each: Vec<zikaron_anchor::endpoints::Each<Lane>> = lanes.iter().map(|l| zikaron_anchor::endpoints::Each::new(l.chain, l.clone(), Some(zikaron_anchor::patience::within(3)))).collect();
+    let read = zikaron_anchor::endpoints::each_chain(
+        each,
+        move |_, l: Lane| -> Result<Option<String>, ()> {
+            crate::book::ahead(&l.eps, l.chain, l.sites.book, &[(zikaron_anchor::book::Call::Current, own)], &|_| Vec::new());
+            let Ok(crate::book::State::At(at)) = crate::book::state(&l.eps, l.chain, l.sites.book) else { return Ok(None) };
+            let Ok(k) = crate::book::address(&l.eps, l.chain, &at, zikaron_anchor::book::Call::Current, &own) else { return Ok(None) };
+            Ok((k != own).then(|| zikaron::hexfmt::encode(&k)))
+        },
+        |_, _| {},
+    );
+    read.into_iter().find_map(|(_, got)| match got {
+        zikaron_anchor::endpoints::Got::Read(k) => k,
+        _ => None,
     })
 }
 
@@ -171,7 +245,7 @@ fn read_lane(lane: &Lane, senders: &[String], facts: &dyn Facts) -> Result<zikar
     }
     let (eps, left) = crate::batch::serving_eps(&lane.eps, lane.chain)?;
     let (head, _) = crate::node::head_block(&eps, lane.chain).map_err(|t| crate::batch::with_left(t, &left))?;
-    let registries: Vec<String> = zikaron_anchor::revoke::registries(lane.chain, &[lane.registry]).iter().map(|r| zikaron::hexfmt::encode(r)).collect();
+    let registries: Vec<String> = lane.sites.registries(&[lane.registry]).iter().map(|r| zikaron::hexfmt::encode(r)).collect();
     let window = zikaron_glue::basis::Window { chain: lane.chain, registries: &registries, from_block: lane.from_block, to_block: head.max(lane.from_block), senders };
     let basis = zikaron::json::canon_bytes(&zikaron_glue::basis::basis_of(&window));
     match crate::agree::scan(&eps, &basis, facts).map_err(|t| crate::batch::with_left(t, &left))? {
@@ -216,10 +290,35 @@ impl Pass {
     }
 }
 
-pub fn pass<H: Held>(ask: &Ask, end: &H) -> Result<Pass, H::Fail> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Touches {
+    All,
+    Only(Vec<String>),
+    None,
+}
+
+impl Touches {
+    pub fn held<'a>(&self, on_unread: &'a [String]) -> Vec<&'a String> {
+        match self {
+            Touches::All => on_unread.iter().collect(),
+            Touches::Only(ids) => on_unread.iter().filter(|h| ids.iter().any(|i| bare(i) == bare(h))).collect(),
+            Touches::None => Vec::new(),
+        }
+    }
+}
+
+pub fn pass<H: Held>(ask: &Ask, end: &H, touches: &Touches) -> Result<Pass, H::Fail> {
     let r = read(ask, end).map_err(|f| end.unread(f))?;
     if !r.missing.is_empty() {
         return Err(end.behind(&r.missing));
+    }
+    if !touches.held(&r.on_unread).is_empty() {
+        let chains: Vec<u64> = r.unread.iter().filter_map(|w| match w {
+            Why::AtChain { chain, .. } => Some(*chain),
+            _ => None,
+        }).collect();
+        let code = r.unread_codes.first().copied().unwrap_or(Code::Unreachable);
+        return Err(end.unread_on(&chains, Trouble::new(code, Why::Each(r.unread.clone())).into()));
     }
     Ok(Pass { reading: r, root: ask.root.clone() })
 }

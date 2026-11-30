@@ -58,7 +58,6 @@ impl Win {
         let v = self.shell.verified.clone().filter(|_| for_this);
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Verify);
         let mut go = false;
-        let mut add_network: Option<crate::kitsindex::AnchoredOn> = None;
         if !busy && std::mem::take(&mut self.ux.u4.verify_again) {
             go = true;
         }
@@ -79,7 +78,7 @@ impl Win {
                 let _ = f.fold(ui, "verify-more", t(Key::U3MoreOptions), &summary, |ui, f| {
                     f.panel(ui, |ui| {
                         fields::stack(ui, |ui, st| {
-                            let bad = crate::fetchx::is_address(&self.typed.vf_path).then(|| crate::fetchx::base_of(&self.typed.vf_path).err()).flatten();
+                            let bad = zikaron_glue::doorverbs::is_address(&self.typed.vf_path).then(|| crate::fetchx::base_of(&self.typed.vf_path).err()).flatten();
                             let said = bad.as_ref().map(|f| (f.human(), true));
                             let look = fields::Look { mono: true, bad: bad.is_some(), ..Default::default() };
                             st.field(ui, t(Key::RecordContent), None, said, |ui, w| fields::line(ui, &mut self.typed.vf_path, t(Key::BytesWhereHint), w, look));
@@ -134,6 +133,7 @@ impl Win {
             let local = matches!(x.source, crate::verifyx::Source::Kit(_) | crate::verifyx::Source::File(_) | crate::verifyx::Source::Addressed(_));
             let take_why = extract_why(&x.takes);
             let mut take = false;
+            let mut add_net: Option<crate::kitsindex::AnchoredOn> = None;
             stagger(ui, 3, |ui| {
                 card::form(ui, |ui, f| {
                     let pressed = f.summary(ui, glyph, tint, &title, None, &fetched, |ui| {
@@ -195,9 +195,8 @@ impl Win {
                         f.note(ui, t(Key::U4MismatchNext));
                     }
                     if let Some(at) = &x.not_added {
-                        let said = format!("{} \u{b7} {}", t(Key::VerifyAuthorSays), t(Key::VerifyAddNetwork));
-                        if f.act(ui, &self.chain_label(at.chain_id), &said, key::Key::new(t(Key::ReadNetAdd), Role::Secondary)).clicked() {
-                            add_network = Some(at.clone());
+                        if f.act(ui, &self.chain_label(at.chain_id), t(Key::VerifyAuthorSays), key::Key::new(t(Key::ReadNetAdd), Role::Secondary).enabled(!self.own_chain_fixed())).clicked() {
+                            add_net = Some(at.clone());
                         }
                     }
                     for m in &x.missed {
@@ -205,6 +204,10 @@ impl Win {
                     }
                 });
             });
+            if let Some(at) = add_net {
+                let cells = self.own_chain_said_by(&at.chain_id.to_string(), &at.registry, &at.from_block.to_string());
+                self.chain_sheet_open(Some(cells));
+            }
             if take {
                 self.extract_open();
             }
@@ -285,7 +288,7 @@ impl Win {
             let mut chains: Vec<String> = firsts.iter().map(|(_, f, _)| f.chain_id.to_string()).collect();
             chains.dedup();
             let contracts = |revocation: bool| -> Vec<String> {
-                let mut at: Vec<String> = firsts.iter().filter_map(|(_, f, _)| f.registry.clone().filter(|r| crate::auditx::revocation_contract(f.chain_id, r) == revocation)).collect();
+                let mut at: Vec<String> = firsts.iter().filter_map(|(_, f, _)| f.registry.clone().filter(|r| crate::auditx::revocation_contract(&self.shell.settings.sites(f.chain_id), r) == revocation)).collect();
                 at.sort();
                 at.dedup();
                 at
@@ -321,9 +324,6 @@ impl Win {
             }
             stagger(ui, 5, |ui| details_card(ui, "verify-evidence", &rows));
         }
-        if let Some(at) = add_network {
-            self.add_stated_network(&at, now);
-        }
         if go {
             if busy {
                 self.ux.u4.verify_again = true;
@@ -351,7 +351,7 @@ fn source_key(s: &crate::verifyx::Source) -> Key {
 
 impl Win {
     pub(super) fn chain_label(&self, chain: u64) -> String {
-        let typed = self.shell.read_nets.as_ref().and_then(|ns| ns.iter().find(|n| n.chain_id == chain).and_then(|n| n.name.clone()));
+        let typed = self.shell.settings.chain(chain).and_then(|c| c.name.clone());
         crate::readnets::chain_name(chain, typed.as_deref())
     }
 }

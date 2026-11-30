@@ -104,7 +104,7 @@ impl Win {
             Route::Kit => self.kit_page(ui, now),
             Route::NewGrant => self.grant_form_page(ui, now),
             Route::Grant(id) | Route::Entry(id) => self.entry_detail(ui, id, now),
-            Route::Other(seq) => self.other_entry(ui, *seq, now),
+            Route::Other(id) => self.other_entry(ui, id, now),
             Route::Held(id) => self.held_detail(ui, id, now),
             Route::Relicense => self.relicense_page(ui, now),
         }
@@ -131,7 +131,7 @@ impl Win {
             Route::Work(id) => rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|x| human_summary(x, chain_now)).unwrap_or_default(),
             Route::Pending(id) | Route::Entry(id) => entry_title(id).unwrap_or_default(),
             Route::Grant(id) => rows.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| format!("#{} \u{b7} {}", r.seq, t(Key::KindGrant))).unwrap_or_default(),
-            Route::Other(seq) => self.other_title(*seq),
+            Route::Other(id) => self.other_title(id),
             Route::Held(id) => self.held_title(id),
             Route::Kit => t(Key::U3UseForKit).to_string(),
             Route::NewGrant => t(Key::V2NewGrant).to_string(),

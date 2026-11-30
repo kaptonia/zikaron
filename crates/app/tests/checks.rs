@@ -686,12 +686,12 @@ fn nothing_inside_the_home_records_where_the_home_is() {
     let h = app::home::Home::open_or_create(&dir).expect("建家");
     let mut s = app::settings::Settings::default();
     s.cap_bytes = 4321;
-    s.registry = app::key::Address::parse("0x4444444444444444444444444444444444444444");
+    crate::write_on(&mut s, 31337, app::key::Address::parse("0x4444444444444444444444444444444444444444"));
     s.mirror = Some(app::settings::MirrorRecord {
         path: "/somewhere/the/user/picked".into(),
         at: 1_700_000_000,
     });
-    s.endpoints = vec!["31337=http://127.0.0.1:8545".to_string()];
+    crate::nodes_on(&mut s, vec!["31337=http://127.0.0.1:8545".to_string()]);
     s.book = vec!["0x1111111111111111111111111111111111111111".to_string()];
     s.write(&h).expect("写设置");
     let at = h.dir(app::home::Slot::Settings).join(app::settings::FILE);
@@ -753,6 +753,7 @@ fn no_point_on_the_checklist_asks_about_a_directory_the_product_never_makes() {
             .unwrap_or_else(|| panic!("没有 {name}"))
             .split("\n    fn ")
             .next()
+            .and_then(|b| b.split("\n    pub(super) fn ").next())
             .expect("函数体");
         for w in ["join(", "is_dir", "is_file", "exists(", "read_dir", "std::fs::"] {
             assert!(!body.contains(w), "{name} 里有 {w}:这两处一处盘也不许碰");
@@ -801,7 +802,7 @@ fn every_legal_action_names_a_verb() {
         Action::SelfCheck,
         Action::Quit,
         Action::Genesis { statement: "s".into() },
-        Action::SwitchRole,
+        Action::SwitchRole { to: app::roles::Role::Grantee },
         Action::OpenHome { root: "x".into() },
         Action::MigrateHome { to: "x".into() },
         Action::SetCap { bytes: 1 },
@@ -891,9 +892,11 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
 fn the_shipped_binary_cannot_move_where_the_anchor_key_lives() {
     for (name, text) in shipped() {
         let code = code_only(&text);
-        assert!(
-            !code.contains("places::set"),
-            "{name} calls places::set: only test code may set the landing places"
+        let allowed = if name == "cli_port.rs" { 1 } else { 0 };
+        assert_eq!(
+            code.matches("places::set").count(),
+            allowed,
+            "{name} calls places::set: only test code and the command line's --data may set the landing places"
         );
         for gone in ["ZIKARON_KEY_ACCOUNT", "ZIKARON_MACHINE_DIR"] {
             assert!(!text.contains(gone), "{name} 里还留着环境变量 {gone}");
@@ -1166,7 +1169,7 @@ fn every_legal_action_and_each_action_with_a_verb_names_one() {
         Action::SelfCheck,
         Action::Measure,
         Action::Quit,
-        Action::SwitchRole,
+        Action::SwitchRole { to: app::roles::Role::Grantee },
         Action::OpenHome { root: String::new() },
         Action::MigrateHome { to: String::new() },
         Action::SetCap { bytes: 1 },
@@ -1190,7 +1193,6 @@ fn every_legal_action_and_each_action_with_a_verb_names_one() {
         Action::OpenEntry { id: String::new() },
         Action::Annotate { subject: String::new(), note_md: String::new() },
         Action::Audit,
-        Action::SetBasis { chain: String::new(), registry: String::new(), from_block: String::new() },
         Action::SetAuditEvery { secs: 1 },
         Action::TakeContent { source: Source::File, path: String::new() },
         Action::RecordWork { note_md: String::new(), files: Vec::new(), for_: None },
@@ -1210,7 +1212,7 @@ fn every_legal_action_and_each_action_with_a_verb_names_one() {
             form: "folder".into(),
             recipient: String::new(),
             recipient_key: String::new(),
-            originals: "none".into(), companion: true
+            originals: "none".into(), companion: true, since: String::new(), until: String::new(), leave_out: Vec::new(),
         },
         Action::DraftGrant {
             draft: Box::new(app::grantx::Draft::default()),
@@ -1439,6 +1441,7 @@ fn the_double_sale_gate_needs_all_three() {
     use app::grantx::{conflicts, overlaps, Row};
     let row = |exclusive: bool, window: Option<(u64, u64)>| Row {
         id: format!("0x{}", "11".repeat(32)),
+        law: zikaron_glue::book::Law::Two,
         seq: 1,
         grantee: format!("0x{}", "22".repeat(20)),
         work: format!("0x{}", "33".repeat(32)),
@@ -1497,6 +1500,7 @@ fn a_withdrawal_names_a_grant_this_ledger_published() {
 
     let row = app::grantx::Row {
         id: g.clone(),
+        law: zikaron_glue::book::Law::Two,
         seq: 1,
         grantee: format!("0x{}", "22".repeat(20)),
         work: format!("0x{}", "33".repeat(32)),
@@ -1679,10 +1683,10 @@ fn a_homes_settings_are_read_wide() {
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     let room = home.dir(app::home::Slot::Settings);
-    let later = b"{\"capBytes\":0,\"endpoints\":[\"1=https://a.example\",5],\"role\":\"Grantee\"}";
+    let later = b"{\"capBytes\":0,\"chainId\":1,\"endpoints\":[\"1=https://a.example\",5],\"registry\":\"0x1111111111111111111111111111111111111111\",\"role\":\"Grantee\"}";
     app::local::put(&room, app::settings::FILE, app::local::Doc::Settings, later).expect("落一份设置");
     let s = app::settings::Settings::read(&home).expect("读");
-    assert_eq!((s.role, s.cap_bytes, s.endpoints.clone()), (app::roles::Role::Author, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
+    assert_eq!((s.role, s.cap_bytes, s.endpoints()), (app::roles::Role::Author, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1720,7 +1724,7 @@ fn what_came_after_the_backup_is_behind_it() {
     };
     home(&mut shell, "a");
     let b = home(&mut shell, "b");
-    let net = app::readnets::cells("", "11155420", &format!("0x{}", "11".repeat(20)), "0", "https://read.example").expect("一行只读网络");
+    let net = app::readnets::Net { chain_id: 11155420, registry: app::key::Address([0x11; 20]), from_block: 0, nodes: vec!["https://read.example".into()], name: None, sites: zikaron_anchor::revoke::Sites::table(11155420) };
     app::readnets::write(&machine_dir, &[net.clone()]).expect("落只读网络表");
 
     let first = app::backup::export(&base.join("out"), "zikaron-backup-probe", 1_800_000_000).expect("备份");
@@ -1785,7 +1789,7 @@ fn a_backup_without_the_table_leaves_this_machines_table() {
     assert!(matches!(apply(&mut shell, Action::Genesis { statement: "a".into() }), Applied::Genesised { .. }));
     assert!(!app::readnets::path_in(&machine_dir).exists());
     let bare = app::backup::export(&base.join("out"), "zikaron-backup-probe", 1_800_000_200).expect("无表的备份");
-    let net = app::readnets::cells("", "11155420", &format!("0x{}", "11".repeat(20)), "0", "https://read.example").expect("一行只读网络");
+    let net = app::readnets::Net { chain_id: 11155420, registry: app::key::Address([0x11; 20]), from_block: 0, nodes: vec!["https://read.example".into()], name: None, sites: zikaron_anchor::revoke::Sites::table(11155420) };
     app::readnets::write(&machine_dir, &[net.clone()]).expect("备份之后落表");
     drop(shell);
     app::backup::restore(&bare.path, "zikaron-backup-probe", app::backup::From::Settings("27618394")).expect("恢复无表的备份");
@@ -1916,7 +1920,7 @@ fn test_pin() -> String {
 }
 
 fn net_of(nodes: Vec<String>) -> app::readnets::Net {
-    app::readnets::Net { chain_id: 31337, registry: app::key::Address([0x11; 20]), from_block: 0, nodes, name: None }
+    app::readnets::Net { chain_id: 31337, registry: app::key::Address([0x11; 20]), from_block: 0, nodes, name: None, sites: zikaron_anchor::revoke::Sites::table(31337) }
 }
 
 #[test]
@@ -1952,106 +1956,6 @@ fn the_registry_gate_counts_only_the_pinned_code_and_says_why_when_none_counts()
     let (reading, said) = read(Vec::new());
     assert_eq!((reading, said.map(|f| f.said().starts_with("UNREACHABLE"))), (Reading::Down, Some(true)), "no node at all");
     assert_eq!(app::widex::gate(&net_of(vec![pinned.clone()])), Reading::Fingerprint, "the product's own pin: 0x60 is not the pinned build");
-}
-
-#[test]
-fn the_main_networks_registry_is_checked_when_saved_and_written_only_when_pinned() {
-    vault_open();
-    use app::action::{apply, Action, Applied};
-    let dir = std::env::temp_dir().join(format!("zk-test-basis-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let ctx = zikaron_ui::egui::Context::default();
-    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
-    let home = app::home::Home::open_or_create(&dir).expect("建家");
-    shell.lock = Some(app::lock::take(&home).expect("取锁"));
-    shell.home = Some(home);
-    let reg = format!("0x{}", "11".repeat(20));
-    let basis = |chain: &str, registry: &str, from: &str| Action::SetBasis { chain: chain.into(), registry: registry.into(), from_block: from.into() };
-    let settled = |shell: &mut app::shell::Shell| {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while shell.tasks.in_flight(app::task::Kind::Basis) && std::time::Instant::now() < until {
-            shell.drain();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        shell.drain();
-    };
-    for (a, k) in [(basis("x", &reg, "0"), "SETTINGS_SHAPE"), (basis("31337", "0x12", "0"), "ADDRESS_SHAPE"), (basis("31337", &reg, "-1"), "SETTINGS_SHAPE")] {
-        match apply(&mut shell, a) {
-            Applied::Trouble(f) => assert!(f.said().starts_with(k), "{k}: {}", f.said()),
-            other => panic!("{k}: {other:?}"),
-        }
-    }
-    assert_eq!(shell.settings.chain_id, None);
-    let other = rpc_node(|m| Some(match m { "eth_chainId" => "\"0x7a69\"".into(), "eth_getCode" => "\"0x60\"".into(), _ => "null".into() }));
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("31337={other}") }), Applied::Endpoints(_)));
-    assert!(matches!(apply(&mut shell, basis("31337", &reg, "0")), Applied::Started(app::task::Kind::Basis)));
-    settled(&mut shell);
-    assert_eq!(shell.basis_read.map(|(_, _, r)| r), Some(Some(app::widex::Reading::Fingerprint)));
-    assert_eq!(shell.settings.chain_id, None, "a mismatch is not written");
-    let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind"); format!("http://{}", l.local_addr().expect("addr")) };
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("31337={dead}") }), Applied::Endpoints(_)));
-    let before = shell.faults.len();
-    assert!(matches!(apply(&mut shell, basis("31337", &reg, "0")), Applied::Started(app::task::Kind::Basis)));
-    settled(&mut shell);
-    assert_eq!(shell.basis_read.map(|(_, _, r)| r), Some(Some(app::widex::Reading::Down)));
-    assert!(shell.faults[before..].iter().any(|f| f.said().starts_with("UNREACHABLE")), "said by name");
-    assert_eq!(shell.settings.chain_id, None, "not checked is not checked");
-    let asked = app::action::basis_stamp(&shell, 31337);
-    app::action::basis_read(&mut shell, 31337, app::key::Address([0x11; 20]), 7, app::widex::Reading::Single, None, false, asked);
-    assert_eq!((shell.settings.chain_id, shell.settings.registry, shell.settings.from_block), (Some(31337), Some(app::key::Address([0x11; 20])), 7));
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: String::new() }), Applied::Endpoints(0)));
-    let later = app::key::Address([0x22; 20]);
-    match apply(&mut shell, basis("31337", &later.hex(), "3")) {
-        Applied::Basis { chain } => assert_eq!(chain, 31337),
-        other => panic!("{other:?}"),
-    }
-    assert_eq!((shell.settings.chain_id, shell.settings.registry, shell.settings.from_block), (Some(31337), Some(later), 3));
-    assert_eq!(shell.basis_read, Some((31337, later, None)), "not checked, never shown as checked");
-    assert!(!shell.tasks.in_flight(app::task::Kind::Basis), "no node: nothing asked");
-    match apply(&mut shell, basis("9007199254740992", &later.hex(), "3")) {
-        Applied::Trouble(f) => assert!(f.said().starts_with("SETTINGS_SHAPE"), "{}", f.said()),
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(shell.settings.chain_id, Some(31337));
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("31337={other}") }), Applied::Endpoints(1)));
-    assert!(shell.tasks.in_flight(app::task::Kind::Basis), "the check runs again on the new nodes");
-    assert_eq!(shell.basis_read, Some((31337, later, None)), "still not checked while the check is out");
-    settled(&mut shell);
-    assert_eq!(shell.basis_read, Some((31337, later, Some(app::widex::Reading::Fingerprint))));
-    assert_eq!((shell.settings.chain_id, shell.settings.registry, shell.settings.from_block), (Some(31337), Some(later), 3), "saving nodes takes nothing away");
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("31337={dead}") }), Applied::Endpoints(1)));
-    let before = shell.faults.len();
-    settled(&mut shell);
-    assert_eq!(shell.basis_read, Some((31337, later, Some(app::widex::Reading::Down))));
-    assert_eq!(shell.faults.len(), before, "nodes not answering are read beside the cell, not said again");
-    assert_eq!(shell.settings.registry, Some(later));
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("1={dead}") }), Applied::Endpoints(1)));
-    assert!(!shell.tasks.in_flight(app::task::Kind::Basis));
-    let asked = app::action::basis_stamp(&shell, 31337);
-    app::action::basis_read(&mut shell, 31337, later, 99, app::widex::Reading::Single, None, true, asked);
-    assert_eq!((shell.settings.from_block, shell.basis_read), (3, Some((31337, later, Some(app::widex::Reading::Single)))));
-    let asked = app::action::basis_stamp(&shell, 31337);
-    app::action::basis_read(&mut shell, 31337, app::key::Address([0x33; 20]), 3, app::widex::Reading::Fingerprint, None, true, asked);
-    assert_eq!(shell.basis_read, Some((31337, later, Some(app::widex::Reading::Single))), "another cell's reading is dropped");
-    let asked = app::action::basis_stamp(&shell, 31337);
-    shell.commit_settings(|s| s.audit_every += 1).expect("an unrelated setting saved");
-    assert!(app::action::basis_read(&mut shell, 31337, later, 3, app::widex::Reading::Single, None, true, asked), "an unrelated write does not drop it");
-    let mut asked = app::action::basis_stamp(&shell, 31337);
-    asked.cell ^= 1;
-    app::action::basis_read(&mut shell, 31337, later, 3, app::widex::Reading::Fingerprint, None, true, asked);
-    let taken = shell.basis_read;
-    assert!(taken.is_none_or(|(_, _, r)| r != Some(app::widex::Reading::Fingerprint)), "a reading asked for earlier settings is dropped: {taken:?}");
-    assert_eq!((shell.settings.chain_id, shell.settings.registry, shell.settings.from_block), (Some(31337), Some(later), 3), "and writes nothing");
-    let d = app::deploy::KNOWN[0];
-    match apply(&mut shell, basis(&d.chain_id.to_string(), d.registry, &d.from_block.to_string())) {
-        Applied::Basis { chain } => assert_eq!(chain, d.chain_id),
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(shell.settings.chain_id, Some(d.chain_id));
-    assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: format!("{}={dead}", d.chain_id) }), Applied::Endpoints(1)));
-    assert!(!shell.tasks.in_flight(app::task::Kind::Basis));
-    drop(shell);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -2160,7 +2064,8 @@ fn a_node_address_that_does_not_read_is_its_shape_naming_the_port() {
 
 #[test]
 fn text_written_as_an_address_is_the_remote_familys() {
-    use app::fetchx::{base_of, is_address};
+    use app::fetchx::base_of;
+    use zikaron_glue::doorverbs::is_address;
     for a in ["https://localhost:65536/kit/", "https://localhost:/kit/", "ftp://x/", "HTTPS://h/", "git+ssh://h/x"] {
         assert!(is_address(a), "{a}");
     }
@@ -2625,6 +2530,7 @@ fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
         network: None,
         unread_network: None,
         reroot_of: None,
+        last_seat: None,
     };
     assert_eq!(one.address(Role::Author), None);
     assert_eq!(one.address(Role::Grantee), Some(a));
@@ -2712,7 +2618,7 @@ fn which_seat_signs_which_domain_is_said_in_exactly_one_place() {
     assert_eq!(app::sign::seat_for(Use::Sign(Face::Entry)), None);
     let code = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     let calls: Vec<&str> = code.match_indices("= signing_key(shell").map(|(i, _)| &code[i..(i + 80).min(code.len())]).collect();
-    assert_eq!(calls.len(), 10, "取签名钥那一口现数 {} 处", calls.len());
+    assert_eq!(calls.len(), 11, "取签名钥那一口现数 {} 处", calls.len());
     for one in &calls {
         assert!(one.contains("crate::sign::Use::"), "有一处取签名钥没有具名递用处:{one}");
     }
@@ -3323,7 +3229,7 @@ fn kit_names_are_judged_by_the_kit_law_in_one_place() {
     let names = code_only(&read_crate_file("zikaron-glue", "kitnames.rs").expect("读不出 kitnames.rs"));
     assert!(body_of(&names, "pub fn kit_segment(").contains("kitdir::is_kit_path"));
     assert!(body_of(&names, "pub fn put_original(").contains("kit_rel("), "原件逐件走转写那一处");
-    assert!(body_of(&kitx, "pub fn attach(").contains("put_original("), "附件逐件走转写那一处");
+    assert!(body_of(&kitx, "pub fn attach(").contains("attach_all(") && body_of(&kitx, "pub fn attach_all(").contains("put_original("), "附件逐件走转写那一处");
     assert!(!kitx.contains("fn kit_segment("), "转写只此一处");
     let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
     let peek = code_only(&read_src_file("peekx.rs").expect("读不出 peekx.rs"));
@@ -3637,7 +3543,7 @@ fn every_exit_effect_takes_the_gates_pass() {
     let anchor = &batch[batch.find("pub fn anchor<").expect("发送那一口")..];
     let anchor = &anchor[..anchor.find("\n}\n").expect("发送那一口的尾")];
     let at = |needle: &str| anchor.find(needle).unwrap_or_else(|| panic!("发送那一口里没有 {needle}"));
-    let order = [at("on_chain(&b.urls"), at("funds_gate(&b, signer, fees"), at("gate::pass(&ask, end)"), at("sign_new(signer, &b, fees)"), at("Step::Submitted {"), at("cast(&pass,")];
+    let order = [at("on_chain(&b.urls"), at("funds_gate(&b, signer, fees"), at("gate::pass(&ask, end, &gate::Touches::None)"), at("sign_new(signer, &b, fees)"), at("Step::Submitted {"), at("cast(&pass,")];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "发交易:链上已有、余额、出口闸、签名、落在途、广播,依次:{order:?}");
 }
 
@@ -3700,7 +3606,7 @@ fn the_send_sheet_stays_open_until_the_broadcast_lands() {
     let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
     shell.gas = Some((1, 21_000));
     let started = shell.tasks.spawn(app::task::Kind::Anchor, || {
-        Ok(app::task::Done::Anchored { tx: format!("0x{}", "01".repeat(32)), chain: 31337, confirmed: false, state: String::new(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, kept: None, whole: None })
+        Ok(app::task::Done::Anchored { tx: format!("0x{}", "01".repeat(32)), chain: 31337, confirmed: false, state: String::new(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, kept: None, whole: None, unbumped: None })
     });
     assert_eq!(started, app::task::Spawned::Started);
     let mut probe = app::window::SendProbe::pressed(shell, 1);
@@ -3719,8 +3625,7 @@ fn the_tail_check_is_recorded_as_asked_before_it_is_asked() {
     let _ = std::fs::remove_dir_all(&root);
     shell.home = Some(app::home::Home::open_or_create(&root).expect("home"));
     shell.unfetched = Some(app::restorex::State::Unfetched);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    crate::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.endpoints = vec![app::chainx::Endpoint::parse("31337=http://127.0.0.1:9").expect("endpoint")];
     assert!(shell.take_tail_due(), "due once");
     assert!(!shell.tail_due() && !shell.take_tail_due(), "not due again before anything changes");
@@ -3848,15 +3753,17 @@ fn the_read_side_reads_what_is_added_and_names_its_unread_chains_in_the_basis() 
     use zikaron::json::Value;
     let reg = |b: u8| app::key::Address([b; 20]);
     let at = |chain: u64, registry: String| app::kitsindex::AnchoredOn { chain_id: chain, from_block: 0, registry };
-    let main = app::auditx::Ground { chain: 8453, registry: reg(0x7a), from_block: 0, to_block: 0, senders: Vec::new(), earlier: Vec::new() };
-    let nets = vec![app::readnets::Net { chain_id: 42161, registry: reg(0x1a), from_block: 0, nodes: Vec::new(), name: None }];
-    assert!(listed(None, None, &[]), "a kit that states nothing is always read");
-    assert!(listed(Some(&at(8453, reg(0x7a).hex())), Some(&main), &[]), "the main network");
-    assert!(listed(Some(&at(42161, reg(0x1a).hex())), None, &nets), "a read-only network");
-    assert!(!listed(Some(&at(8453, reg(0x7b).hex())), Some(&main), &nets), "the same chain, another registry");
-    assert!(!listed(Some(&at(10, reg(0x7a).hex())), Some(&main), &nets), "another chain");
-    assert!(!listed(Some(&at(8453, reg(0x7a).hex())), None, &[]), "no network at all");
-    assert!(!listed(Some(&at(8453, "0x12".into())), Some(&main), &nets), "a registry that does not read");
+    use zikaron_seal::ground::{Chain, Standing};
+    let writing = Chain::new(8453, Standing::Write, reg(0x7a).0, 0);
+    let held = vec![writing.clone(), Chain::new(42161, Standing::Watch, reg(0x1a).0, 0), Chain::new(10, Standing::Earlier, reg(0x2b).0, 0)];
+    assert!(listed(None, &[]), "a kit that states nothing is always read");
+    assert!(listed(Some(&at(8453, reg(0x7a).hex())), &[writing]), "the writing chain");
+    assert!(listed(Some(&at(42161, reg(0x1a).hex())), &held), "a chain added to watch");
+    assert!(listed(Some(&at(10, reg(0x2b).hex())), &held), "the chain written to before");
+    assert!(!listed(Some(&at(8453, reg(0x7b).hex())), &held), "the same chain, another registry");
+    assert!(!listed(Some(&at(5, reg(0x7a).hex())), &held), "another chain");
+    assert!(!listed(Some(&at(8453, reg(0x7a).hex())), &[]), "no network at all");
+    assert!(!listed(Some(&at(8453, "0x12".into())), &held), "a registry that does not read");
     let window = |chain: u64, from: u64, to: u64, regs: &[app::key::Address]| {
         Value::Obj(vec![
             ("chainId".into(), Value::Int(chain)),
@@ -4451,22 +4358,31 @@ fn a_failed_chain_read_is_said_and_the_last_reading_not_shown() {
     use app::task::{Done, Kind};
     let ctx = zikaron_ui::egui::Context::default();
     let mut shell = probe_shell(&ctx);
-    let before_chain = shell.chain.clone();
-    let before_failed = shell.failed.clone();
+    let (before_chain, before_failed, before_settings, before_reads) = (shell.chain.clone(), shell.failed.clone(), shell.settings.clone(), shell.chain_reads.clone());
     let failed_head = app::lang::t(app::lang::Key::SetReadFailedNow).split("{0}").next().unwrap_or("").to_string();
     let agreed = app::lang::fill1(app::lang::Key::SetAgreed, "3");
+    let down = app::lang::t(app::lang::Key::BadgeDown).to_string();
+    let each = |c: app::chainx::Checked| -> app::own::Verdicts { app::own::Contract::ALL.iter().map(|k| (*k, c.clone())).collect() };
+    shell.settings.put_write(31337, app::key::Address([0x11; 20]), 0, vec!["http://node.invalid".into()]);
     shell.chain = Some(Done::Chain { gas_wei: Some(7), sources: 3, single_source: false, unanswered: Vec::new(), differed: Vec::new(), head_time: None });
     shell.failed.insert(Kind::Chain, app::fault::Fault::known(app::fault::Known::Unreachable, "http://node.invalid".to_string()));
     let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
     let mut shell = back;
-    assert!(r.texts.iter().any(|t| t.starts_with(&failed_head)), "the failed read is said: {:?}", r.texts);
-    assert!(!r.texts.iter().any(|t| t.contains(&agreed)), "the reading before it is not shown: {:?}", r.texts);
+    assert!(r.texts.iter().any(|t| t.starts_with(&failed_head)), "the failed read is said in its chain's group: {:?}", r.texts);
+    assert!(!r.texts.iter().any(|t| t.contains(&agreed)), "nothing read before is shown as standing: {:?}", r.texts);
     shell.failed.remove(&Kind::Chain);
+    shell.chain_reads = vec![(31337, each(app::chainx::Checked::Pass(3)))];
     let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
     let mut shell = back;
     assert!(r.texts.iter().any(|t| t.contains(&agreed)), "a landed reading shows: {:?}", r.texts);
+    shell.chain_reads = vec![(31337, each(app::chainx::Checked::Down(Vec::new())))];
+    let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
+    let mut shell = back;
+    assert!(r.texts.iter().any(|t| *t == down) && !r.texts.iter().any(|t| t.contains(&agreed)), "the reading that replaced it shows, not the one before: {:?}", r.texts);
     shell.chain = before_chain;
     shell.failed = before_failed;
+    shell.settings = before_settings;
+    shell.chain_reads = before_reads;
 }
 
 #[test]
@@ -4534,8 +4450,38 @@ fn child_lines(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).lines().map(|l| format!("    | {l}")).collect::<Vec<_>>().join("\n")
 }
 
+pub(crate) fn nodes_on(s: &mut app::settings::Settings, specs: Vec<String>) {
+    let mut by: Vec<(u64, Vec<String>)> = Vec::new();
+    for (c, u) in specs.iter().filter_map(|x| zikaron_seal::ground::node_of(x)) {
+        match by.iter_mut().find(|(x, _)| *x == c) {
+            Some((_, us)) => us.push(u),
+            None => by.push((c, vec![u])),
+        }
+    }
+    for c in s.chains.iter_mut() {
+        c.nodes = by.iter().find(|(x, _)| *x == c.chain_id).map(|(_, us)| us.clone()).unwrap_or_default();
+    }
+}
+
+pub(crate) fn chain_alone(s: &mut app::settings::Settings, chain: Option<u64>) {
+    match chain {
+        Some(c) => write_on(s, c, s.registry()),
+        None => s.drop_write(),
+    }
+}
+
+pub(crate) fn write_on(s: &mut app::settings::Settings, chain: u64, registry: Option<app::key::Address>) {
+    let nodes = s.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default();
+    let from = s.from_block();
+    s.put_write(chain, registry.unwrap_or(app::key::Address([0; 20])), from, nodes);
+}
+
 #[path = "checks_more/gaps.rs"]
 mod gaps;
+#[path = "checks_more/chain_set.rs"]
+mod chain_set;
+#[path = "checks_more/read_together.rs"]
+mod read_together;
 #[path = "checks_more/one_rule.rs"]
 mod one_rule;
 #[path = "checks_more/refresh_steady.rs"]
@@ -4556,6 +4502,8 @@ mod gaps_b11;
 mod gaps_b12;
 #[path = "checks_more/gaps_b13.rs"]
 mod gaps_b13;
+#[path = "checks_more/local_verbs.rs"]
+mod local_verbs;
 #[path = "checks_more/door_b15.rs"]
 mod door_b15;
 #[path = "checks_more/gaps_r20b1.rs"]
@@ -4606,6 +4554,8 @@ mod first_run;
 mod wiring_points;
 #[path = "checks_more/network_page.rs"]
 mod network_page;
+#[path = "checks_more/chain_pages.rs"]
+mod chain_pages;
 #[path = "checks_more/mirror_adopt.rs"]
 mod mirror_adopt;
 #[path = "checks_more/wizard_way_out.rs"]
@@ -4745,4 +4695,53 @@ fn a_rest_rows_own_refusal_is_said_as_its_own() {
     assert_eq!(scan(Asked::Declined { method: "eth_getLogs".into(), said: "{\"code\":-32600,\"message\":\"query exceeds max block range 50000\"}".into(), width: Some((0, 250_000)) }), Key::TokScanTooWide);
     assert_eq!(scan(Asked::Declined { method: "eth_getLogs".into(), said: "{\"code\":-32000,\"message\":\"internal error\"}".into(), width: None }), Key::TokScanUnanswered);
     assert_eq!(scan(Asked::NotLogs), Key::TokScanUnanswered);
+}
+
+fn numbers_named(changes: &str) -> std::collections::BTreeMap<String, Vec<u64>> {
+    let mut out: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
+    for line in changes.lines().filter_map(|l| l.strip_prefix("- ")) {
+        let head = line.split(": ").next().unwrap_or_default();
+        for token in head.split(", ") {
+            let Some((id, number)) = token.trim().strip_prefix('`').and_then(|t| t.split_once("` ")) else { continue };
+            if let Ok(n) = number.parse::<u64>() {
+                out.entry(id.to_string()).or_default().push(n);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let registry = zikaron::json::parse(&std::fs::read(root.join("family-components.json")).expect("the registry")).expect("the registry is JSON");
+    let table = std::fs::read_to_string(root.join("FAMILY.md")).expect("the table");
+    let releases: Vec<&str> = table.split("\n## Changes in ").skip(1).collect();
+    let (now, before) = releases.split_first().expect("the release's changes");
+    let now = numbers_named(now);
+    let mut earlier: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for (id, ns) in before.iter().flat_map(|r| numbers_named(r)) {
+        let top = ns.into_iter().max().unwrap_or_default();
+        let at = earlier.entry(id).or_default();
+        *at = (*at).max(top);
+    }
+    let components = registry.member("components").and_then(|c| c.as_arr()).expect("the components");
+    for c in components {
+        let id = c.member("id").and_then(|v| v.as_str()).expect("an id");
+        let number = c.member("familyVersion").and_then(|v| v.as_int()).expect("a number");
+        let previous = c.member("origin").and_then(|o| o.member("previous")).and_then(|v| v.as_int());
+        let last = earlier.get(id).copied();
+        match now.get(id) {
+            None => assert_eq!(Some(number), last, "{id} has no line in this release, so it keeps the number of the last"),
+            Some(lines) => {
+                assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
+                assert_eq!(previous, last, "{id}'s previous number is the last release's");
+                assert_eq!(number, last.map_or(1, |l| l + 1), "{id} is one past the last release, or new at one");
+            }
+        }
+    }
+    let ids: Vec<&str> = components.iter().filter_map(|c| c.member("id").and_then(|v| v.as_str())).collect();
+    for id in now.keys() {
+        assert!(ids.contains(&id.as_str()), "this release's line for {id} names a component");
+    }
 }

@@ -99,8 +99,7 @@ fn b3_a_typed_registry_with_the_start_block_empty_checks_from_block_zero() {
     vault_open();
     let ctx = zikaron_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
-    shell.settings.registry = Some(app::key::Address([0x22; 20]));
-    shell.settings.from_block = 7;
+    shell.settings.put_write(31337, app::key::Address([0x22; 20]), 7, Vec::new());
     let (_, gs) = grants(0x51, 1);
     let payload = zikaron_kit::v2::doc::badge_encode(&[gs[0].1.clone()]).expect("a code");
     let typed_reg = format!("0x{}", "11".repeat(20));
@@ -231,8 +230,7 @@ fn a_badge_past_the_codes_capacity_is_refused_and_nothing_is_written() {
     shell.lock = Some(app::lock::take(&home).expect("the lock"));
     let log = Arc::new(Mutex::new(Vec::new()));
     let url = node(quiet_chain, log);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.endpoints = vec![app::chainx::Endpoint::parse(&format!("31337={url}")).expect("an endpoint")];
     let (_, long) = grants(0x61, 8);
     for (_, b) in &long {

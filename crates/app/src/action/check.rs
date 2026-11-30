@@ -19,7 +19,7 @@ pub(super) fn check_payload(
     }
     let typed = typed.trim().to_string();
     let mut shelf = shelf_of(shell, ledgers);
-    shelf.reads = read_nets_now()?;
+    shelf.reads = shell.settings.watched();
     let mut eps: Vec<crate::chainx::Endpoint> = Vec::new();
     let mut bad: Vec<String> = Vec::new();
     for line in endpoints.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -47,7 +47,7 @@ pub(super) fn check_payload(
         let mut chains: Vec<u64> = eps.iter().map(|e| e.chain).collect();
         chains.sort_unstable();
         chains.dedup();
-        match (chains.len(), shell.settings.chain_id) {
+        match (chains.len(), shell.settings.chain_id()) {
             (1, _) => Some(chains[0]),
             (0, c) => c,
             (_, Some(c)) if chains.contains(&c) => Some(c),
@@ -57,11 +57,11 @@ pub(super) fn check_payload(
     let ground: Result<crate::auditx::Ground, crate::fault::Fault> = (|| {
         let reg = match typed_registry {
             Some(r) => r,
-            None => shell.settings.registry.ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new()))?,
+            None => shell.settings.registry().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new()))?,
         };
         let from: u64 = match (typed_from, typed_registry) {
             (Some(f), _) => f,
-            (None, None) => shell.settings.from_block,
+            (None, None) => shell.settings.from_block(),
             (None, Some(_)) => 0,
         };
         let chain = chain.ok_or_else(|| {
@@ -70,7 +70,7 @@ pub(super) fn check_payload(
                 crate::lang::both_of(|| if eps.is_empty() { String::new() } else { crate::lang::t(crate::lang::Key::Tail067).to_string() }),
             )
         })?;
-        Ok(crate::auditx::Ground { chain, registry: reg, from_block: from, to_block: from, senders: Vec::new(), earlier: Vec::new() })
+        Ok(crate::auditx::Ground { chain, registry: reg, from_block: from, to_block: from, senders: Vec::new(), earlier: super::audit::earlier_windows(shell, chain), sites: shell.settings.sites(chain) })
     })();
     shell.checked = None;
     shell.check_asked = Some(CheckAsk { typed: typed.clone(), shelf: shelf.clone(), eps: eps.clone(), ground: ground.clone(), injected, chain });
@@ -96,9 +96,14 @@ pub(super) fn audit_check(shell: &mut Shell) -> Result<(), crate::fault::Fault> 
     let (Some(x), Some(asked)) = (shell.checked.as_ref(), shell.check_asked.clone()) else {
         return Err(crate::fault::Fault::known(crate::fault::Known::FieldMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail065).to_string())));
     };
+    let (audits, key) = (shell.audits.clone(), x.audit_key);
     let work = move || -> Result<crate::checkx::Audit, crate::fault::Fault> {
         let hops = crate::checkx::hops_of(&asked.typed)?;
-        let x = crate::checkx::run_whole(hops, asked.shelf, asked.eps, asked.ground, asked.injected, asked.chain);
+        let x = crate::checkx::run_whole_landing(hops, asked.shelf, asked.eps, asked.ground, asked.injected, asked.chain, &mut |p| {
+            if p.basis.is_ok() && audits.part(&key, crate::checkx::Audit::of(&p)) {
+                crate::task::land_part(Done::Behind { taken: 0 });
+            }
+        });
         match (&x.basis, &x.basis_why) {
             (Ok(_), _) => Ok(crate::checkx::Audit::of(&x)),
             (Err(_), Some(f)) => Err(f.clone()),
@@ -155,9 +160,4 @@ pub fn shelf_of(shell: &Shell, manual: &str) -> crate::supplyx::Shelf {
     }
 }
 
-pub fn read_nets_now() -> Result<Vec<crate::readnets::Net>, crate::fault::Fault> {
-    match crate::home::machine_dir() {
-        Ok(m) => crate::readnets::read(&m),
-        Err(_) => Ok(Vec::new()),
-    }
-}
+

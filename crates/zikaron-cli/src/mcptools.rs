@@ -3,7 +3,7 @@ use crate::out;
 
 pub static TABLE: Table = Table {
     name: "zikaron",
-    not_writes: &NOT_WRITES,
+    withheld: &WITHHELD,
     reads: &READS,
     writes_too: &WRITES_TOO,
     home_optional: &HOME_OPTIONAL,
@@ -17,7 +17,7 @@ pub static TABLE: Table = Table {
     told,
 };
 
-const NOT_WRITES: [&str; 1] = ["init"];
+const WITHHELD: [&str; 1] = ["keygen"];
 
 const READS: [(&str, &[&str]); 8] = [
     ("show", &[]),
@@ -30,30 +30,46 @@ const READS: [(&str, &[&str]); 8] = [
     ("contract", &[]),
 ];
 
-const DOOR_READS: [&str; 2] = ["face-table", "face-joined"];
+const DOOR_READS: [&str; 15] = [
+    "face-table",
+    "face-joined",
+    "key-list",
+    "vault-backup-peek",
+    "vault-status",
+    "home-measure",
+    "anchor-estimate",
+    "chain-list",
+    "chain-test",
+    "face-consent",
+    "publish-check",
+    "kit-copies",
+    "repo-check",
+    "held-list",
+    "book-read",
+];
 
 const WRITES_TOO: [&str; 1] = ["kit-verify"];
 
 const HOME_OPTIONAL: [&str; 1] = ["kit-verify"];
 
-const AS_HOME: [(&str, &str); 1] = [("scan", "ledger")];
+const AS_HOME: [(&str, &str); 3] = [("scan", "ledger"), ("hand-over", "ledger"), ("take-over", "ledger")];
 
 const PATHS: [(&str, &str); 15] = [
-    ("", "home"),
     ("", "ledger"),
     ("", "input"),
     ("", "fragment"),
     ("", "book"),
     ("", "notices"),
-    ("history", "file"),
-    ("kit-export", "out"),
-    ("grant-package", "out"),
-    ("kit-verify", "kit"),
-    ("kit-verify", "originals-to"),
     ("show", "path"),
     ("check-grant", "grant"),
     ("chain-check", "hop"),
     ("badge", "decode"),
+    ("key-export", "keystore-passphrase-file"),
+    ("key-export", "dir"),
+    ("vault-backup", "backup-password-file"),
+    ("vault-backup", "dir"),
+    ("hand-over", "out"),
+    ("take-over", "handoff"),
 ];
 
 const JOINED: [&str; 1] = ["hop"];
@@ -64,7 +80,7 @@ const SENDS: [&str; 1] = ["anchor"];
 
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {
-        "history" => ("为一个文件在本家账本里记一条存证", "Record a file in this home's ledger"),
+        "history" => ("为文件、文件夹或 git 仓库在本家账本里记存证", "Record files, a folder or a git repository in this home's ledger"),
         "grant" => ("签发一份授权", "Issue a grant"),
         "revoke" => ("撤销一份授权", "Revoke a grant"),
         "annotate" => ("给一条记录添加注记", "Annotate a record"),
@@ -96,6 +112,73 @@ fn told(tool: &str) -> &'static str {
         "face-reroot" => ("换根:把面搬到另一个根,撤不回", "Move the faces to another root; it can't be undone"),
         "face-origin" => ("承根:写明面从哪个根搬来", "Name the root the faces came from"),
         "face-joined" => ("读两个根的面表是否相连", "Read whether two roots' face tables are joined"),
+        "adopt" => ("把一处已有的明文账本目录原位收编进本家", "Adopt an existing plain ledger folder into this home in place"),
+        "mirror-export" => ("过出口闸后把本家账本的镜像导出到给定的上层目录", "Past the exit gate, export this home's ledger mirror into the given folder"),
+        "auto-anchor" => ("开或关本家的自动上链", "Turn this home's automatic anchoring on or off"),
+        "audit-every" => ("设自审的间隔秒数", "Set the self-audit interval in seconds"),
+        "zone-set" => ("设显示时刻用的时区", "Set the time zone times are shown in"),
+        "proxy-set" => ("设联网的代理", "Set the proxy for reaching nodes"),
+        "endpoints-set" => ("设各条链的 RPC 节点(链号=地址)", "Set each chain's RPC nodes (chain=address)"),
+        "cli-path" => ("读或设命令行在路径上", "Read or set the command line on the path"),
+        "key-new" => ("新建一个身份,助记词写到给定的档", "Make a new identity, its words written to the given file"),
+        "key-import" => ("从助记词档或 keystore 导入一个身份", "Import an identity from a words file or a keystore"),
+        "key-list" => ("列出这台机器上的身份", "List the identities on this machine"),
+        "key-label" => ("给一个身份起名", "Name an identity"),
+        "identity-switch" => ("切换当前身份", "Switch the current identity"),
+        "role-switch" => ("切换当前席位", "Switch the current role"),
+        "key-export" => ("把当前身份的钥导出为 keystore", "Export the current identity's key as a keystore"),
+        "key-delete" => ("删除一个身份", "Delete an identity"),
+        "vault-backup-peek" => ("看一份整机备份里有什么", "See what a machine backup holds"),
+        "vault-status" => ("读金库的状态", "Read the vault's state"),
+        "vault-backup" => ("做一份整机备份", "Make a machine backup"),
+        "vault-reset" => ("清空一个没有身份的金库", "Reset a vault that holds no identity"),
+        "network-choose" => ("给还没立账的家选网络", "Choose the network of a home with no ledger yet"),
+        "home-measure" => ("量本家占了多少盘", "Measure how much disk this home takes"),
+        "home-cap" => ("设本家的容量上限", "Set this home's size cap"),
+        "take-writer" => ("改由本机写本家", "Make this machine the one that writes this home"),
+        "ledger-fetch" => ("从整机备份取回本家账本;遇冲突可挪开本地的家", "Fetch this home's ledger from a machine backup; on a conflict the local home can be set aside"),
+        "home-change" => ("换到另一处家", "Change to another home"),
+        "home-move" => ("把本家搬到另一处", "Move this home elsewhere"),
+        "queue-entry" => ("把一条记录排进待上链队列", "Queue an entry for anchoring"),
+        "anchor-estimate" => ("估算上链要花的 gas", "Estimate the gas anchoring takes"),
+        "anchor-resume" => ("接着等在途的上链", "Resume waiting on the anchoring in flight"),
+        "anchor-bump" => ("加价重发一笔在途的上链交易", "Resend an anchoring transaction in flight at a higher fee"),
+        "reconcile" => ("把本家账本与链上对账", "Reconcile this home's ledger with the chain"),
+        "tail-check" => ("拿各席的家与链上的尾部对照", "Check each role's home against the chain's tail"),
+        "self-check" => ("跑一次自检", "Run a self-check"),
+        "hand-over" => ("把账本交接出去,写出交接档", "Hand the ledger over, writing a handoff file"),
+        "take-over" => ("凭交接档接下一本账本", "Take over a ledger with a handoff file"),
+        "chain-list" => ("列出本家添过的链", "List the chains this home has added"),
+        "chain-test" => ("检测一条链上的三枚合约,不存", "Check a chain's three contracts without saving"),
+        "chain-add" => ("添一条链来看;三枚合约都过检测才存", "Add a chain to watch; saved only when its three contracts pass"),
+        "chain-remove" => ("移除一条添来看的链", "Remove a chain added to watch"),
+        "chain-move" => ("把账本换到一条已添的链上写", "Move the ledger's writing to a chain already added"),
+        "rest-add" => ("给一条链添一行 REST API", "Add a REST API row to a chain"),
+        "rest-remove" => ("删一条链的一行 REST API", "Remove a REST API row from a chain"),
+        "rest-mode" => ("开或关 REST API 模式", "Turn REST API mode on or off"),
+        "log-asks" => ("设节点最大问数上限", "Set the most asks a node gets"),
+        "face-consent" => ("用本席的钥签一份同意书", "Sign a consent with this role's key"),
+        "publish-set" => ("存发布地址", "Save the published address"),
+        "publish-check" => ("拿发布地址上的内容比对本地记录包", "Compare what the published address serves with a local record kit"),
+        "kit-copies" => ("列出本家导出的记录包副本", "List this home's exported record kit copies"),
+        "kit-link" => ("给一份记录包副本设链接", "Set the link of a record kit copy"),
+        "kit-drop" => ("删一份记录包副本", "Drop a record kit copy"),
+        "repo-add" => ("登记一个 git 仓库", "Register a git repository"),
+        "repo-check" => ("查登记的仓库自上次记录以来新增几次提交", "Count the registered repository's commits since the last record"),
+        "recheck" => ("清本机已核的事实与发送日志", "Clear this machine's checked facts and send logs"),
+        "migrate" => ("把本家旧法账本升级到现行法:接着做到底,或答到了哪一阶段;可只估费", "Upgrade this home's old-law ledger to the law in force: carry on to the end, or say the stage reached; or only estimate the fee"),
+        "grants-migrate" => ("把所有可迁的旧授权重签为替代授权,保留独占与条款文档", "Re-sign every grant that can move as its successor, keeping exclusivity and the terms document"),
+        "held-import" => ("把授权包导入持有库(一份档或整个目录)", "Import grant packages into the held vault (one file or a whole folder)"),
+        "held-list" => ("列出持有库里的授权", "List the grants in the held vault"),
+        "held-review" => ("对着链复审持有库里的授权", "Review the held grants against the chain"),
+        "held-upstream" => ("给一份持有的授权配上游账本目录;不给目录即清掉", "Set a held grant's upstream ledger folder; with no folder, clear it"),
+        "held-note" => ("给一份持有的授权或它的签发者写本机备注", "Write this machine's note on a held grant or its issuer"),
+        "review-every" => ("设复审的间隔秒数", "Set the review interval in seconds"),
+        "book-read" => ("按地址在本机书架上找他人账本的副本,读出并对着链审", "Find another's ledger copy on this machine's shelf by address, read it and audit it against the chain"),
+        "address-remember" => ("把一个地址记进地址簿", "Keep an address in the address book"),
+        "address-forget" => ("从地址簿里删一个地址", "Remove an address from the address book"),
+        "diligence" => ("对一个地址做尽调并对着链审;给了位置即存快照", "Run diligence on an address and audit it against the chain; given a place, save the snapshot"),
+        "face-reseat" => ("把没落座的面目条目重新入队或重写", "Queue again or rewrite a face entry not seated"),
         _ => ("", ""),
     };
     out::say(zh, en)

@@ -168,8 +168,8 @@ fn replay_fragment(path: &str) -> Result<Value, (String, String)> {
             Err(e) => return Err(("E_RECORDING".into(), format!("{e:?}"))),
         }
     }
-    let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
-        replays.iter_mut().map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint)).collect();
+    let mut eps: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> =
+        replays.iter_mut().map(|(c, r)| (*c, r as &mut (dyn rpc::Endpoint + Send))).collect();
     match scan::run(&basis_bytes, &mut eps) {
         Err(r) => Err((r.code().into(), r.detail())),
         Ok(Err(no_label)) => Ok(no_label),
@@ -315,8 +315,8 @@ fn main() -> ExitCode {
                     https.push((c, rpc::Http::new(&url).unwrap_or_else(|| misuse("端点只认 http:// 或 https:// 地址"))));
                 }
                 let names: Vec<String> = https.iter().map(|(c, h)| format!("{c}={}", h.name())).collect();
-                let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
-                    https.iter_mut().map(|(c, h)| (*c, h as &mut dyn rpc::Endpoint)).collect();
+                let mut eps: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> =
+                    https.iter_mut().map(|(c, h)| (*c, h as &mut (dyn rpc::Endpoint + Send))).collect();
                 match scan::run(&basis_src, &mut eps) {
                     Err(r) => return refused(r.code(), &r.detail()),
                     Ok(Err(no_label)) => return say(&no_label),
@@ -346,8 +346,8 @@ fn main() -> ExitCode {
                 recorders.push((c, rpc::Recorder::new(Box::new(http))));
             }
             let fragment = {
-                let mut eps: Vec<(u64, &mut dyn rpc::Endpoint)> =
-                    recorders.iter_mut().map(|(c, r)| (*c, r as &mut dyn rpc::Endpoint)).collect();
+                let mut eps: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> =
+                    recorders.iter_mut().map(|(c, r)| (*c, r as &mut (dyn rpc::Endpoint + Send))).collect();
                 match scan::run(&basis_src, &mut eps) {
                     Err(r) => return refused(r.code(), &r.detail()),
                     Ok(Err(no_label)) => no_label,
@@ -379,13 +379,15 @@ fn main() -> ExitCode {
                 None => head.call("eth_blockNumber", &Value::Arr(Vec::new())).ok().and_then(|w| w.as_str().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok())).unwrap_or_else(|| misuse("读不出链头")),
             };
             let mut rec = rpc::Recorder::new(Box::new(rpc::Http::new(&url).unwrap_or_else(|| misuse("端点只认 http:// 或 https:// 地址"))));
-            let n = match scan::notice_input(&mut rec, &venue, to) {
+            let asked = asked_of(&f);
+            let n = match scan::notice_input(&mut rec, &venue, to, &asked) {
                 Ok(v) => v,
                 Err(r) => return refused(r.code(), &r.detail()),
             };
             let fixture = W::of(Body::Obj(vec![
                 ("chain".into(), W::of(Body::Str(chain.to_string()))),
                 ("expected".into(), W::of(Body::Str(String::from_utf8_lossy(&canon_bytes(&n)).into_owned()))),
+                ("asked".into(), W::of(Body::Str(asked_words(&asked)))),
                 ("rpc".into(), W::of(Body::Arr(rec.exchanges))),
                 ("to".into(), W::of(Body::Str(to.to_string()))),
             ]));
@@ -404,7 +406,8 @@ fn main() -> ExitCode {
                 Ok(r) => r,
                 Err(e) => return refused_as("E_RECORDING", &format!("{e:?}"), REFUSED),
             };
-            match scan::notice_input(&mut replay, &venue, to) {
+            let asked = fx.member("asked").and_then(|x| x.as_str()).map(asked_read).unwrap_or_default();
+            match scan::notice_input(&mut replay, &venue, to, &asked) {
                 Err(r) => refused_as(r.code(), &r.detail(), REFUSED),
                 Ok(v) if canon_bytes(&v) == canon_bytes(&recorded) => say(&Value::Obj(vec![("ok".into(), Value::Bool(true)), ("replayed".into(), v)])),
                 Ok(v) => say_bytes_as(
@@ -503,4 +506,28 @@ fn main() -> ExitCode {
         }
         _ => misuse("usage: zka <scan|agree|replay|scan-live|record|anchor|audit-input|audit> ..."),
     }
+}
+
+fn asked_of(f: &Flags) -> scan::NoticesFor {
+    let list = |k: &str| f.one(k).unwrap_or_default();
+    asked_read(&format!("{};{};{}", list("grant"), list("key"), list("root")))
+}
+
+fn asked_words(a: &scan::NoticesFor) -> String {
+    let join = |xs: Vec<String>| xs.join(",");
+    format!(
+        "{};{};{}",
+        join(a.grants.iter().map(|g| zikaron::hexfmt::encode(g)).collect()),
+        join(a.keys.iter().map(|k| zikaron::hexfmt::encode(k)).collect()),
+        join(a.roots.iter().map(|r| zikaron::hexfmt::encode(r)).collect())
+    )
+}
+
+fn asked_read(words: &str) -> scan::NoticesFor {
+    let mut parts = words.split(';');
+    let mut take = || parts.next().unwrap_or_default().split(',').filter(|x| !x.trim().is_empty()).filter_map(|x| zikaron::hexfmt::decode(x.trim())).collect::<Vec<Vec<u8>>>();
+    let grants = take().into_iter().filter_map(|b| <[u8; 32]>::try_from(b).ok()).collect();
+    let keys = take().into_iter().filter_map(|b| <[u8; 20]>::try_from(b).ok()).collect();
+    let roots = take().into_iter().filter_map(|b| <[u8; 20]>::try_from(b).ok()).collect();
+    scan::NoticesFor { grants, keys, roots }
 }

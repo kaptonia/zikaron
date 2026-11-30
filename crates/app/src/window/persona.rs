@@ -11,6 +11,7 @@ pub enum Does {
     Act(&'static str, Action),
     Copy(String),
     Next,
+    Released(bool),
 }
 
 impl Does {
@@ -23,6 +24,7 @@ impl Does {
             Does::Act(n, _) => format!("act:{n}"),
             Does::Copy(_) => "copy".to_string(),
             Does::Next => "next".to_string(),
+            Does::Released(on) => format!("released:{on}"),
         }
     }
 }
@@ -68,6 +70,7 @@ pub enum Value {
     Quiet(String),
     Copy(String),
     Name { lay: String, copy: String },
+    Switch(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +169,7 @@ fn open_span(r: &zikaron_glue::face::Row) -> Option<&zikaron_glue::face::Span> {
 }
 
 pub(super) fn chain_name(shell: &Shell, chain: u64) -> String {
-    let typed = shell.read_nets.as_ref().and_then(|ns| ns.iter().find(|n| n.chain_id == chain).and_then(|n| n.name.clone()));
+    let typed = shell.settings.chain(chain).and_then(|c| c.name.clone());
     crate::readnets::chain_name(chain, typed.as_deref())
 }
 
@@ -211,6 +214,17 @@ fn pending_line(shell: &Shell, row: &crate::ledgerx::Row, queued: Option<bool>, 
 
 fn sent_here(shell: &Shell, row: &crate::ledgerx::Row) -> bool {
     shell.queue.anchored.iter().any(|(x, _)| x.eq_ignore_ascii_case(&row.id))
+}
+
+fn on_its_way(shell: &Shell, tb: &zikaron_glue::face::Table, same: impl Fn(&(&'static str, String, String)) -> bool) -> Option<(Key, PillTone)> {
+    pending(shell, Some(tb)).into_iter().filter(|(r, q)| (q.is_some() || sent_here(shell, r)) && r.facts.face.as_ref().is_some_and(&same)).max_by_key(|(r, _)| r.seq).map(|(r, q)| pending_state(shell, r, q))
+}
+
+fn waits_or(line: Line, state: Option<(Key, PillTone)>, key: Press) -> Line {
+    match state {
+        Some((word, tone)) => line.pill(t(word), tone),
+        None => line.key(key),
+    }
 }
 
 fn pending_state(shell: &Shell, row: &crate::ledgerx::Row, queued: Option<bool>) -> (Key, PillTone) {
@@ -338,9 +352,10 @@ fn overview(shell: &Shell, tb: &zikaron_glue::face::Table, b: &crate::facex::Bui
     vec![head]
 }
 
-fn needs_home(gate: &Gate) -> Block {
+fn needs_home(shell: &Shell, tb: &zikaron_glue::face::Table, gate: &Gate) -> Block {
     let mut b = Block::new("homeFirst", "");
-    b.lines.push(Line::new("homeFirst", t(Key::PsOpenFirst)).key(press("openHome", t(Key::PsOpen), gate, Does::Sheet(Sheet::Home))));
+    let opening = on_its_way(shell, tb, |f| f.0 == "home");
+    b.lines.push(waits_or(Line::new("homeFirst", t(Key::PsOpenFirst)), opening, press("openHome", t(Key::PsOpen), gate, Does::Sheet(Sheet::Home))));
     b
 }
 
@@ -362,58 +377,74 @@ fn names(shell: &Shell, tb: &zikaron_glue::face::Table, gate: &Gate, rotating: b
         out.push(w);
     }
     if tb.home.is_none() {
-        out.push(needs_home(gate));
+        out.push(needs_home(shell, tb, gate));
         return out;
     }
+    let shown = shell.settings.show_released;
+    let releasing = |entry: &str| on_its_way(shell, tb, |f| f.0 == "release" && f.1.eq_ignore_ascii_case(entry));
+    let mut hidden = [false; 3];
     let mut nb = Block::new("names", t(Key::FaceSummaryPersona));
     nb.head = Some(press("name", t(if tb.persona.is_some() { Key::PsChangeName } else { Key::PsSetName }), gate, Does::Sheet(Sheet::Name)));
-    nb.empty = t(Key::PsNoNames).to_string();
     let ruling = tb.persona.as_ref().map(|p| p.entry.to_ascii_lowercase());
     for r in tb.faces.iter().rev() {
         let Named::Persona(n) = &r.named else { continue };
         for s in r.spans.iter().rev() {
+            let current = s.until.is_none() && ruling.as_deref() == Some(&s.entry.to_ascii_lowercase());
+            if !current && !shown {
+                hidden[0] = true;
+                continue;
+            }
             let mut l = Line::new(format!("name:{}", s.entry), n.lay_alone()).sub(span_words(s));
             l = if s.until.is_some() {
                 l.pill(t(Key::PsReleased), PillTone::Grey)
-            } else if ruling.as_deref() == Some(&s.entry.to_ascii_lowercase()) {
+            } else if current {
                 l.pill(t(Key::IdIsCurrent), PillTone::Ok)
             } else {
                 l.pill(t(Key::BadgeLive), PillTone::Blue)
             };
             if s.release.is_none() && s.until.is_none() {
-                l = l.key(press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: n.lay_alone() })));
+                l = waits_or(l, releasing(&s.entry), press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: n.lay_alone() })));
             }
             nb.lines.push(l);
         }
     }
+    nb.empty = t(if hidden[0] { Key::PsNoNamesLive } else { Key::PsNoNames }).to_string();
     out.push(nb);
     let mut ab = Block::new("accounts", t(Key::PsAccounts));
     ab.head = Some(press("account", t(Key::PsBindAccount), gate, Does::Sheet(Sheet::Account { platform: String::new(), handle: String::new() })));
-    ab.empty = t(Key::PsNoAccounts).to_string();
     for r in &tb.faces {
         let Named::Account { platform, handle } = &r.named else { continue };
         let mut l = Line::new(format!("account:{platform}:{handle}"), format!("{platform} \u{b7} {handle}")).sub(spans_words(r));
         if let (true, Some(s)) = (r.bound, open_span(r)) {
-            l = l.pill(t(Key::BadgeLive), PillTone::Ok).key(press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: format!("{platform} \u{b7} {handle}") })));
+            l = waits_or(l.pill(t(Key::BadgeLive), PillTone::Ok), releasing(&s.entry), press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: format!("{platform} \u{b7} {handle}") })));
+        } else if shown {
+            let binding = on_its_way(shell, tb, |f| f.0 == "account" && f.1 == *platform && f.2 == *handle);
+            l = waits_or(l.pill(t(Key::PsReleased), PillTone::Grey), binding, press(format!("rebind:{platform}:{handle}"), t(Key::PsRebind), gate, Does::Sheet(Sheet::Account { platform: platform.clone(), handle: handle.clone() })));
         } else {
-            l = l.pill(t(Key::PsReleased), PillTone::Grey).key(press(format!("rebind:{platform}:{handle}"), t(Key::PsRebind), gate, Does::Sheet(Sheet::Account { platform: platform.clone(), handle: handle.clone() })));
+            hidden[1] = true;
+            continue;
         }
         ab.lines.push(l);
     }
+    ab.empty = t(if hidden[1] { Key::PsNoAccountsLive } else { Key::PsNoAccounts }).to_string();
     out.push(ab);
     let mut kb = Block::new("keys", t(Key::Address));
     kb.head = Some(press("key", t(Key::PsBindKey), gate, Does::Sheet(Sheet::Key { address: String::new(), role: String::new() })));
-    kb.empty = t(Key::PsNoKeys).to_string();
     for r in &tb.faces {
         let Named::Key { address, role } = &r.named else { continue };
         let mut l = Line::new(format!("key:{address}:{role}"), format!("{} \u{b7} {role}", short(address))).sub(spans_words(r));
         if let (true, Some(s)) = (r.bound, open_span(r)) {
-            l = l.pill(t(Key::BadgeLive), PillTone::Ok).key(press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: format!("{} \u{b7} {role}", short(address)) })));
+            l = waits_or(l.pill(t(Key::BadgeLive), PillTone::Ok), releasing(&s.entry), press(format!("release:{}", s.entry), t(Key::FaceSummaryRelease), gate, Does::Sheet(Sheet::Release { subject: s.entry.clone(), what: format!("{} \u{b7} {role}", short(address)) })));
+        } else if shown {
+            let binding = on_its_way(shell, tb, |f| f.0 == "key" && f.1.eq_ignore_ascii_case(address) && f.2 == *role);
+            l = waits_or(l.pill(t(Key::PsReleased), PillTone::Grey), binding, press(format!("rebind:{address}:{role}"), t(Key::PsRebind), gate, Does::Sheet(Sheet::Key { address: address.clone(), role: role.clone() })));
         } else {
-            l = l.pill(t(Key::PsReleased), PillTone::Grey).key(press(format!("rebind:{address}:{role}"), t(Key::PsRebind), gate, Does::Sheet(Sheet::Key { address: address.clone(), role: role.clone() })));
+            hidden[2] = true;
+            continue;
         }
         kb.lines.push(l);
     }
+    kb.empty = t(if hidden[2] { Key::PsNoKeysLive } else { Key::PsNoKeys }).to_string();
     out.push(kb);
     if !tb.misread.is_empty() {
         let mut ub = Block::new("unseated", t(Key::PsUnseated));
@@ -423,6 +454,9 @@ fn names(shell: &Shell, tb: &zikaron_glue::face::Table, gate: &Gate, rotating: b
         }
         out.push(ub);
     }
+    let mut rb = Block::new("released", "");
+    rb.lines.push(Line::new("showReleased", t(Key::PsShowReleased)).value(Value::Switch(shown)).key(press("showReleased", t(Key::PsShowReleased), &Gate { on: !shell.seat_unseated(), why: String::new() }, Does::Released(!shown))));
+    out.push(rb);
     out
 }
 
@@ -451,6 +485,7 @@ fn home_tab(shell: &Shell, tb: &zikaron_glue::face::Table, gate: &Gate, rotating
     let mut out = Vec::new();
     let mut head = Block::new("home", "");
     let move_key = press("openHome", t(if tb.home.is_some() { Key::PsMove } else { Key::PsOpen }), gate, Does::Sheet(Sheet::Home));
+    let opening = on_its_way(shell, tb, |f| f.0 == "home");
     let mut line = match (home_left(shell), tb.home) {
         (Some(c), _) => Line::new("home", chain_name(shell, c)).pill(t(Key::PsNotReadPill), PillTone::Warn),
         (None, Some(c)) => Line::new("home", chain_name(shell, c)).pill(t(Key::PsTabHome), PillTone::Ok),
@@ -462,8 +497,8 @@ fn home_tab(shell: &Shell, tb: &zikaron_glue::face::Table, gate: &Gate, rotating
     if rotating {
         line = line.pill(t(Key::PsRotating), PillTone::Warn);
     }
-    head.lines.push(line.key(move_key));
-    if let (Some(h), Some(a)) = (tb.home, shell.settings.chain_id) {
+    head.lines.push(waits_or(line, opening, move_key));
+    if let (Some(h), Some(a)) = (tb.home, shell.settings.chain_id()) {
         if h != a {
             head.lines.push(Line::new("anchorChain", t(Key::PsAnchorChain)).value(Value::Text(chain_name(shell, a))).pill(t(Key::PsNotHome), PillTone::Warn));
         }
@@ -834,6 +869,9 @@ impl Win {
                 let r = self.act_carded(a, now);
                 self.persona_back(r, now);
             }
+            Does::Released(on) => {
+                let _ = self.act(Action::SetShowReleased { on }, now);
+            }
             Does::Copy(_) | Does::Next => {}
         }
     }
@@ -993,11 +1031,10 @@ impl Win {
                         fields::stack(ui, |ui, st| {
                             st.field(ui, t(Key::FaceSummaryPersona), Some(&format!("{n} / 32")), None, |ui, w| fields::line(ui, &mut p.name, "", w, plain));
                         });
-                        sheet::foot_note(ui, t(Key::PsSaidPublic));
                     }
                     Sheet::Account { .. } => {
                         fields::stack(ui, |ui, st| {
-                            st.field(ui, t(Key::PsPlatform), None, None, |ui, w| fields::line(ui, &mut p.platform, "github", w, plain));
+                            st.field(ui, t(Key::PsPlatform), None, None, |ui, w| fields::line(ui, &mut p.platform, "", w, plain));
                             st.field(ui, t(Key::PsHandle), None, None, |ui, w| fields::line(ui, &mut p.handle, "", w, mono));
                             st.field(ui, t(Key::KitNoteLabel), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut p.note, "", w, plain));
                         });
@@ -1010,7 +1047,7 @@ impl Win {
                         fields::stack(ui, |ui, st| {
                             let addr_bad = crate::addressedx::not_address(&p.address, crate::addressedx::Takes::OrConsent);
                             st.field(ui, t(Key::Address), None, addr_bad.then(|| (t(Key::KitToWhyAddress), true)), |ui, w| fields::line(ui, &mut p.address, t(Key::PsAddressHint), w, fields::Look { bad: addr_bad, ..mono }));
-                            st.field(ui, t(Key::PsRole), None, None, |ui, w| fields::line(ui, &mut p.role, "payout", w, plain));
+                            st.field(ui, t(Key::PsRole), Some(t(Key::PsRoleRule)), None, |ui, w| fields::line(ui, &mut p.role, "", w, plain));
                             st.field(ui, t(Key::KitNoteLabel), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut p.note, "", w, plain));
                             if address_local {
                                 let _ = pin_field(st, ui, t(Key::PsLocalKey), None, "persona-pin", &mut p.pin, shake, !busy);
@@ -1026,8 +1063,8 @@ impl Win {
                                     p.address = hex20(&c.address);
                                     p.trouble = None;
                                 }
-                                Ok(_) => p.trouble = Some(crate::fault::Fault::known(crate::fault::Known::ConsentRefused, "ROOT".to_string())),
-                                Err(_) => p.trouble = Some(crate::fault::Fault::known(crate::fault::Known::ConsentRefused, "FORM".to_string())),
+                                Ok(_) => p.trouble = Some(crate::action::face_barred(zikaron_glue::facegate::Barred::Consent("ROOT".to_string()))),
+                                Err(_) => p.trouble = Some(crate::action::face_barred(zikaron_glue::facegate::Barred::Consent("FORM".to_string()))),
                             }
                         }
                         sheet::foot_note(ui, t(Key::PsSaidKey));
@@ -1044,7 +1081,8 @@ impl Win {
                         });
                     }
                     Sheet::Home => {
-                        zikaron_ui::fields::rows(ui, |ui, f| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = tk::S2;
                             for (chain, name) in &chains {
                                 let held = books.as_ref().and_then(|b| b.chains.iter().find(|(c, _)| c == chain)).map(|(_, b)| matches!(b, crate::facex::Book::Read { plan: Ok(crate::rotatex::Enrol::Held), .. }));
                                 let open = held == Some(true) && current_home != Some(*chain);
@@ -1055,26 +1093,13 @@ impl Win {
                                 } else {
                                     t(Key::PsEnterFirst)
                                 };
-                                let (resp, _) = f.choice(
-                                    ui,
-                                    open,
-                                    p.home == Some(*chain),
-                                    |ui| {
-                                        ui.label(egui::RichText::new(name).font(Type::Body.font()).color(c(if open { C::Ink } else { C::Ink3 })));
-                                    },
-                                    |ui| {
-                                        if !why.is_empty() {
-                                            ui.label(egui::RichText::new(why).font(Type::Small.font()).color(c(C::Ink3)));
-                                        }
-                                    },
-                                );
+                                let resp = zikaron_ui::full::radio_row(ui, egui::Id::new(("persona-home", *chain)), p.home == Some(*chain), open, name, None, why);
                                 zikaron_ui::probe::spot(ui.ctx(), &format!("persona:pick:{chain}"), resp.rect);
                                 if open && resp.clicked() {
                                     p.home = Some(*chain);
                                 }
                             }
                         });
-                        sheet::foot_note(ui, t(Key::PsSaidPublic));
                     }
                     Sheet::Enter { chain } => {
                         let name = chains.iter().find(|(c, _)| c == chain).map(|(_, n)| n.clone()).unwrap_or_else(|| chain.to_string());
@@ -1186,7 +1211,7 @@ impl Win {
                         let id_bad = crate::addressedx::not_address(&p.consent_id, crate::addressedx::Takes::OrMarker);
                         fields::stack(ui, |ui, st| {
                             st.field(ui, t(Key::ConsentIdentity), None, id_bad.then(|| (t(Key::ConsentIdentityWhy), true)), |ui, w| fields::line(ui, &mut p.consent_id, t(Key::ConsentIdentityHint), w, fields::Look { mono: true, bad: id_bad, ..Default::default() }));
-                            st.field(ui, t(Key::PsRole), None, None, |ui, w| fields::line(ui, &mut p.consent_role, "payout", w, fields::Look::default()));
+                            st.field(ui, t(Key::PsRole), Some(t(Key::PsRoleRule)), None, |ui, w| fields::line(ui, &mut p.consent_role, "", w, fields::Look::default()));
                         });
                         zikaron_ui::fields::rows(ui, |ui, f| {
                             let _ = f.info(ui, t(Key::Address), card::Show::Mono(&mine));
@@ -1260,6 +1285,11 @@ fn draw_block_in(ui: &mut egui::Ui, b: &Block) -> Option<Does> {
             let _ = f.info(ui, &b.empty, card::Show::Empty(""));
         }
         for l in &b.lines {
+            if let (Some(Value::Switch(on)), Some(p)) = (&l.value, &l.key) {
+                let (_, r) = f.line(ui, None, &l.title, &l.sub, false, false, c(C::Ink), |ui| toggle::switch(ui, *on, p.on));
+                take(ui, p, &r, &mut hit);
+                continue;
+            }
             if l.key.is_none() && l.pills.is_empty() {
                 let _ = match &l.value {
                     Some(Value::Copy(v)) => f.info(ui, &l.title, card::Show::Copy(v)),
@@ -1267,7 +1297,7 @@ fn draw_block_in(ui: &mut egui::Ui, b: &Block) -> Option<Does> {
                     Some(Value::Mono(v)) => f.info(ui, &l.title, card::Show::Mono(v)),
                     Some(Value::Text(v)) => f.info(ui, &l.title, card::Show::Text(v)),
                     Some(Value::Quiet(v)) => f.info(ui, &l.title, card::Show::Empty(v)),
-                    None => f.info(ui, &l.title, card::Show::Empty("")),
+                    Some(Value::Switch(_)) | None => f.info(ui, &l.title, card::Show::Empty("")),
                 };
                 continue;
             }
@@ -1296,7 +1326,7 @@ fn draw_block_in(ui: &mut egui::Ui, b: &Block) -> Option<Does> {
                     Some(Value::Name { lay, .. }) => {
                         ui.label(egui::RichText::new(lay).font(Type::Note.font()).color(c(C::Ink)));
                     }
-                    None => {}
+                    Some(Value::Switch(_)) | None => {}
                 }
             });
         }
@@ -1342,6 +1372,7 @@ pub struct PersonaOut {
     pub entry: u64,
     pub blank: usize,
     pub cut_short: Vec<String>,
+    pub card_step: Option<(usize, usize)>,
 }
 
 pub fn probe_persona_run(ctx: &egui::Context, shell: Shell, start: Place, steps: &[PersonaStep], mut hook: impl FnMut(&mut Shell, &str), width: f32, height: f32) -> (Shell, Vec<PersonaOut>) {
@@ -1559,6 +1590,7 @@ pub fn probe_persona_run(ctx: &egui::Context, shell: Shell, start: Place, steps:
             entry: win.ux.nav.entry_key,
             blank: blank.get(),
             cut_short: zikaron_ui::probe::cuts_short(ctx).into_iter().filter(|(l, _)| l.order == egui::Order::Foreground).map(|(_, t)| t).collect(),
+            card_step: win.card_step(),
         });
     }
     (win.shell, outs)

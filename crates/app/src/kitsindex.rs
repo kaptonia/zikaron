@@ -264,11 +264,13 @@ pub fn add(machine: &Path, home: &crate::home::Home, kit: &Path, id: &str, creat
     Ok(row)
 }
 
+fn row_here(rows: &[Row], path: &str, root: &str) -> Result<usize, Fault> {
+    rows.iter().position(|r| r.path == path && r.root.eq_ignore_ascii_case(root)).ok_or_else(|| Fault::known(Known::SubjectMissing, path.to_string()))
+}
+
 pub fn set_link(machine: &Path, path: &str, link: &str, root: &str, kits_room: &Path, publish: Option<&str>) -> Result<Option<String>, Fault> {
     let mut rows = read(machine)?.unwrap_or_default();
-    let Some(at) = rows.iter().position(|r| r.path == path && r.root.eq_ignore_ascii_case(root)) else {
-        return Err(Fault::known(Known::SubjectMissing, path.to_string()));
-    };
+    let at = row_here(&rows, path, root)?;
     let mut o = overrides(machine)?;
     o.retain(|(k, _)| k != path);
     let t = link.trim();
@@ -305,11 +307,9 @@ pub fn relink(machine: &Path, root: &str, kits_room: &Path, publish: Option<&str
     Ok(n)
 }
 
-pub fn drop_copy(machine: &Path, path: &str) -> Result<(Row, bool), Fault> {
+pub fn drop_copy(machine: &Path, path: &str, root: &str) -> Result<(Row, bool), Fault> {
     let mut rows = read(machine)?.unwrap_or_default();
-    let Some(at) = rows.iter().position(|r| r.path == path) else {
-        return Err(Fault::known(Known::SubjectMissing, path.to_string()));
-    };
+    let at = row_here(&rows, path, root)?;
     let row = rows[at].clone();
     let dir = PathBuf::from(&row.path);
     let same = match (&row.one_time, crate::addressedx::one_time_of(&dir)) {
@@ -323,13 +323,18 @@ pub fn drop_copy(machine: &Path, path: &str) -> Result<(Row, bool), Fault> {
         std::fs::remove_dir_all(&dir).map_err(|e| classify(&e, &row.path))?;
     }
     rows.remove(at);
-    let mut o = overrides(machine)?;
-    if o.iter().any(|(k, _)| *k == row.path) {
-        o.retain(|(k, _)| *k != row.path);
-        write_overrides(machine, &o)?;
-    }
+    forget_links(machine, std::slice::from_ref(&row.path))?;
     write(machine, &rows)?;
     Ok((row, same))
+}
+
+pub fn forget_links(machine: &Path, paths: &[String]) -> Result<(), Fault> {
+    let mut o = overrides(machine)?;
+    if o.iter().any(|(k, _)| paths.contains(k)) {
+        o.retain(|(k, _)| !paths.contains(k));
+        write_overrides(machine, &o)?;
+    }
+    Ok(())
 }
 
 pub fn rebase(machine: &Path, from: &Path, to: &Path) -> Result<usize, Fault> {

@@ -442,12 +442,12 @@ impl Endpoint for Http {
 }
 
 pub struct Recorder {
-    inner: Box<dyn Endpoint>,
+    inner: Box<dyn Endpoint + Send>,
     pub exchanges: Vec<W>,
 }
 
 impl Recorder {
-    pub fn new(inner: Box<dyn Endpoint>) -> Recorder {
+    pub fn new(inner: Box<dyn Endpoint + Send>) -> Recorder {
         Recorder { inner, exchanges: Vec::new() }
     }
 }

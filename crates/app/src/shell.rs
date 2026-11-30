@@ -68,18 +68,6 @@ impl Banner {
 
 pub use crate::nav::Page;
 
-fn chain_answered(d: &Done) -> bool {
-    match d {
-        Done::Chain { .. } | Done::Audited { .. } | Done::Book { .. } => true,
-        Done::Anchored { confirmed, .. } => *confirmed,
-        Done::Diligence(_) => true,
-        Done::Verified(v) => v.review.is_ok(),
-        Done::Reviewed { now, .. } => now.is_some(),
-        Done::Checked(c) => c.basis.is_ok() || c.now_from == crate::checkx::NowFrom::Chain,
-        _ => false,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vault {
     Read(crate::keybox::State),
@@ -152,7 +140,6 @@ pub struct Hydrated {
     pub verdicts: Vec<(String, crate::lastread::Verdict)>,
     pub kits_root: Option<String>,
     pub kits_index: Option<Vec<crate::kitsindex::Row>>,
-    pub read_nets: Option<Vec<crate::readnets::Net>>,
     pub unfetched: Option<crate::restorex::State>,
     pub handed_off: Option<String>,
     pub pens: Option<[u8; 32]>,
@@ -178,7 +165,7 @@ impl Hydrated {
         let rooted = crate::ledgerx::rooted(home);
         let remembered = match crate::lastread::load_anchored(home) {
             Ok(a) => {
-                let chain = settings.chain_id;
+                let chain = settings.chain_id();
                 a.map(|mut x| {
                     x.rows.retain(|(_, (c, _))| Some(*c) == chain);
                     x
@@ -191,7 +178,7 @@ impl Hydrated {
         };
         let (verdicts, bad) = crate::lastread::load_verdicts(home);
         troubles.extend(bad);
-        let (kits_root, kits_index, read_nets, more) = kits_now(Some(home));
+        let (kits_root, kits_index, more) = kits_now(Some(home));
         troubles.extend(more);
         let unfetched = match crate::restorex::standing(home) {
             Ok(s) => s,
@@ -202,7 +189,7 @@ impl Hydrated {
         };
         let pens = pens_mark();
         let handed_off = handed_off(home, &mut troubles);
-        Ok(Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, verdicts, kits_root, kits_index, read_nets, unfetched, handed_off, pens, aside: aside_now(), troubles })
+        Ok(Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, verdicts, kits_root, kits_index, unfetched, handed_off, pens, aside: aside_now(), troubles })
     }
 }
 
@@ -224,7 +211,7 @@ fn aside_now() -> Vec<OldData> {
         .collect()
 }
 
-fn kits_now(home: Option<&crate::home::Home>) -> (Option<String>, Option<Vec<crate::kitsindex::Row>>, Option<Vec<crate::readnets::Net>>, Vec<Fault>) {
+fn kits_now(home: Option<&crate::home::Home>) -> (Option<String>, Option<Vec<crate::kitsindex::Row>>, Vec<Fault>) {
     let mut troubles = Vec::new();
     let root = home.and_then(|h| crate::ledgerx::root_of(h).ok());
     let index = match crate::home::machine_dir().and_then(|m| crate::kitsindex::read(&m)) {
@@ -234,14 +221,7 @@ fn kits_now(home: Option<&crate::home::Home>) -> (Option<String>, Option<Vec<cra
             None
         }
     };
-    let nets = match crate::action::read_nets_now() {
-        Ok(n) => Some(n),
-        Err(f) => {
-            troubles.push(f);
-            None
-        }
-    };
-    (root, index, nets, troubles)
+    (root, index, troubles)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +290,14 @@ struct GatesShown {
     said: Result<(), Fault>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendNow {
+    Can(usize),
+    Reading,
+    Out,
+    Nothing,
+}
+
 pub struct Shell {
     pub page: Page,
     pub tasks: Tasks,
@@ -330,6 +318,7 @@ pub struct Shell {
     pub identities: Option<crate::identity::Registry>,
     pub new_words: Option<crate::identity::Fresh>,
     pub new_label: Option<String>,
+    pub opened: Option<crate::keybox::Opened>,
     pub words: Option<Vec<crate::secret::Secret>>,
     pub home: Option<Home>,
     pub lock: Option<Lock>,
@@ -430,9 +419,9 @@ pub struct Shell {
     pub keeps: Vec<Keep>,
     pub keep_inline: bool,
     pub kits_index: Option<Vec<crate::kitsindex::Row>>,
-    pub read_nets: Option<Vec<crate::readnets::Net>>,
-    pub net_reads: Vec<(u64, crate::key::Address, crate::widex::Reading)>,
-    pub basis_read: Option<(u64, crate::key::Address, Option<crate::widex::Reading>)>,
+    pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::chainx::Checked)>>,
+    pub chain_saved: Option<Result<(), crate::fault::Fault>>,
+    pub chain_reads: Vec<(u64, crate::own::Verdicts)>,
     pub kits_root: Option<String>,
     pub clock: fn() -> u64,
     pub diligence: Option<crate::diligx::Read>,
@@ -473,6 +462,7 @@ pub struct Shell {
     pub door: Option<crate::door::Door>,
     pub door_doing: Option<crate::door::Doing>,
     pub door_acting: bool,
+    pub door_first: bool,
     pub door_told: Vec<crate::action::Applied>,
     pub door_waker: Option<crate::door::Waker>,
     pub door_shut: Option<(std::path::PathBuf, Fault)>,
@@ -547,6 +537,7 @@ impl Shell {
             identities: None,
             new_words: None,
             new_label: None,
+            opened: None,
             words: None,
             home: None,
             lock: None,
@@ -636,9 +627,9 @@ impl Shell {
             verdicts: Vec::new(),
             clock: crate::lastread::now_secs,
             kits_index: None,
-            read_nets: None,
-            net_reads: Vec::new(),
-            basis_read: None,
+            chain_check: None,
+            chain_saved: None,
+            chain_reads: Vec::new(),
             kits_root: None,
             unfetched: None,
             handed_off: None,
@@ -690,6 +681,7 @@ impl Shell {
             door: None,
             door_doing: None,
             door_acting: false,
+            door_first: false,
             door_told: Vec::new(),
             door_waker: None,
             door_shut: None,
@@ -983,6 +975,10 @@ impl Shell {
         self.peeks.iter().find(|(a, _)| a == ask).map(|(_, g)| g)
     }
 
+    pub fn other_role(&self) -> crate::roles::Role {
+        self.seat_wish.unwrap_or(self.settings.role).other()
+    }
+
     pub fn identity_listed(&self) -> bool {
         self.identities.as_ref().and_then(|r| r.now()).is_some()
     }
@@ -1040,6 +1036,19 @@ impl Shell {
         self.next_batch(usize::MAX).len()
     }
 
+    pub fn send_now(&self) -> SendNow {
+        let n = self.sendable_now();
+        if n > 0 {
+            SendNow::Can(n)
+        } else if self.sendable_reading() {
+            SendNow::Reading
+        } else if !self.queue.submitted().is_empty() {
+            SendNow::Out
+        } else {
+            SendNow::Nothing
+        }
+    }
+
     pub fn sendable_reading(&self) -> bool {
         self.next_lane(usize::MAX).is_none() && !self.queue.items.is_empty() && !self.placed_now() && !self.failed.contains_key(&crate::task::Kind::Ledger)
     }
@@ -1077,7 +1086,7 @@ impl Shell {
     pub fn next_lane(&self, n: usize) -> Option<(u64, Vec<String>)> {
         let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
         let placed = crate::queue::place_in(rows, &self.seat_chains);
-        let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id.unwrap_or(0) } else { c }, ids);
+        let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id().unwrap_or(0) } else { c }, ids);
         if self.queue.items.iter().all(|q| placed(&q.id).is_some()) {
             return self.queue.next_batch(n, placed).map(anchoring);
         }
@@ -1087,6 +1096,25 @@ impl Shell {
             return None;
         };
         self.queue.next_batch(n, |id| places.get(&id.to_ascii_lowercase()).copied()).map(anchoring)
+    }
+
+    pub fn batches_through(&self, own: &str) -> Option<usize> {
+        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
+        let placed = crate::queue::place_in(rows, &self.seat_chains);
+        let key = (self.book_mark, self.rows_gen, self.home.as_ref().map(|h| h.root().to_path_buf()));
+        let places = self.places_read.get(&key);
+        let by_rows = self.queue.items.iter().all(|q| placed(&q.id).is_some());
+        let place = |id: &str| if by_rows { placed(id) } else { places.as_ref().and_then(|p| p.get(&id.to_ascii_lowercase()).copied()) };
+        let mut left = self.queue.clone();
+        left.items.retain(|q| !q.step.in_flight());
+        for n in 1..=left.items.len() {
+            let (_, ids) = left.next_batch(usize::MAX, &place)?;
+            if ids.iter().any(|i| i.eq_ignore_ascii_case(own)) {
+                return Some(n);
+            }
+            left.items.retain(|q| !ids.contains(&q.id));
+        }
+        None
     }
 
     pub fn carried_on(&self, id: &str) -> Option<Option<u64>> {
@@ -1101,14 +1129,18 @@ impl Shell {
     }
 
     pub fn basis_chains(&self) -> Vec<(u64, crate::key::Address, u64)> {
-        let (Some(chain), Some(registry)) = (self.settings.chain_id, self.settings.registry) else { return Vec::new() };
-        let mut out = vec![(chain, registry, self.settings.from_block)];
-        for e in &self.settings.earlier {
+        let (Some(chain), Some(registry)) = (self.settings.chain_id(), self.settings.registry()) else { return Vec::new() };
+        let mut out = vec![(chain, registry, self.settings.from_block())];
+        for e in &self.settings.earlier() {
             if !out.iter().any(|(c, _, _)| *c == e.chain_id) {
                 out.push((e.chain_id, crate::key::Address(e.registry), e.from_block));
             }
         }
         out
+    }
+
+    pub fn basis_sites(&self) -> Vec<(u64, crate::key::Address, u64, zikaron_anchor::revoke::Sites)> {
+        self.basis_chains().into_iter().map(|(c, r, f)| (c, r, f, self.settings.sites(c))).collect()
     }
 
     pub fn rest_key_tail(&self, base: &str) -> Option<String> {
@@ -1132,6 +1164,7 @@ impl Shell {
                 registry: registry.0,
                 urls: self.endpoints.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect(),
                 from_block,
+                sites: self.settings.sites(chain),
             })
             .collect()
     }
@@ -1278,11 +1311,10 @@ impl Shell {
                         self.take_settings(root, settings, *at);
                     }
                 }
-                Kept::Kits { open, root, index, nets, troubles } => {
+                Kept::Kits { open, root, index, troubles } => {
                     if self.home.as_ref().map(|h| h.root().to_path_buf()) == *open {
                         self.kits_root = root.clone();
                         self.kits_index = index.clone();
-                        self.read_nets = nets.clone();
                     }
                     self.faults.extend(troubles.iter().cloned());
                 }
@@ -1476,7 +1508,7 @@ impl Shell {
         if !self.audit_in_step() {
             return false;
         }
-        let (Some(a), Some(root), Some(chain)) = (self.audit.as_ref(), self.home.as_ref().map(|h| h.root().to_path_buf()), self.settings.chain_id) else { return false };
+        let (Some(a), Some(root), Some(chain)) = (self.audit.as_ref(), self.home.as_ref().map(|h| h.root().to_path_buf()), self.settings.chain_id()) else { return false };
         let unanchored: Vec<String> = crate::auditx::entry_ids(&a.report, Key::Unanchored).into_iter().collect();
         let mut entries: Vec<String> = crate::auditx::entry_ids(&a.report, Key::Anchored).into_iter().collect();
         entries.extend(unanchored.iter().cloned());
@@ -1493,14 +1525,14 @@ impl Shell {
     }
 
     pub fn chain_set(&self) -> bool {
-        self.settings.chain_id.is_some() && self.settings.registry.is_some() && !self.endpoints.is_empty()
+        self.settings.chain_id().is_some() && self.settings.registry().is_some() && !self.endpoints.is_empty()
     }
 
     fn audit_possible(&self) -> bool {
         if self.home.is_none() || !self.rooted {
             return false;
         }
-        if self.settings.chain_id.is_none() || self.settings.registry.is_none() || self.endpoints.is_empty() {
+        if self.settings.chain_id().is_none() || self.settings.registry().is_none() || self.endpoints.is_empty() {
             return false;
         }
         !self.tasks.in_flight(crate::task::Kind::Audit)
@@ -1565,8 +1597,8 @@ impl Shell {
     pub fn tail_due(&self) -> bool {
         self.home.is_some()
             && (self.unfetched.is_some() || self.tail_wanted)
-            && self.settings.chain_id.is_some()
-            && self.settings.registry.is_some()
+            && self.settings.chain_id().is_some()
+            && self.settings.registry().is_some()
             && !self.endpoints.is_empty()
             && !self.tasks.in_flight(crate::task::Kind::Fetch)
             && self.tail_asked != Some(self.book_mark)
@@ -1621,8 +1653,8 @@ impl Shell {
         if !self.rooted {
             return false;
         }
-        if self.settings.chain_id.is_none()
-            || self.settings.registry.is_none()
+        if self.settings.chain_id().is_none()
+            || self.settings.registry().is_none()
             || self.endpoints.is_empty()
         {
             return false;
@@ -1746,7 +1778,7 @@ impl Shell {
     }
 
     pub fn install(&mut self, h: Hydrated) {
-        let Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, verdicts, kits_root, kits_index, read_nets, unfetched, handed_off, pens, aside, troubles } = h;
+        let Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, verdicts, kits_root, kits_index, unfetched, handed_off, pens, aside, troubles } = h;
         self.settings = settings;
         self.endpoints = endpoints;
         self.seen_entries = Some(seen_entries);
@@ -1759,7 +1791,6 @@ impl Shell {
         self.verdicts = verdicts;
         self.kits_root = kits_root;
         self.kits_index = kits_index;
-        self.read_nets = read_nets;
         self.unfetched = unfetched;
         self.handed_off = handed_off;
         self.seen_pens = pens;
@@ -1771,22 +1802,16 @@ impl Shell {
         self.aside = aside_now();
     }
 
-    pub fn reread_kits(&mut self) {
-        let (root, index, nets, troubles) = kits_now(self.home.as_ref());
-        self.kits_root = root;
-        self.kits_index = index;
-        self.read_nets = nets;
-        self.faults.extend(troubles);
+    pub fn kits_here(&self) -> Option<Vec<crate::kitsindex::Row>> {
+        let (rows, root) = (self.kits_index.as_ref()?, self.kits_root.as_deref()?);
+        Some(rows.iter().filter(|r| r.root.eq_ignore_ascii_case(root)).cloned().collect())
     }
 
-    pub fn reread_nets(&mut self) {
-        match crate::action::read_nets_now() {
-            Ok(n) => self.read_nets = Some(n),
-            Err(f) => {
-                self.read_nets = None;
-                self.faults.push(f);
-            }
-        }
+    pub fn reread_kits(&mut self) {
+        let (root, index, troubles) = kits_now(self.home.as_ref());
+        self.kits_root = root;
+        self.kits_index = index;
+        self.faults.extend(troubles);
     }
 
     pub fn review_due(&self, now: f64, last_tick: f64) -> bool {
@@ -1797,7 +1822,7 @@ impl Shell {
         if every == 0 || self.home.is_none() || self.endpoints.is_empty() {
             return false;
         }
-        if self.settings.chain_id.is_none() || self.settings.registry.is_none() {
+        if self.settings.chain_id().is_none() || self.settings.registry().is_none() {
             return false;
         }
         if self.tasks.in_flight(crate::task::Kind::Review) {
@@ -1922,6 +1947,7 @@ impl Shell {
             backup_seen: _,
             new_words: _,
             new_label: _,
+            opened: _,
             words: _,
             book_mark: _,
             send_backoff: _,
@@ -1931,9 +1957,9 @@ impl Shell {
             verdicts,
             clock: _,
             kits_index: _,
-            read_nets: _,
-            net_reads: _,
-            basis_read: _,
+            chain_check: _,
+            chain_saved: _,
+            chain_reads,
             kits_root: _,
             unfetched,
             handed_off,
@@ -1957,6 +1983,7 @@ impl Shell {
             door: _,
             door_doing: _,
             door_acting: _,
+            door_first: _,
             door_told: _,
             door_waker: _,
             door_shut: _,
@@ -2146,6 +2173,7 @@ impl Shell {
         *followed = false;
         *persona = crate::facex::State::Unread;
         *face_books = None;
+        chain_reads.clear();
         *face_pair = None;
         *reroot_fee = None;
         if !home {
@@ -2400,7 +2428,7 @@ impl Shell {
                 }
             }
             if let Ok(d) = &o.result {
-                if chain_answered(d) {
+                if crate::landing::chain_answered(d) {
                     self.status = None;
                     self.chain_read_at = Some(now);
                 }
@@ -2425,7 +2453,7 @@ impl Shell {
                 Ok(Done::CliPath(s)) => self.cli_path = Some(s.clone()),
                 Ok(Done::GatePassed { .. }) | Ok(Done::Issued { .. }) | Ok(Done::Withdrew { .. }) | Ok(Done::FaceCleared { .. }) => {}
                 Ok(Done::Gas { .. }) | Ok(Done::Took { .. }) | Ok(Done::Hashed { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}
-                Ok(Done::Extracted { .. }) => {}
+                Ok(Done::Extracted { .. }) | Ok(Done::Others(_)) => {}
                 Ok(Done::Cleaned { plan, done }) => self.cleaned = Some((plan.clone(), *done)),
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
                 Ok(Done::Archive { bytes, items, skipped, mirror, records, machine_items, backed, mark }) => {
@@ -2570,17 +2598,19 @@ impl Shell {
                 Ok(Done::RerootFee(f)) => self.reroot_fee = Some(f.clone()),
                 Ok(Done::FaceJoined(j)) => self.face_joined = Some(j.as_ref().clone()),
                 Ok(Done::FaceBooks(b)) => self.face_books = Some(b.clone()),
-                Ok(Done::BasisRead { chain, registry, from_block, reading, said, after_nodes, asked }) => {
-                    if !crate::action::basis_read(self, *chain, *registry, *from_block, *reading, said.clone(), *after_nodes, *asked) {
+                Ok(Done::ChainChecked { cells, record, verdicts, then }) => {
+                    if !crate::action::chain_checked(self, cells, record, verdicts, *then) {
                         o.stale = true;
                     }
                 }
-                Ok(Done::NetRead { chain_id, registry, nodes, reading }) => {
-                    let same = self.read_nets.as_ref().map(|t| t.iter().any(|n| n.is(*chain_id, registry) && n.nodes == *nodes)).unwrap_or(false);
-                    if same {
-                        self.net_reads.retain(|(c, r, _)| !(c == chain_id && r == registry));
-                        self.net_reads.push((*chain_id, *registry, *reading));
-                    }
+                Ok(Done::ChainRead { chain, verdicts }) => {
+                    self.chain_reads.retain(|(c, _)| c != chain);
+                    self.chain_reads.push((*chain, verdicts.clone()));
+                    self.chain_reads.sort_by_key(|(c, _)| *c);
+                }
+                Ok(Done::ChainsRead(reads)) => {
+                    self.chain_reads = reads.clone();
+                    self.chain_reads.sort_by_key(|(c, _)| *c);
                 }
                 Ok(Done::Submitted { .. }) | Ok(Done::Anchored { .. }) if o.earlier => {
                     if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {
@@ -2612,11 +2642,11 @@ impl Shell {
                                 }
                             }
                             Some((Err(f), _)) => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
                                 self.faults.push(f.clone());
                             }
                             None => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
                                 if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {
                                     self.leave(Keep::Queue { root });
                                 }
@@ -2787,7 +2817,7 @@ impl Shell {
             self.note_audit_lag(now);
         }
         if std::mem::take(&mut self.tail_again) && !self.rekeying && !self.swapping && self.take_tail_due() {
-            let _ = crate::action::apply(self, crate::action::Action::CheckTail);
+            let _ = crate::action::apply(self, crate::action::Action::CheckTail { every: false });
         }
         self.keep_turn();
         self.door_turn(&got);
@@ -2953,9 +2983,12 @@ fn primary_reading() -> Option<(String, crate::keybox::PrimaryKind)> {
     }
 }
 
-fn gas_source(s: &Settings) -> (Option<u64>, Option<crate::key::Address>, std::collections::BTreeSet<&str>, std::collections::BTreeSet<&str>) {
-    let rest = if s.rest_on { s.rest.iter().map(String::as_str).collect() } else { std::collections::BTreeSet::new() };
-    (s.chain_id, s.registry, s.endpoints.iter().map(String::as_str).collect(), rest)
+fn gas_source(s: &Settings) -> (Option<u64>, Option<crate::key::Address>, std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
+    let rest = match s.write_chain() {
+        Some(w) if s.rest_on => w.rest.iter().cloned().collect(),
+        _ => std::collections::BTreeSet::new(),
+    };
+    (s.chain_id(), s.registry(), s.endpoints().into_iter().collect(), rest)
 }
 
 pub const FOLLOW_EVERY: f64 = 1.0;
@@ -2987,7 +3020,7 @@ pub enum Kept {
     Machine(Result<crate::machine::Machine, Fault>, u64),
     Settings { root: std::path::PathBuf, settings: Result<Settings, Fault>, at: u64 },
     Wrote(Result<(), Fault>),
-    Kits { open: Option<std::path::PathBuf>, root: Option<String>, index: Option<Vec<crate::kitsindex::Row>>, nets: Option<Vec<crate::readnets::Net>>, troubles: Vec<Fault> },
+    Kits { open: Option<std::path::PathBuf>, root: Option<String>, index: Option<Vec<crate::kitsindex::Row>>, troubles: Vec<Fault> },
     Register(Result<crate::identity::Registry, Fault>, u64),
     Queue { root: std::path::PathBuf, queue: Result<crate::queue::Queue, Fault>, at: u64 },
     Followed { root: std::path::PathBuf, queue: Option<Result<crate::queue::Queue, Fault>>, owed: Vec<String>, at: u64 },
@@ -3006,8 +3039,8 @@ pub fn keep(all: Vec<Keep>, hand: Option<crate::lock::Hand>, writer: bool) -> Ve
     };
     let kits = |open: &Option<std::path::PathBuf>| {
         let home = open.as_ref().map(|r| crate::home::Home::bare(r.clone()));
-        let (root, index, nets, troubles) = kits_now(home.as_ref());
-        Kept::Kits { open: open.clone(), root, index, nets, troubles }
+        let (root, index, troubles) = kits_now(home.as_ref());
+        Kept::Kits { open: open.clone(), root, index, troubles }
     };
     let mut out = Vec::new();
     for k in all {

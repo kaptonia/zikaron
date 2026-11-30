@@ -49,6 +49,10 @@ pub fn nodes_of(s: &crate::settings::Settings) -> Vec<Endpoint> {
     zikaron_send::node::settings_nodes(&s.ground())
 }
 
+pub fn chain_nodes(g: &zikaron_seal::ground::Ground, chain: u64) -> Vec<String> {
+    zikaron_send::node::written_of(g, chain)
+}
+
 fn layer_key(l: Layer) -> crate::lang::Key {
     match l {
         Layer::Name => crate::lang::Key::Tail232,
@@ -300,6 +304,25 @@ pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Fault> {
     zikaron_send::node::head_block(eps, chain).map_err(Fault::from)
 }
 
+pub fn heads(eps: &[Endpoint], chains: &[u64], within: Option<std::time::Duration>) -> Vec<(u64, Result<(u64, usize), Fault>)> {
+    let each: Vec<zikaron_anchor::endpoints::Each<Vec<Endpoint>>> = chains.iter().map(|c| zikaron_anchor::endpoints::Each::new(*c, eps.iter().filter(|e| e.chain == *c).cloned().collect(), within)).collect();
+    zikaron_anchor::endpoints::each_chain(each, |c, mine: Vec<Endpoint>| head_block(&mine, c), |_, _| {})
+        .into_iter()
+        .map(|(c, got)| {
+            let r = match got {
+                zikaron_anchor::endpoints::Got::Read(h) => Ok(h),
+                zikaron_anchor::endpoints::Got::Failed(f) => Err(f),
+                zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => Err(late(c)),
+            };
+            (c, r)
+        })
+        .collect()
+}
+
+pub fn late(chain: u64) -> Fault {
+    Fault::known(crate::fault::Known::Unreachable, crate::lang::both_of(|| format!("chainId={chain} {}", crate::lang::t(crate::lang::Key::BadgeDown))))
+}
+
 pub use zikaron_send::notices::NowFrom;
 
 pub fn now_of(injected: Option<u64>, eps: &[Endpoint], chain: Option<u64>) -> (Option<u64>, NowFrom) {
@@ -351,14 +374,15 @@ pub fn fingerprint_gate_counted(chain: u64, registry: &[u8; 20], nodes: &[String
     zikaron_send::fingerprint::gate_counted(chain, registry, nodes, pinned)
 }
 
-pub fn notices(eps: &[Endpoint], chain: u64) -> Result<NoticeRead, NoticeUnread> {
+pub fn notices(eps: &[Endpoint], chain: u64, sites: zikaron_anchor::revoke::Sites, grants: &[&[u8]]) -> Result<NoticeRead, NoticeUnread> {
     speak();
-    zikaron_send::notices::read(eps, chain)
+    zikaron_send::notices::read(eps, chain, sites, &zikaron_glue::notices::asked_for(grants))
 }
 
 pub use zikaron_send::notices::{Read as NoticeRead, Unread as NoticeUnread};
 
-pub use zikaron_send::fingerprint::{Gate as FingerprintGate, Why as FingerprintMiss};
+pub use zikaron_send::fingerprint::{check as contract_check, Checked, Gate as FingerprintGate, Why as FingerprintMiss};
+pub use zikaron_send::sites::record as sites_of;
 
 #[cfg(test)]
 pub fn disagree_trouble(words: &str) -> SendTrouble {

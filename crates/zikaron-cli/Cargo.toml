@@ -1,6 +1,6 @@
 [package]
 name = "zikaron-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
@@ -13,7 +13,3 @@ zikaron-glue = { path = "../zikaron-glue" }
 zikaron-os = { path = "../zikaron-os" }
 zikaron-seal = { path = "../zikaron-seal" }
 zikaron-send = { path = "../zikaron-send" }
-
-[[bin]]
-name = "zikaron"
-path = "src/bin/zikaron.rs"

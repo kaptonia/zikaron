@@ -11,6 +11,7 @@ pub mod chain;
 pub mod codes;
 pub mod codes_own;
 pub mod desk;
+pub mod deskport;
 pub mod entropy;
 pub mod entry;
 pub mod faceverbs;
@@ -26,6 +27,7 @@ pub mod named;
 pub mod out;
 pub mod sealed;
 pub mod sealedsend;
+pub mod secretfile;
 pub use zikaron_send::sent;
 
 pub const GRANT_ORIGINALS_ALL: &str = "all";

@@ -282,7 +282,7 @@ fn a_scans_windows_on_one_chain_are_asked_ahead_together() {
     let basis = br#"{"chains":[{"chainId":1,"fromBlock":0,"registries":["0x1111111111111111111111111111111111111111"],"senders":["0x2222222222222222222222222222222222222222"],"toBlock":50},{"chainId":1,"fromBlock":51,"registries":["0x1111111111111111111111111111111111111111"],"senders":["0x3333333333333333333333333333333333333333"],"toBlock":100}]}"#;
     let _action = crate::action::open(None);
     let mut ep = node("http://ahead-scan.test/", 0, Batches::Takes, &tally);
-    let mut eps: Vec<(u64, &mut dyn Endpoint)> = vec![(CHAIN, ep.as_mut())];
+    let mut eps: Vec<(u64, &mut (dyn Endpoint + Send))> = vec![(CHAIN, ep.as_mut())];
     let got = run(basis, &mut eps).expect("scanned");
     assert!(got.is_ok(), "a basis");
     let t = tally.lock().unwrap();

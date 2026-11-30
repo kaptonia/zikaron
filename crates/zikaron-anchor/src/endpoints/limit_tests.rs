@@ -195,7 +195,7 @@ fn limits_in_a_row_rest_at_the_count_and_span_of_the_table() {
 }
 
 #[test]
-fn an_answer_breaks_the_row_and_a_time_out_does_not() {
+fn an_answer_breaks_the_row_and_a_time_out_rests_the_node_at_once() {
     let place = "row-node";
     forget_limits_of(place);
     let limit: Result<W, Trouble> = Err(Trouble::Node(WORDS.into()));
@@ -212,12 +212,11 @@ fn an_answer_breaks_the_row_and_a_time_out_does_not() {
     hear(&limit);
     assert!(resting(place, M).is_some(), "three in a row since the answer");
     forget_limits_of(place);
-    hear(&limit);
     hear(&Err(Trouble::Transport(Broke::Late { node: place.into(), deadline: std::time::Duration::from_secs(5) })));
-    hear(&limit);
-    assert!(resting(place, M).is_none());
-    hear(&limit);
-    assert!(resting(place, M).is_some(), "the time-out left the row as it was");
+    assert!(resting(place, M).is_none(), "a caller's own shorter cap is no time-out of the node");
+    hear(&Err(Trouble::Transport(Broke::Late { node: place.into(), deadline: zikaron_net::Limits::from_env().deadline })));
+    assert!(resting(place, M).is_some(), "a node that answers nothing in the request period rests on the same table at once");
+    assert!(resting(place, "eth_getProof").is_none(), "by method");
 }
 
 #[test]

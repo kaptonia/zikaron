@@ -26,8 +26,8 @@ pub enum Kind {
     Peek,
     Backup,
     Gate,
-    ReadNet,
-    Basis,
+    ChainCheck,
+    ChainReads,
     Gas,
     Take,
     Record,
@@ -73,8 +73,8 @@ impl Kind {
             | Kind::Vet
             | Kind::Peek
             | Kind::Gate
-            | Kind::ReadNet
-            | Kind::Basis
+            | Kind::ChainCheck
+            | Kind::ChainReads
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -114,8 +114,8 @@ impl Kind {
             | Kind::Peek
             | Kind::Backup
             | Kind::Gate
-            | Kind::ReadNet
-            | Kind::Basis
+            | Kind::ChainCheck
+            | Kind::ChainReads
             | Kind::Gas
             | Kind::Take
             | Kind::Extract
@@ -161,8 +161,8 @@ impl Kind {
             | Kind::Peek
             | Kind::Backup
             | Kind::Gate
-            | Kind::ReadNet
-            | Kind::Basis
+            | Kind::ChainCheck
+            | Kind::ChainReads
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -212,8 +212,8 @@ impl Kind {
         Kind::Peek,
         Kind::Backup,
         Kind::Gate,
-        Kind::ReadNet,
-        Kind::Basis,
+        Kind::ChainCheck,
+        Kind::ChainReads,
         Kind::Gas,
         Kind::Take,
         Kind::Record,
@@ -251,7 +251,8 @@ impl Kind {
             | Kind::Review
             | Kind::Held
             | Kind::Gate
-            | Kind::Basis
+            | Kind::ChainCheck
+            | Kind::ChainReads
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -261,7 +262,7 @@ impl Kind {
             | Kind::FaceBooks
             | Kind::Look => true,
             Kind::Regain | Kind::Keep => false,
-            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Peek | Kind::Backup | Kind::ReadNet | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::RerootFee | Kind::CleanList | Kind::Clean | Kind::Behind => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Peek | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::RerootFee | Kind::CleanList | Kind::Clean | Kind::Behind => false,
         }
     }
 
@@ -292,8 +293,8 @@ impl Kind {
             Kind::Peek => "peek",
             Kind::Backup => "backup",
             Kind::Gate => "gate",
-            Kind::ReadNet => "readnet",
-            Kind::Basis => "basis",
+            Kind::ChainCheck => "chaincheck",
+            Kind::ChainReads => "chain-reads",
             Kind::Gas => "gas",
             Kind::Take => "take",
             Kind::Record => "record",

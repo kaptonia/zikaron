@@ -79,6 +79,26 @@ pub fn group_head<R>(ui: &mut egui::Ui, s: &str, trail: impl FnOnce(&mut egui::U
     r
 }
 
+pub fn chain_head<R>(ui: &mut egui::Ui, name: &str, sub: &str, pills: &[(&str, crate::palette::Tone)], trail: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (_, r) = crate::width::then_at(ui, tokens::KEY_H, trail, |ui, room| {
+        ui.spacing_mut().item_spacing.x = tokens::S2;
+        ui.add_space(4.0);
+        let lead = paint::galley(ui, name, Type::Body, c(C::Ink));
+        let lead_w = lead.size().x.min((room - 4.0).max(0.0));
+        let (at, _) = ui.allocate_exact_size(vec2(lead_w, Type::Body.line()), egui::Sense::hover());
+        let p = ui.painter().clone();
+        let _ = paint::at(&p, ui, at.left_center(), egui::Align2::LEFT_CENTER, name, Type::Body, c(C::Ink), lead_w);
+        if !sub.is_empty() {
+            let _ = ui.label(egui::RichText::new(sub).font(Type::Small.font()).color(c(C::Ink2)));
+        }
+        for (p, tone) in pills {
+            let _ = mark::pill(ui, p, *tone);
+        }
+    });
+    ui.add_space((8.0 - ui.spacing().item_spacing.y).max(0.0));
+    r
+}
+
 pub fn group_foot(ui: &mut egui::Ui, s: &str) {
     ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
     indented(ui, paint::wrapped(ui, s, Type::Small.font(), c(C::Ink2), Type::Small.line(), ui.available_width() - 4.0));
@@ -300,6 +320,7 @@ pub fn form<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut Form) -> 
     r
 }
 
+const GLYPH_LEAD: f32 = 28.0 + 16.0;
 const ROW_H: f32 = 56.0;
 const SHEET_ROW_H: f32 = 48.0;
 const TITLE_LINE: f32 = 21.0;
@@ -592,7 +613,7 @@ impl Form {
         match lead {
             Some(Lead::Glyph(g)) => {
                 icons::glyph_at(&p, g, pos2(x + 14.0, rect.center().y), 18.0, crate::palette::mix(c(C::Ink2), c(C::Ink), hot));
-                x += 28.0 + 16.0;
+                x += GLYPH_LEAD;
             }
             Some(Lead::Mark(m)) => {
                 mark::paint_mark(ui.ctx(), &p, pos2(x + 9.0, rect.center().y), m, tokens::MARK);
@@ -849,7 +870,7 @@ impl Form {
     }
 
     pub fn folder(&mut self, ui: &mut egui::Ui, label: &str, path: &str, none: &str) {
-        let room = self.value_room(ui, label, 28.0 + 16.0);
+        let room = self.value_room(ui, label, GLYPH_LEAD);
         let _ = self.line(ui, Some(Lead::Glyph(Glyph::Folder)), label, "", false, false, c(C::Ink), |ui| {
             if path.trim().is_empty() {
                 ui.label(egui::RichText::new(none).font(trail_font()).color(c(C::Ink3)));
@@ -864,6 +885,18 @@ impl Form {
         });
     }
 
+    pub fn file(&mut self, ui: &mut egui::Ui, label: &str, name: &str, whole: &str, none: &str) {
+        let room = self.value_room(ui, label, GLYPH_LEAD);
+        let _ = self.line(ui, Some(Lead::Glyph(Glyph::File)), label, "", false, false, c(C::Ink), |ui| {
+            if name.is_empty() {
+                crate::paint::line(ui, none, Type::Note, c(C::Ink3), room);
+            } else {
+                let r = crate::paint::line(ui, name, Type::Note, c(C::Ink), room);
+                let _ = crate::layer::tip(r, whole);
+            }
+        });
+    }
+
     pub fn go_sub(&mut self, ui: &mut egui::Ui, title: &str, sub: &str) -> egui::Response {
         self.line(ui, None, title, sub, false, true, c(C::Ink), |_| ()).0
     }
@@ -874,6 +907,16 @@ impl Form {
         let _ = self.lit(ui, resp.id, rect, &resp, true);
         let x = rect.left() + self.pad_x();
         Self::words(ui, rect, x, title, "", false, rect.width() - 2.0 * self.pad_x(), c(C::AccentInk), None);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    pub fn add_glyph(&mut self, ui: &mut egui::Ui, glyph: Glyph, title: &str) -> egui::Response {
+        let h = self.height("");
+        let (rect, resp) = self.place(ui, h, egui::Sense::click());
+        let _ = self.lit(ui, resp.id, rect, &resp, true);
+        let x = rect.left() + self.pad_x();
+        icons::glyph_at(ui.painter(), glyph, pos2(x + 8.0, rect.center().y), 16.0, c(C::AccentInk));
+        Self::words(ui, rect, x + 26.0, title, "", false, rect.width() - 2.0 * self.pad_x() - 26.0, c(C::AccentInk), None);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 
@@ -1266,7 +1309,22 @@ impl Form {
     }
 
     pub fn note(&mut self, ui: &mut egui::Ui, s: &str) {
-        self.free(ui, |ui| paint::text(ui, s, Type::Small, c(C::Ink2)));
+        let least = self.height("");
+        let top = ui.cursor().min.y;
+        self.rule(ui, top);
+        let left = ui.max_rect().left();
+        let room = (self.width - 2.0 * self.pad_x()).max(0.0);
+        let text = || egui::RichText::new(s).font(Type::Body.font()).color(c(C::Ink2)).line_height(Some(Type::Body.line()));
+        let words = egui::WidgetText::from(text()).into_galley(ui, Some(egui::TextWrapMode::Wrap), room, egui::FontSelection::Default).size().y;
+        let h = (words + 20.0).max(least);
+        let rect = Rect::from_min_size(pos2(left, top), vec2(self.width, h));
+        ui.allocate_rect(rect, egui::Sense::hover());
+        crate::probe::part(ui.ctx(), ui.layer_id(), rect);
+        let at = Rect::from_min_size(pos2(left + self.pad_x(), rect.center().y - words / 2.0), vec2(room, words));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)));
+        child.add(egui::Label::new(text()).wrap());
+        self.bottom = rect.bottom();
+        self.tail = (h - words) / 2.0;
     }
 
     pub fn nav_big(&mut self, ui: &mut egui::Ui, title: &str, note: &str) -> egui::Response {

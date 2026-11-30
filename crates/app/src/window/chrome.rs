@@ -157,7 +157,7 @@ impl Win {
             self.lock_now(now);
         }
         if switch {
-            self.act(Action::SwitchRole, now);
+            self.act(Action::SwitchRole { to: self.shell.other_role() }, now);
             shell_nav::home(self, motion::Entry::Root, now);
         }
         if status.sync_clicked {

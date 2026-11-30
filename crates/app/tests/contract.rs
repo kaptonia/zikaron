@@ -112,7 +112,7 @@ fn the_contract_answer_is_what_the_tables_say() {
     let verbs = listed(&v);
     let names: Vec<&str> = verbs.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, zikaron_cli::verbs::VERBS.to_vec());
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 99);
     for (name, fl) in &verbs {
         let row: Vec<String> = zikaron_cli::verbs::accepts(name, false).expect("动词没有行").iter().map(|x| x.to_string()).collect();
         assert_eq!(fl, &row, "{name} 的旗单与表不一");
@@ -197,7 +197,7 @@ fn every_verb_takes_exactly_the_flags_the_contract_lists() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 32 * 66);
+    assert_eq!(asked, zikaron_cli::verbs::VERBS.len() * (zikaron_cli::verbs::all_flag_names().len() + 2));
     let _ = std::fs::remove_dir_all(&w);
 }
 
@@ -214,7 +214,9 @@ fn with_home_a_verb_takes_exactly_its_home_row() {
             let second = err.lines().nth(1).unwrap_or_default().to_string();
             asked += 1;
             if zikaron_cli::verbs::BY_HAND.contains(&verb) {
-                if own.contains(&f) || (f == zikaron_cli::args::KEY_FILE && own.contains(&"key")) {
+                if f == zikaron_cli::verbs_own::DATA && own.contains(&f) {
+                    assert_eq!((code, first.as_str(), second.as_str()), (2, "E_ARGS --data", "not taken together with --home (the desktop uses its own identity and ledger)"), "{verb} --home --data: {err}");
+                } else if own.contains(&f) || (f == zikaron_cli::args::KEY_FILE && own.contains(&"key")) {
                     assert_eq!((code, String::from_utf8_lossy(&out).trim()), (1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#), "{verb} --home --{f}: done on the desktop by hand: {err}");
                 } else {
                     assert_eq!((code, first.as_str(), second.as_str()), (2, format!("E_ARGS --{f}").as_str(), "not among this verb's flags"), "{verb} --home --{f}: {err}");
@@ -233,13 +235,13 @@ fn with_home_a_verb_takes_exactly_its_home_row() {
             }
         }
     }
-    assert_eq!(asked, 32 * 63);
+    assert_eq!(asked, zikaron_cli::verbs::VERBS.len() * (zikaron_cli::verbs::all_flag_names().len() - 1));
     let _ = std::fs::remove_dir_all(&w);
 }
 
 #[test]
 fn close_is_fed_only_from_the_per_verb_table() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/src");
     let mut calls = 0usize;
     let mut stack = vec![dir.clone()];
     while let Some(d) = stack.pop() {
@@ -262,7 +264,7 @@ fn close_is_fed_only_from_the_per_verb_table() {
 
 #[test]
 fn every_verb_in_the_table_has_its_arm_in_run() {
-    let verbs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/verbs_own.rs")).expect("读不出 verbs_own.rs");
+    let verbs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/src/verbs_own.rs")).expect("读不出 verbs_own.rs");
     let at = verbs.find("pub(crate) fn dispatch(a: &Args) -> Answer {").expect("dispatch");
     let body = &verbs[at..at + verbs[at..].find("\n}\n").expect("dispatch 的尾")];
     let missing: Vec<&str> = zikaron_cli::verbs::VERBS.iter().copied().filter(|v| !body.contains(&format!("        \"{v}\" => "))).collect();
@@ -270,6 +272,19 @@ fn every_verb_in_the_table_has_its_arm_in_run() {
     let arms: Vec<&str> = body.lines().filter_map(|l| l.trim().strip_prefix('"')).filter_map(|l| l.split_once("\" => ").map(|(v, _)| v)).collect();
     let stray: Vec<&str> = arms.iter().copied().filter(|v| !zikaron_cli::verbs::VERBS.contains(v)).collect();
     assert!(stray.is_empty() && arms.len() == zikaron_cli::verbs::VERBS.len(), "run 里有、表里没有行的臂:{stray:?}(臂 {})", arms.len());
+    let mut on_desk: Vec<&str> = arms.iter().copied().filter(|v| body.contains(&format!("        \"{v}\" => crate::desk::on_desktop(),"))).collect();
+    let own = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-cli/src/verbs.rs")).expect("读不出 verbs.rs");
+    for v in ["init", "migrate"] {
+        let at = own.find(&format!("pub(crate) fn {v}(a: &Args) -> Answer {{")).expect("its body");
+        let fn_body = &own[at..at + own[at..].find("\n}\n").expect("its end")];
+        if fn_body.contains("crate::verbs_own::at_desk(a.verb())") {
+            on_desk.push(v);
+        }
+    }
+    on_desk.sort_unstable();
+    let mut table = zikaron_cli::verbs_own::AT_DESK.to_vec();
+    table.sort_unstable();
+    assert_eq!(on_desk, table, "the verbs the credential leaves to the desktop are the ones the dispatch answers so");
 }
 
 #[test]

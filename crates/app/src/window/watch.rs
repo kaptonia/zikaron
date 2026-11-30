@@ -75,7 +75,7 @@ impl Win {
             apply(&mut self.shell, Action::ReviewVault);
         }
         if self.shell.take_tail_due() {
-            apply(&mut self.shell, Action::CheckTail);
+            apply(&mut self.shell, Action::CheckTail { every: false });
         }
         let (stale, due, lags) = (self.shell.audit_stale(), self.shell.audit_due(now, self.last_tick), self.shell.audit_lags(now));
         if !stale && !due && !lags {
@@ -155,7 +155,6 @@ impl Win {
                 }
             });
         });
-        stagger(ui, 1, |ui| self.last_batch_card(ui, false));
         if let Some((k, detail)) = self.shell.status.clone() {
             stagger(ui, 1, |ui| {
                 card::form(ui, |ui, f| {

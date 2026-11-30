@@ -13,6 +13,7 @@ members = [
   "crates/zikaron-glue",
   "crates/zikaron-seal",
   "crates/zikaron-send",
+  "crates/zikaron-together",
   "crates/zikaron-ui",
   "crates/app",
 ]

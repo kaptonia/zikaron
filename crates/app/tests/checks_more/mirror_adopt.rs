@@ -165,3 +165,61 @@ fn a_second_instance_reading_a_home_adopts_nothing() {
     assert!(entries_in_home(&second).is_empty(), "nothing written");
     let _ = std::fs::remove_dir_all(&at);
 }
+
+fn until_landed(ctx: &zikaron_ui::egui::Context, mut shell: app::shell::Shell, kind: app::task::Kind, before: u64) -> app::shell::Shell {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while shell.tasks.landings(kind) <= before {
+        assert!(std::time::Instant::now() < until, "{kind:?} landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        shell = app::window::probe_frames(ctx, shell, app::nav::Place::Settings(app::nav::Section::Keys), None, 1180.0, 760.0, 1).0;
+    }
+    shell
+}
+
+#[test]
+fn after_adopting_in_place_the_answer_that_moves_the_last_sync_reads_the_gas_balance_again() {
+    if super::alone_in(module_path!(), "after_adopting_in_place_the_answer_that_moves_the_last_sync_reads_the_gas_balance_again") {
+        return;
+    }
+    use app::task::{Done, Kind};
+    let (mut shell, at) = fresh_home("adopt-gas");
+    shell
+        .commit_settings(|s| {
+            super::chain_alone(s, Some(31337));
+            super::nodes_on(s, vec!["31337=http://127.0.0.1:9".to_string()]);
+        })
+        .expect("the settings");
+    shell.endpoints = app::chainx::nodes_of(&shell.settings);
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let _ = shell.tasks.spawn(Kind::Chain, || Ok(Done::Chain { gas_wei: Some(0), sources: 1, single_source: true, unanswered: Vec::new(), differed: Vec::new(), head_time: None }));
+    let mut shell = until_landed(&ctx, shell, Kind::Chain, 0);
+    let read_before = shell.tasks.starts(Kind::Chain);
+    assert!(matches!(apply(&mut shell, Action::Adopt { dir: fixture().display().to_string() }), Applied::AdoptedInPlace { .. }));
+    let (shell, _) = app::window::probe_frames(&ctx, shell, app::nav::Place::Settings(app::nav::Section::Data), None, 1180.0, 760.0, 2);
+    assert!(shell.tasks.in_flight(Kind::Audit) || shell.tasks.landings(Kind::Audit) > 0, "after adopting, the self-audit is the task that asks the chain");
+    let mut shell = until_landed(&ctx, shell, Kind::Audit, 0);
+    assert_eq!(shell.tasks.starts(Kind::Chain), read_before, "an audit the chain did not answer moves nothing");
+    shell.chain_read_at = None;
+    let audits = shell.tasks.landings(Kind::Audit);
+    let _ = shell.tasks.spawn(Kind::Audit, || {
+        Ok(Done::Audited {
+            label: String::new(),
+            complete: true,
+            broken: false,
+            entries: 4,
+            report: zikaron::json::Value::Null,
+            unanswered: Vec::new(),
+            unproven: Vec::new(),
+            asked: 1,
+            single_source: true,
+            fragment: zikaron::json::Value::Null,
+            recounted: false,
+        })
+    });
+    let shell = until_landed(&ctx, shell, Kind::Audit, audits);
+    assert!(shell.chain_read_at.is_some(), "the answered audit moves the last sync");
+    assert_eq!(shell.tasks.starts(Kind::Chain), read_before + 1, "and the gas balance is read again, once");
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&at);
+}

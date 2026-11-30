@@ -76,6 +76,12 @@ fn revoke_data(entry: [u8; 32], grant: [u8; 32]) -> Vec<u8> {
     d
 }
 
+fn asked() -> zikaron_anchor::scan::NoticesFor {
+    let grant = [0x0a; 32];
+    let keys = [KEY, OTHER].iter().filter_map(zikaron::cryptox::address_of_privkey).collect();
+    zikaron_anchor::scan::NoticesFor { grants: vec![grant], keys, roots: Vec::new() }
+}
+
 fn eps(url: &str) -> Vec<Endpoint> {
     vec![Endpoint::at(CHAIN, NodeAddr::new(url))]
 }
@@ -89,15 +95,15 @@ fn a_chains_notice_input_is_read_whole_or_named_as_not_read() {
     let Some(a) = anvil() else { return };
     let url = a.1.clone();
     let venue = zikaron_anchor::revoke::venue(CHAIN).expect("the chain's venue");
-    assert_eq!(read(&eps(&url), 31_337), Err(Unread::NoVenue), "a chain with no venue");
-    assert_eq!(read(&[Endpoint::at(31_337, NodeAddr::new(url.as_str()))], CHAIN), Err(Unread::NoNode), "no node of the chain");
-    assert!(matches!(read(&eps(&url), CHAIN), Err(Unread::Contract(_))), "no code at the revocation contract's address");
+    assert_eq!(read(&eps(&url), 31_337, zikaron_anchor::revoke::Sites::table(31_337), &asked()), Err(Unread::NoVenue), "a chain with no venue");
+    assert_eq!(read(&[Endpoint::at(31_337, NodeAddr::new(url.as_str()))], CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()), Err(Unread::NoNode), "no node of the chain");
+    assert!(matches!(read(&eps(&url), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()), Err(Unread::Contract(_))), "no code at the revocation contract's address");
     set_code(&url, &venue.contract, "0x6001600055");
-    assert!(matches!(read(&eps(&url), CHAIN), Err(Unread::Contract(_))), "other code at the revocation contract's address");
+    assert!(matches!(read(&eps(&url), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()), Err(Unread::Contract(_))), "other code at the revocation contract's address");
     set_code(&url, &venue.contract, REVOCATION_CODE);
-    assert_eq!(read(&eps(&url), CHAIN), Err(Unread::Book), "no book at the book's address");
+    assert_eq!(read(&eps(&url), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()), Err(Unread::Book), "no book at the book's address");
     set_code(&url, &venue.book, BOOK_CODE);
-    let silent = read(&eps(&url), CHAIN).expect("read");
+    let silent = read(&eps(&url), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()).expect("read");
     assert!(records(&silent.value, "revocations").is_empty() && records(&silent.value, "accessions").is_empty());
     let basis = silent.value.member("basis").expect("basis");
     assert_eq!(basis.member("fromBlock").and_then(Value::as_int), Some(venue.from_block));
@@ -112,7 +118,7 @@ fn a_chains_notice_input_is_read_whole_or_named_as_not_read() {
     let book_call = |c: zikaron_anchor::book::Call, who: &[u8; 20]| c.data(who);
     send(&url, &KEY, venue.book, &book_call(zikaron_anchor::book::Call::Declare, &other_addr));
     send(&url, &OTHER, venue.book, &book_call(zikaron_anchor::book::Call::Accede, &key_addr));
-    let n = read(&eps(&url), CHAIN).expect("read");
+    let n = read(&eps(&url), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked()).expect("read");
     let rs = records(&n.value, "revocations");
     assert_eq!(rs.len(), 2, "both notices recorded, whoever sent them");
     let row = |r: &Value, k: &str| r.member(k).and_then(Value::as_str).unwrap_or_default().to_string();

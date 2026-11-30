@@ -69,10 +69,10 @@ fn a_node_of_another_chain_is_left_out_of_the_books_reading() {
     let at = zikaron_anchor::book::at(CHAIN).expect("the book's row");
     let own = node(CHAIN, "0x", word(&[0x51; 20]));
     let other = node(OTHER, "0x6001", word(&[0x52; 20]));
-    assert_eq!(book::state(&eps(&[&own]), CHAIN).ok(), Some(State::Wrong), "the chain's own node: no book code there");
-    assert_eq!(book::state(&eps(&[&own, &other]), CHAIN).ok(), Some(State::Wrong), "the other chain's node left out, not a disagreement");
+    assert_eq!(book::state(&eps(&[&own]), CHAIN, zikaron_anchor::book::at(CHAIN)).ok(), Some(State::Wrong), "the chain's own node: no book code there");
+    assert_eq!(book::state(&eps(&[&own, &other]), CHAIN, zikaron_anchor::book::at(CHAIN)).ok(), Some(State::Wrong), "the other chain's node left out, not a disagreement");
     assert_eq!(book::address(&eps(&[&own, &other]), CHAIN, &at, Call::Current, &ROOT).ok(), Some([0x51; 20]), "a view asks the chain's own node only");
-    let alone = book::state(&eps(&[&other]), CHAIN).err().map(|t| t.code);
+    let alone = book::state(&eps(&[&other]), CHAIN, zikaron_anchor::book::at(CHAIN)).err().map(|t| t.code);
     assert_eq!(alone, Some(Code::WrongChain), "every node serving another chain: refused by name");
 }
 
@@ -80,7 +80,7 @@ fn a_node_of_another_chain_is_left_out_of_the_books_reading() {
 fn the_book_in_office_is_read_past_another_chains_node() {
     let own = node(CHAIN, "0x", word(&ROOT));
     let other = node(OTHER, "0x6001", word(&[0x52; 20]));
-    let net = |nodes: Vec<NodeAddr>| vec![Net { chain: CHAIN, registry: [0x11; 20], from_block: 0, nodes }];
+    let net = |nodes: Vec<NodeAddr>| vec![Net { chain: CHAIN, registry: [0x11; 20], from_block: 0, nodes, sites: zikaron_anchor::revoke::Sites::table(CHAIN) }];
     assert_eq!(book_current(&ROOT, &net(vec![own.clone(), other.clone()])), (None, vec![format!("{CHAIN} BOOK_CODE")]));
     assert_eq!(book_current(&ROOT, &net(vec![other])), (None, vec![format!("{CHAIN} BOOK WrongChain")]));
 }
@@ -96,7 +96,7 @@ fn a_book_read_asks_the_head_and_the_code_once_per_chain_in_an_action() {
     let count = |asked: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, m: &str| asked.lock().unwrap().iter().filter(|x| *x == m).count();
     let read = |e: &[Endpoint]| {
         for who in [[0x2a; 20], [0x2b; 20]] {
-            let _ = book::state(e, CHAIN);
+            let _ = book::state(e, CHAIN, zikaron_anchor::book::at(CHAIN));
             let _ = book::address(e, CHAIN, &at, Call::Current, &who);
         }
     };

@@ -1,9 +1,18 @@
 use crate::lang::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Wizard,
+    Preset,
+    TestOnly,
+    Legacy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Deployment {
     pub name: &'static str,
     pub label: Key,
+    pub kind: Kind,
     pub chain_id: u64,
     pub registry: &'static str,
     pub from_block: u64,
@@ -25,6 +34,18 @@ pub fn named(name: &str) -> Option<&'static Deployment> {
     KNOWN.iter().find(|d| d.name == name)
 }
 
+pub fn of_kind(kind: Kind) -> impl Iterator<Item = &'static Deployment> {
+    KNOWN.iter().filter(move |d| d.kind == kind)
+}
+
+pub fn test_row() -> Option<&'static Deployment> {
+    of_kind(Kind::TestOnly).next()
+}
+
+pub fn is_test_row(name: &str) -> bool {
+    test_row().is_some_and(|d| d.name == name)
+}
+
 pub fn choices() -> Vec<&'static str> {
     KNOWN.iter().map(|d| d.name).chain(std::iter::once(CUSTOM)).collect()
 }
@@ -35,10 +56,14 @@ pub fn is_choice(name: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Custom {
+    pub name: Option<String>,
     pub chain_id: u64,
     pub registry: crate::key::Address,
     pub from_block: u64,
     pub endpoints: Vec<String>,
+    pub revocations: Option<crate::key::Address>,
+    pub book: Option<crate::key::Address>,
+    pub rest: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +147,19 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), KNOWN.len());
+    }
+
+    #[test]
+    fn each_kind_is_read_by_its_kind_and_every_name_stays_known() {
+        assert_eq!(of_kind(Kind::Wizard).map(|d| d.name).collect::<Vec<_>>(), vec![DEFAULT], "the wizard lists the default row");
+        assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10], "the one preset");
+        assert_eq!(test_row().map(|d| d.chain_id), Some(11_155_111), "test mode's one row");
+        assert_eq!(of_kind(Kind::TestOnly).count(), 1);
+        assert_eq!(of_kind(Kind::Legacy).map(|d| d.name).collect::<Vec<_>>(), vec!["arbitrum-one"], "read for old data alone");
+        for d in KNOWN {
+            assert_eq!(named(d.name), Some(&d), "{} is still known by name", d.name);
+        }
+        assert!(is_test_row("sepolia") && !is_test_row("mainnet") && !is_test_row("op-mainnet"));
     }
 
     #[test]

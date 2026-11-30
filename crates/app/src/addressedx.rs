@@ -99,17 +99,32 @@ pub struct Main {
     pub registry: Option<[u8; 20]>,
     pub from_block: u64,
     pub nodes: Vec<crate::chainx::NodeAddr>,
+    pub sites: zikaron_anchor::revoke::Sites,
+    pub earlier: Vec<crate::chainx::RecipientNet>,
+}
+
+pub fn main_of(s: &crate::settings::Settings, eps: &[crate::chainx::Endpoint]) -> Main {
+    let on = |c: u64| -> Vec<crate::chainx::NodeAddr> { eps.iter().filter(|e| e.chain == c).map(|e| e.url.clone()).collect() };
+    Main {
+        chain: s.chain_id(),
+        registry: s.registry().map(|a| a.0),
+        from_block: s.from_block(),
+        nodes: s.chain_id().map(on).unwrap_or_default(),
+        sites: s.chain_id().map(|c| s.sites(c)).unwrap_or_default(),
+        earlier: s.earlier().iter().filter(|e| Some(e.chain_id) != s.chain_id()).map(|e| crate::chainx::RecipientNet { chain: e.chain_id, registry: e.registry, from_block: e.from_block, nodes: on(e.chain_id), sites: s.sites(e.chain_id) }).collect(),
+    }
 }
 
 pub fn key_for(address: &[u8; 20], main: &Main, readonly: &[crate::readnets::Net]) -> Result<[u8; 33], Fault> {
     use crate::chainx::RecipientNet as Net;
     let mut nets: Vec<Net> = Vec::new();
     if let (Some(chain), Some(registry)) = (main.chain, main.registry) {
-        nets.push(Net { chain, registry, from_block: main.from_block, nodes: main.nodes.clone() });
+        nets.push(Net { chain, registry, from_block: main.from_block, nodes: main.nodes.clone(), sites: main.sites });
     }
+    nets.extend(main.earlier.iter().cloned());
     let readonly: Vec<Net> = readonly
         .iter()
-        .map(|n| Net { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect() })
+        .map(|n| Net { chain: n.chain_id, registry: n.registry.0, from_block: n.from_block, nodes: n.nodes.iter().map(|u| crate::chainx::NodeAddr::new(u.as_str())).collect(), sites: n.sites })
         .collect();
     crate::chainx::key_for_root(address, held_office(address), nets, &readonly, Vec::new(), crate::pinned::CODE_HASH)
         .map(|(k, _)| k)

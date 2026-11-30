@@ -212,8 +212,8 @@ fn each_writing_verb_lands_its_entry() {
     let r = ask(&mut shell, b.ask("retract", &[("subject", &work_entry), ("note", "gone")]));
     assert!(matches!(r, Reply::Wrote { seq: 4, .. }), "retract: {r:?}");
     let before = head(&shell);
-    let r = ask(&mut shell, b.ask("migrate", &[("effective", "5")]));
-    assert!(matches!(&r, Reply::Refused { code, network: false, .. } if code == "DOOR_UNREAD"), "migrate: {r:?}");
+    let r = ask(&mut shell, b.ask("migrate", &[]));
+    assert!(matches!(&r, Reply::Done { answer } if answer.contains(r#""stage":"nothing""#)), "migrate: a ledger in the law in force answers its stage and writes nothing: {r:?}");
     assert_eq!(head(&shell), before, "nothing written");
     assert!(!me.is_empty());
     let r = ask(&mut shell, b.ask("retract", &[("subject", "not-an-id")]));
@@ -337,7 +337,7 @@ fn a_record_package_through_the_door_is_the_desktops_export() {
     }
     let (b, mut shell) = Bench::new("kit");
     let out = b.root.join("kit-out");
-    let pressed = match apply(&mut shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "n".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true }) {
+    let pressed = match apply(&mut shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach: String::new(), note: "n".into(), out: out.display().to_string(), form: "folder".into(), recipient: String::new(), recipient_key: String::new(), originals: "none".into(), companion: true, since: String::new(), until: String::new(), leave_out: Vec::new() }) {
         Applied::Trouble(f) => f.which().map(|k| k.as_str().to_string()).unwrap_or_default(),
         other => panic!("{other:?}"),
     };
@@ -383,11 +383,40 @@ fn each_flag_of_the_door_table_reaches_its_action() {
     if super::alone_in(module_path!(), "each_flag_of_the_door_table_reaches_its_action") {
         return;
     }
-    let (_b, shell) = Bench::new("table");
+    let (b, mut shell) = Bench::new("table");
+    let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    let form = app::action::ImportForm::Words(words.to_string().into());
+    let started = apply(&mut shell, Action::ImportIdentity { form, seat: app::roles::Role::Author, label: "b15".into(), network: app::deploy::UNDECIDED.into() });
+    assert!(!matches!(started, Applied::Trouble(_)), "{started:?}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while (shell.tasks.in_flight(app::task::Kind::Vault) || shell.tasks.in_flight(app::task::Kind::Seat)) && std::time::Instant::now() < until {
+        shell.drain();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    shell.drain();
+    let id = shell.identities.as_ref().and_then(|r| r.rows.iter().find(|x| x.label == "b15").map(|x| x.id.clone())).expect("an identity");
+    let _ = std::fs::create_dir_all(&b.root);
+    let pass = b.root.join("pass");
+    zikaron_glue::landing::land_bytes_for(zikaron_glue::landing::Readers::Owner, &pass, b"hunter2-passphrase\n").expect("owner-only");
+    let secrets = ["mnemonic-file", "keystore-passphrase-file", "backup-password-file", "rest-key-file"];
     for (verb, flags) in app::door::verbs() {
+        let flags: Vec<&str> = flags.into_iter().filter(|f| !(verb == "key-import" && *f == "mnemonic-file") && *f != "preset" && !(verb == "history" && matches!(*f, "dir" | "repo")) && !(verb == "held-import" && *f == "dir")).collect();
         let value = |f: &str| match f {
             "anchors" => format!(r#"[{{"chainId":1,"content":"v-{f}-1","payloadKind":"bare","tx":"v-{f}-1"}}]"#),
-            "chain" => "4242".to_string(),
+            "chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
+            "auto" | "open" | "state" | "exclusive" | "companion" | "estimate" => "on".to_string(),
+            "since" => "2026-01-01".to_string(),
+            "until" => "2026-12-31".to_string(),
+            "for-identity" => format!("0x{}", "Ab".repeat(20)),
+            "on-conflict" => "aside".to_string(),
+            "zone" => "utc".to_string(),
+            "name" if verb == "network-choose" => app::deploy::CUSTOM.to_string(),
+            "entry" if matches!(verb, "queue-entry" | "face-reseat") => format!("0x{}", "ab".repeat(32)),
+            "tx" => format!("0x{}", "cd".repeat(32)),
+            "endpoint" => "4242=http://v-endpoint-1".to_string(),
+            "role" if verb != "face-key" => "grantee".to_string(),
+            "id" => id.clone(),
+            f if secrets.contains(&f) => pass.display().to_string(),
             _ => format!("v-{f}-1"),
         };
         let args: Vec<(String, String)> = flags.iter().map(|f| (f.to_string(), value(f))).collect();
@@ -397,14 +426,39 @@ fn each_flag_of_the_door_table_reaches_its_action() {
             app::door::Turn::Send { count } => Action::SendBatch { count },
             app::door::Turn::Await => Action::SendAsked { count: 0 },
             app::door::Turn::Follow => Action::SendBatch { count: 0 },
+            app::door::Turn::Walk => Action::Upgrade,
         };
         assert_eq!(act.verb(), Some(verb), "{verb} becomes the action whose verb it is");
         let said = format!("{act:?}");
-        for f in flags.iter() {
-            let marker = if *f == "chain" { "4242".to_string() } else { format!("v-{f}-1") };
+        assert!(!said.contains("hunter2"), "{verb}: a secret file's text is never in the action's words: {said}");
+        for f in flags.iter().filter(|f| !secrets.contains(f) && !(verb == "key-list" && **f == "role") && !matches!(**f, "on-conflict" | "estimate")) {
+            let marker = match *f {
+                "chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
+                "auto" | "open" | "state" | "exclusive" | "companion" => "true".to_string(),
+                "since" => "2026-01-01".to_string(),
+                "until" => "2026-12-31".to_string(),
+                "for-identity" => format!("0x{}", "ab".repeat(20)),
+                "zone" => "Utc".to_string(),
+                "name" if verb == "network-choose" => app::deploy::CUSTOM.to_string(),
+                "entry" if matches!(verb, "queue-entry" | "face-reseat") => format!("0x{}", "ab".repeat(32)),
+                "tx" => format!("0x{}", "cd".repeat(32)),
+                "role" if verb == "face-consent" => "grantee".to_string(),
+                "role" if verb != "face-key" => "Grantee".to_string(),
+                "id" => id.clone(),
+                _ => format!("v-{f}-1"),
+            };
             assert!(said.contains(&marker), "{verb} --{f} reaches the action: {said}");
         }
     }
+    let empty = Request { verb: String::new(), home: String::new(), args: Vec::new() };
+    let refused: Vec<&str> = app::door::verbs().into_iter().map(|(v, _)| v).filter(|v| app::door::turn_of(&shell, &Request { verb: v.to_string(), ..empty.clone() }).is_err()).collect();
+    assert_eq!(
+        refused,
+        ["history", "auto-anchor", "audit-every", "zone-set", "proxy-set", "key-new", "key-import", "key-label", "identity-switch", "role-switch", "vault-backup-peek", "network-choose", "home-cap", "ledger-fetch", "adopt", "mirror-export", "home-change", "home-move", "queue-entry", "anchor-bump", "chain-remove", "chain-move", "rest-add", "rest-remove", "rest-mode", "log-asks", "face-consent", "publish-set", "kit-link", "kit-drop", "repo-add", "held-import", "held-upstream", "held-note", "review-every", "book-read", "address-remember", "address-forget", "diligence", "face-reseat"],
+        "a request missing a flag its action needs is refused at the row"
+    );
+    let named = |given: &str| app::door::turn_of(&shell, &Request { verb: "identity-switch".into(), home: String::new(), args: vec![("id".into(), given.into())] }).err().and_then(|f| f.which());
+    assert_eq!(named("nobody-at-all"), Some(app::fault::Known::NoIdentity), "a name that matches no identity is refused by name");
 }
 
 #[test]
@@ -525,8 +579,7 @@ fn an_anchor_through_the_door_asks_each_node_what_the_command_line_asks() {
     std::fs::write(&file, b"w").expect("file");
     assert!(matches!(served(&mut shell, send(&b.place(), b.ask("history", &[("file", &file.display().to_string())]).to_bytes())), Some(Reply::Wrote { .. })));
     settle(&mut shell);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.send_backoff = Vec::new();
     shell.receipt_backoff = Vec::new();
     shell.endpoints = [&one, &two].iter().map(|n| app::chainx::Endpoint::at(31337, n.url.clone())).collect();
@@ -572,8 +625,7 @@ fn an_anchor_over_nodes_at_two_heads_asks_each_node_the_window_once() {
     std::fs::write(&file, b"w").expect("file");
     assert!(matches!(served(&mut shell, send(&b.place(), b.ask("history", &[("file", &file.display().to_string())]).to_bytes())), Some(Reply::Wrote { .. })));
     settle(&mut shell);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.send_backoff = Vec::new();
     shell.receipt_backoff = Vec::new();
     shell.endpoints = [&ahead, &behind].iter().map(|n| app::chainx::Endpoint::at(31337, n.url.clone())).collect();

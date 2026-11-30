@@ -69,9 +69,19 @@ fn scan_chains(eps: &[Endpoint], basis_bytes: &[u8], parts: &[(u64, Vec<u8>)], f
     let (mut read, mut chains, mut unanswered, mut thin, mut kept_single) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut differed: Vec<Why> = Vec::new();
     let (mut asked, mut first) = (0usize, None);
-    for (chain, bytes) in parts {
-        let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == *chain).cloned().collect();
-        match scan_one(&mine, bytes, facts, pick) {
+    let collected = std::sync::Arc::new(crate::Collected::of(facts));
+    let each: Vec<zikaron_anchor::endpoints::Each<(Vec<Endpoint>, Vec<u8>)>> =
+        parts.iter().map(|(chain, bytes)| zikaron_anchor::endpoints::Each::new(*chain, (eps.iter().filter(|e| e.chain == *chain).cloned().collect(), bytes.clone()), None)).collect();
+    let (seen, chosen) = (collected.clone(), pick.clone());
+    let got = zikaron_anchor::endpoints::each_chain(each, move |_, (mine, bytes): (Vec<Endpoint>, Vec<u8>)| scan_one(&mine, &bytes, &*seen, &chosen), |_, _| {});
+    collected.replay(facts);
+    for (chain, got) in got {
+        let got = match got {
+            zikaron_anchor::endpoints::Got::Read(s) => Ok(s),
+            zikaron_anchor::endpoints::Got::Failed(t) => Err(t),
+            zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => Err(Trouble::text(Code::Unreachable, chain.to_string())),
+        };
+        match got {
             Ok(Scan::Basis(a)) => {
                 read.push(a.fragment.clone());
                 if let Some(Value::Arr(xs)) = a.fragment.member("basis").and_then(|b| b.member("chains")) {
@@ -85,7 +95,7 @@ fn scan_chains(eps: &[Endpoint], basis_bytes: &[u8], parts: &[(u64, Vec<u8>)], f
             }
             Ok(no_label @ Scan::NoLabel { .. }) => return Ok(no_label),
             Err(t) => {
-                unanswered.push(Why::AtChain { chain: *chain, why: Box::new(t.why.clone()) });
+                unanswered.push(Why::AtChain { chain, why: Box::new(t.why.clone()) });
                 first.get_or_insert(t);
             }
         }
@@ -94,8 +104,11 @@ fn scan_chains(eps: &[Endpoint], basis_bytes: &[u8], parts: &[(u64, Vec<u8>)], f
         return Err(first.unwrap_or_else(|| Trouble::new(Code::NoEndpoint, Why::NoNodes)));
     }
     let basis = match zikaron::json::parse(basis_bytes) {
-        Ok(Value::Obj(members)) => Value::Obj(members.into_iter().map(|(k, x)| if k == "chains" { (k, Value::Arr(chains.clone())) } else { (k, x) }).collect()),
-        _ => Value::Obj(vec![("chains".to_string(), Value::Arr(chains))]),
+        Ok(Value::Obj(members)) => {
+            let sorted = zikaron_anchor::scan::basis_of_chains(chains.clone()).member("chains").cloned().unwrap_or(Value::Arr(Vec::new()));
+            Value::Obj(members.into_iter().map(|(k, x)| if k == "chains" { (k, sorted.clone()) } else { (k, x) }).collect())
+        }
+        _ => zikaron_anchor::scan::basis_of_chains(chains),
     };
     thin.sort_unstable();
     thin.dedup();
@@ -329,15 +342,16 @@ fn rounds_over_with(eps: &[Endpoint], basis_bytes: &[u8], known: &scan::Known, o
                 if https.is_empty() {
                     return (said, used, None);
                 }
-                let mut handed: Vec<(u64, &mut dyn rpc::Endpoint)> = https
+                let mut handed: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> = https
                     .iter_mut()
-                    .map(|(c, h)| (*c, &mut **h as &mut dyn rpc::Endpoint))
+                    .map(|(c, h)| (*c, &mut **h as &mut (dyn rpc::Endpoint + Send)))
                     .collect();
                 let got = scan::run_picked(&basis_bytes, &mut handed, &known, &lists, &pick);
                 (said, used, Some(got))
             },
             || (Vec::new(), Vec::new(), Some(Err(scan::Refusal::Unanswered { chain: lost_chain, asked: scan::Asked::Short }))),
             two_rounds_alike,
+            |r: &RoundGot| matches!(r.2, Some(Ok(_))),
         )
     };
     let mut results: Vec<Option<RoundGot>> = run(jobs);

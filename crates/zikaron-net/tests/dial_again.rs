@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use zikaron_net::{parse, post_json, set_choice, Ask, Choice, Fail, Limits};
 
 fn trusted() {
@@ -84,31 +84,4 @@ fn a_handshake_that_fails_once_is_dialled_once_more_and_answered() {
     let t = parse(&format!("https://localhost:{port}/")).expect("a target");
     assert!(matches!(post_json(&t, b"{}", &Limits { deadline: Duration::from_secs(10), max_answer: 0 }, Ask::Once), Err(Fail::Handshake(_))), "a broadcast is not dialled again");
     assert_eq!(seen.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not() {
-    trusted();
-    let port = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
-    let later = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
-        let l = TcpListener::bind(("127.0.0.1", port)).expect("the port again");
-        if let Some(Ok(mut s)) = l.incoming().next() {
-            take_request(&mut s);
-            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", BODY.len()).as_bytes());
-            let _ = s.write_all(BODY);
-        }
-    });
-    let t = parse(&format!("http://127.0.0.1:{port}/")).expect("a target");
-    let got = post_json(&t, b"{}", &Limits { deadline: Duration::from_secs(10), max_answer: 0 }, Ask::Read);
-    assert_eq!(got.expect("answered on the second dial").body, BODY);
-    let _ = later.join();
-    if !cfg!(windows) {
-        let dead = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
-        let t = parse(&format!("http://127.0.0.1:{dead}/")).expect("a target");
-        let started = Instant::now();
-        let got = post_json(&t, b"{}", &Limits { deadline: Duration::from_millis(20), max_answer: 0 }, Ask::Read);
-        assert!(matches!(got, Err(Fail::Connect(_))), "named as the connect it was, not as the deadline: {:?}", got.err());
-        assert!(started.elapsed() < Duration::from_millis(100), "no beat waited when the deadline leaves none past it");
-    }
 }

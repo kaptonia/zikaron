@@ -2,6 +2,66 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.1
+
+In this version each data folder has its own set of chains: chains can be added, the writing chain moved at a press, and every chain is read at once. The command line does what the desktop does, MCP can do what the command line can, and the app is named Zikaron.
+
+### Upgrading from 0.2.0
+
+- **Install over it; existing data is used as it is**, with no step by hand. The first time a data folder is opened as the writer, the writing chain, earlier writing chains and nodes in its settings are rewritten as this version's set of chains, and the chains of this machine's former table of read-only networks are copied in as chains it watches; the table itself is left in place. A data folder writing on Arbitrum One or Sepolia is used as any other and reads and writes as it did.
+- **After upgrading, don't open the same data with 0.2.0 again**: 0.2.0 cannot read the chain settings this version writes, and finds no writing chain and no nodes. Don't restore a machine backup made by this version with 0.2.0 either.
+- Upgrading from 0.1.3 to 0.1.5: see "Upgrading from 0.1.5" under 0.2.0 below.
+
+### Chains and networks
+
+- **Adding chains, moving chain at a press**: each data folder has its own set of chains: the writing chain, the earlier writing chains a move leaves, and chains added to watch, read and never written. "Add network" in Settings > Network adds OP Mainnet or a custom chain, its registry, revocation and succession book contracts each checked; with one not passing nothing is saved, and the card says which. A REST API row is added in that chain's "REST API" card. "Make it the writing chain" makes a chain already added the writing chain at a press, there and back; a move puts only the successions, the move to the new law and an old ledger's closing succession on the new chain, the other entries staying on the chain they were anchored on and still read. Editing the writing chain in place and the four-cell move card are gone. Arbitrum One is no longer a preset.
+- **Every chain read at once**: reading another's ledger, verification, checks, reviews, the self-audit, the exit gate and the face table read every chain at once, each within its time; a chain that does not read is marked alone, what the others read still holds, and only an action touching that chain is held back. Where that chain's nodes disagree, the refusal is "Nodes returned different results." (`E_ENDPOINTS_DISAGREE` with `token` `DISAGREE` on the command line), judged as for the writing chain. The network page shows one group a chain, the top line saying how many chains and how many online; the most questions per node, REST API mode, automatic anchoring and the proxy share one "Reading and anchoring" card.
+- **Test mode**: the first-run wizard and new or imported identities list only "Ethereum mainnet" and "Custom" under Network, with a "Test mode" switch below that uses the Sepolia testnet. A data folder made with the switch on is in test mode: no chain is added and the chain does not move; Sepolia entered as a custom chain or added to watch is a chain like any other.
+
+### The identity page
+
+- The "Name and faces" tab ends with a "Show released items" switch, off by default: off, only the accounts, addresses and display name in use are listed.
+- Opening the home chain, binding an account or an address, releasing and changing the display name no longer write a second entry while the same one is queued or sent and not yet read back: writing it again is refused, and the key's place shows that entry's state ("Pending", "Not seated").
+- A refused cell says what is wrong with one sentence for each form; the "Role" cell says to use lowercase letters, digits or hyphens; the "Platform" and "Role" cells are no longer prefilled.
+- Where batches before it mean several confirmation cards in a row, the title shows "1/N".
+- "Public on chain, never erased." is gone from the open-home-chain, display name, bind account and bind address cards; on the open-home-chain card the chosen chain is filled across its row, and a chain not entered is grey and cannot be chosen.
+
+### Lists and home
+
+- An upgraded ledger numbers its old-law and new-law segments each from the start: the Records page, another's ledger, the grants page and the export pick table order rows by their place in the ledger and know them by entry, so entries with the same number in the two segments no longer interleave or open each other; another's ledger's "last anchored" names the entry last anchored.
+- "Cancel" and "Verify and export" on the export page sit under the left column of cards.
+- The "Last batch" card is gone from home and alerts; the ledger page and the pending tab keep that row.
+
+### Command line and AI apps
+
+- **Local verbs**: 64 new, through the desktop (`--home`) or by the credential (`--data <machine folder>`), by the window's own action, answered once it lands: settings (`auto-anchor`, `audit-every`, `zone-set`, `proxy-set`, `endpoints-set`, `cli-path`, `log-asks`, `rest-mode`); identities and keys (`key-new`, `key-import`, `key-list`, `key-label`, `identity-switch`, `role-switch`, `key-export`, `key-delete`); the vault and machine backups (`vault-status`, `vault-backup`, `vault-backup-peek`, `vault-reset`); the home (`network-choose`, `home-measure`, `home-cap`, `home-change`, `home-move`, `take-writer`, `ledger-fetch`, `adopt`, `mirror-export`); the queue and checks (`queue-entry`, `anchor-estimate`, `anchor-resume`, `anchor-bump`, `reconcile`, `tail-check`, `self-check`, `recheck`); chains and REST rows (`chain-list`, `chain-test`, `chain-add`, `chain-remove`, `chain-move`, `rest-add`, `rest-remove`); the published address and kit copies (`publish-set`, `publish-check`, `kit-copies`, `kit-link`, `kit-drop`); git repositories (`repo-add`, `repo-check`); the held grants (`held-import`, `held-list`, `held-review`, `held-upstream`, `held-note`, `review-every`); another's ledger and diligence (`book-read`, `address-remember`, `address-forget`, `diligence`); `face-reseat`, `grants-migrate`, `face-consent`. `key-export`, `key-delete`, `vault-status`, `vault-backup` and `vault-reset` go by the credential only; `key-words`, `key-primary` and `vault-reseal` are done on the desktop alone, the command line answering `E_ON_DESKTOP`. Recovery phrases, keystore passphrases, backup passwords and REST service keys are read from files only, and the phrase file `key-new` writes is readable and writable by its owner alone.
+- **New flags on existing verbs** (through the desktop, or by the credential on a home): `history` takes several files, a folder, a git repository and the four "For" cells; `grant` takes exclusive and a terms document; `kit-export` picks entries by date, adds the package for 0.1.x and leaves originals out one by one; `kit-verify` takes an address and a work; `migrate` upgrades a home's ledger, carrying on to the end or saying the stage reached, `--estimate` first. `ledger-fetch` can set the local home aside on a conflict.
+- **Consents signed on the command line**: `face-consent` signs a consent with the seat's key and prints it, writing nothing to the ledger; it is allowed while putting on chain from the command line sends, and refused `E_CLI_QUEUE_ONLY` while it only queues.
+- **MCP as able as the command line**: every verb the command line can do with a credential is an MCP tool, its parameters its flags, answering and refusing alike; withheld are only what is done on the desktop by hand (`init`, `key-words`, `key-primary`, `vault-reseal`), `mcp` itself and `keygen`, whose answer holds a private key.
+
+### Other
+
+- **The app is now named Zikaron**: the window title, the heads of the passcode gate and the first-run wizard, the About page, the Settings title, the name the system shows and two lines of the command line all say "Zikaron"; the macOS app bundle is now `Zikaron.app`, and the disk image's volume name with it. Data folders, the bundle identifier, the program names and the versioned release file names are unchanged, and existing data and settings are used as they are.
+- **Nix flake**: `flake.nix` and `flake.lock` at the repository's root let Nix build `zikaron-desk` and `zikaron` from source on Linux, with the licence and the third-party licences (from SakuraRainn's PR #6).
+
+### Fixes
+
+- In a whole-kit export, of two originals sharing a name with different contents the later lands as "name (2)" and is taken out under it.
+- An export held by a chain that could not be read names that chain, and the export page no longer counts entries anchored on it as not on chain.
+- Verifying a kit whose stated chain is not added reads this data folder's chains, marking only the entries with no anchor found as unreadable right now.
+- "Gas balance" refreshes with each chain read.
+- "Record name" follows the file chosen.
+- In "Choose a record" the row not yet on chain no longer wears "Grant after it is on chain".
+- Checking a grant asks only that grant's revocation notices and key records, no longer reading whole contracts back.
+- Asking several nodes, once one has answered the rest get at most twice its time, three seconds at least; the anchors' proofs for an export take the first that builds; a node that times out rests a few seconds.
+- Switching identity enters the role that identity was last left in.
+- Naming an identity with another identity's name is refused, as on making or importing one.
+- The grantee home's "Active grants" leaves out revoked ones, and its "pending" count is the Records page's.
+- A two-hop grant package's top card shows its first anchor time.
+- A kit copy removed by "Clear plain exports" takes its hand-set link with it; a new export to the same place no longer picks up the old link.
+- The grey note row in a card is drawn at a row title's size, in the middle of its cell.
+- The restore-from-backup card shows its row head whole.
+
 ## 0.2.0
 
 This version moves to the new law, `zikaron/2` and `zikaron.kit/2`: an identity can change its key, and losing the old key afterwards leaves the ledger untouched; a ledger can move chain and be read on several; a grant can go out with its original, encrypted for the grantee, in one package. 0.1.x ledgers upgrade with one confirmation, their anchors still good.

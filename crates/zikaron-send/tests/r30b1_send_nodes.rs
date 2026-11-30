@@ -173,7 +173,7 @@ fn the_fence_follows_the_queues_own_receipt_when_no_node_has_indexed_it() {
     let (live, _) = chain_node(CHAIN, 1);
     let pile = vec![genesis()];
     let first = zikaron::hexfmt::encode(&zikaron_glue::book::entry_id(&pile[0]));
-    let b = batch::Batch { ids: vec![format!("0x{}", "ee".repeat(32))], hashes: vec![[0xee; 32]], chain: CHAIN, registry: [0x11; 20], urls: vec![NodeAddr::new(&live)], backoff: Vec::new(), basis: Vec::new(), carried: None };
+    let b = batch::Batch { ids: vec![format!("0x{}", "ee".repeat(32))], hashes: vec![[0xee; 32]], chain: CHAIN, registry: [0x11; 20], sites: zikaron_anchor::revoke::Sites::table(CHAIN), urls: vec![NodeAddr::new(&live)], backoff: Vec::new(), basis: Vec::new(), carried: None };
     let nothing = batch::before_of(&b, &pile, &Queue { chain: CHAIN, ..Default::default() }, None, None).expect("read");
     assert!(nothing.is_empty(), "no receipt and no log: nothing to follow: {nothing:?}");
     let mut q = Queue { chain: CHAIN, ..Default::default() };

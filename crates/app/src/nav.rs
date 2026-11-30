@@ -454,7 +454,7 @@ pub enum Route {
     NewGrant,
     Grant(String),
     Entry(String),
-    Other(u64),
+    Other(String),
     Held(String),
     Relicense,
     Section(Section),

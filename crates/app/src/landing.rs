@@ -1,4 +1,4 @@
-use crate::task::Kind;
+use crate::task::{Done, Kind, Outcome, Tasks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
@@ -77,8 +77,8 @@ pub const TABLE: [Landing; 47] = [
     row(Kind::Peek, QUIET, SAID),
     row(Kind::Backup, TOAST, SAID),
     row(Kind::Gate, OnOk::Back(Back::Gate), OnErr::Back(Back::Gate)),
-    row(Kind::ReadNet, QUIET, SAID),
-    row(Kind::Basis, TOAST, SAID),
+    row(Kind::ChainCheck, TOAST, SAID),
+    row(Kind::ChainReads, QUIET, SAID),
     row(Kind::Gas, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Take, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Record, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
@@ -88,12 +88,12 @@ pub const TABLE: [Landing; 47] = [
     row(Kind::Seat, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Extract, TOAST, SAID),
     row(Kind::ChainTime, QUIET, SAID),
-    row(Kind::Rotate, QUIET, SAID),
+    Landing { then: Then::ReadChain, ..row(Kind::Rotate, QUIET, SAID) },
     row(Kind::CleanList, QUIET, SAID),
     row(Kind::Clean, TOAST, SAID),
     row(Kind::Persona, QUIET, SAID),
     row(Kind::FaceBooks, QUIET, SAID),
-    row(Kind::RerootFee, QUIET, SAID),
+    Landing { then: Then::ReadChain, ..row(Kind::RerootFee, QUIET, SAID) },
     row(Kind::FaceJoined, QUIET, SAID),
     row(Kind::Behind, QUIET, SAID),
     row(Kind::Look, QUIET, SAID),
@@ -107,6 +107,23 @@ pub fn of(k: Kind) -> &'static Landing {
 
 pub fn goes_back(k: Kind, back: Back) -> bool {
     of(k).ok == OnOk::Back(back)
+}
+
+pub fn chain_answered(d: &Done) -> bool {
+    match d {
+        Done::Chain { .. } | Done::Book { .. } => true,
+        Done::Audited { recounted, .. } => !*recounted,
+        Done::Anchored { confirmed, .. } => *confirmed,
+        Done::Diligence(_) => true,
+        Done::Verified(v) => v.review.is_ok(),
+        Done::Reviewed { now, .. } => now.is_some(),
+        Done::Checked(c) => c.basis.is_ok() || c.now_from == crate::checkx::NowFrom::Chain,
+        _ => false,
+    }
+}
+
+pub fn rereads_gas(o: &Outcome, tasks: &Tasks) -> bool {
+    !o.stale && (of(o.kind).then == Then::ReadChain || (o.result.as_ref().is_ok_and(chain_answered) && !tasks.ran_with(Kind::Chain, o.serial)))
 }
 
 #[cfg(test)]

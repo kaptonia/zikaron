@@ -53,6 +53,7 @@ impl Step {
 pub enum Sub {
     First,
     Check,
+    Own,
 }
 
 pub fn prev(step: Step, sub: Sub) -> Option<(Step, Sub)> {

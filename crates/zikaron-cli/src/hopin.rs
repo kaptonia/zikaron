@@ -43,7 +43,7 @@ fn member_window(chain: u64, grant: &[u8], root: &str, n: Option<&Value>) -> Opt
     senders.extend(book::check(grant).ok().map(|e| e.author));
     senders.sort();
     senders.dedup();
-    Some(Wanted { chain, registries: notices::registries_of(chain, row.registry), from_block: row.from_block, senders })
+    Some(Wanted { chain, registries: notices::registries_of(&zikaron_anchor::revoke::Sites::table(chain), row.registry), from_block: row.from_block, senders })
 }
 
 fn read_hops(eps: &[zikaron_send::node::Endpoint], wanted: &[Wanted], decisions: &mut [book::Decision], facts: &dyn zikaron_send::Facts, told: &mut Vec<String>) -> Result<Vec<Value>, Option<String>> {
@@ -125,7 +125,8 @@ pub fn hops(a: &Args, given: Vec<Given>, book_key: &dyn Fn(&[u8], Option<&Value>
             if read.iter().any(|(c, _)| *c == chain) {
                 continue;
             }
-            match zikaron_send::notices::read(&eps, chain) {
+            let on: Vec<&[u8]> = given.iter().filter(|x| notices::chain_of(&x.grant) == Some(chain)).map(|x| x.grant.as_slice()).collect();
+            match zikaron_send::notices::read(&eps, chain, zikaron_anchor::revoke::Sites::table(chain), &notices::asked_for(&on)) {
                 Ok(r) => read.push((chain, Some(r.value))),
                 Err(u) => {
                     let why = match &u {
@@ -217,7 +218,7 @@ pub fn hops(a: &Args, given: Vec<Given>, book_key: &dyn Fn(&[u8], Option<&Value>
         chains.dedup();
         let wanted: Vec<Wanted> = chains
             .iter()
-            .filter_map(|c| zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == *c).map(|row| Wanted { chain: *c, registries: notices::registries_of(*c, row.registry), from_block: row.from_block, senders: senders.clone() }))
+            .filter_map(|c| zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == *c).map(|row| Wanted { chain: *c, registries: notices::registries_of(&zikaron_anchor::revoke::Sites::table(*c), row.registry), from_block: row.from_block, senders: senders.clone() }))
             .collect();
         if !wanted.is_empty() {
             let (ks, mut decisions): (Vec<usize>, Vec<book::Decision>) = plain.into_iter().map(|(k, d, _)| (k, d)).unzip();

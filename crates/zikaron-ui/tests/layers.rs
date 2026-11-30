@@ -871,6 +871,47 @@ fn a_floating_card_stays_inside_its_anchors_room() {
 }
 
 #[test]
+fn a_radio_row_not_open_is_drawn_grey_and_takes_no_press() {
+    let fills = |out: &egui::FullOutput| -> Vec<(Rect, egui::Color32)> {
+        out.shapes.iter().filter_map(|cs| match &cs.shape {
+            egui::Shape::Rect(r) if r.rect.width() > 400.0 => Some((r.rect, r.fill)),
+            _ => None,
+        }).collect()
+    };
+    let mut f = Frames::new();
+    let mut rows: Vec<(Rect, bool)> = Vec::new();
+    let draw = |ctx: &egui::Context, rows: &mut Vec<(Rect, bool)>| {
+        rows.clear();
+        central(ctx, egui::CentralPanel::default(), |ui| {
+            ui.set_width(520.0);
+            for (k, on, open) in [("r-open", false, true), ("r-chosen", true, true), ("r-shut", false, false)] {
+                let r = full::radio_row(ui, egui::Id::new(k), on, open, k, None, "a line under it");
+                rows.push((r.rect, r.clicked()));
+            }
+        });
+    };
+    let mut out = f.run(0.1, vec![], |ctx| draw(ctx, &mut rows));
+    for _ in 0..4 {
+        out = f.run(0.1, vec![], |ctx| draw(ctx, &mut rows));
+    }
+    let (open, chosen, shut) = (rows[0].0, rows[1].0, rows[2].0);
+    let drawn = texts(&out);
+    let ink = |t: &str| out.shapes.iter().find_map(|cs| match &cs.shape {
+        egui::Shape::Text(x) if x.galley.text() == t => Some(x.fallback_color),
+        _ => None,
+    });
+    assert!(drawn.iter().any(|(t, _)| t == "r-shut"), "the shut row drawn: {drawn:?}");
+    assert_eq!(ink("r-shut"), Some(zikaron_ui::palette::c(zikaron_ui::palette::C::Ink3)), "the shut row's title in the quiet ink");
+    assert_eq!(ink("r-open"), Some(zikaron_ui::palette::c(zikaron_ui::palette::C::Ink)));
+    let fill_of = |r: Rect| fills(&out).into_iter().find(|(x, _)| (x.center() - r.center()).length() < 1.0).map(|(_, c)| c);
+    assert_ne!(fill_of(chosen), fill_of(open), "the chosen row lies on its own ground");
+    f.run(0.1, press_at(shut.center()), |ctx| draw(ctx, &mut rows));
+    assert!(!rows[2].1, "a press on the shut row is taken by nothing");
+    f.run(0.1, press_at(open.center()), |ctx| draw(ctx, &mut rows));
+    assert!(rows[0].1, "a press on the open row is its click");
+}
+
+#[test]
 fn a_row_with_no_line_under_its_title_centres_the_title() {
     use zikaron_ui::{card, tokens::Type};
     let mut f = Frames::new();
@@ -879,8 +920,8 @@ fn a_row_with_no_line_under_its_title_centres_the_title() {
         rows.clear();
         central(ctx, egui::CentralPanel::default(), |ui| {
             ui.set_width(520.0);
-            rows.push(full::radio_row(ui, egui::Id::new("r-bare"), false, "Lone title", None, "").rect);
-            rows.push(full::radio_row(ui, egui::Id::new("r-two"), false, "Two line title", None, "a line under it").rect);
+            rows.push(full::radio_row(ui, egui::Id::new("r-bare"), false, true, "Lone title", None, "").rect);
+            rows.push(full::radio_row(ui, egui::Id::new("r-two"), false, true, "Two line title", None, "a line under it").rect);
             card::form(ui, |ui, f| {
                 rows.push(f.big(ui, None, "Big lone title", "", None).rect);
             });

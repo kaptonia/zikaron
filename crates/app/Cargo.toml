@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 
@@ -11,6 +11,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "app"
 path = "src/bin/app.rs"
+
+[[bin]]
+name = "zikaron"
+path = "src/bin/zikaron.rs"
 
 [dependencies]
 zikaron-ui = { path = "../zikaron-ui" }
@@ -23,6 +27,7 @@ zikaron-glue = { path = "../zikaron-glue" }
 zikaron-os = { path = "../zikaron-os" }
 zikaron-seal = { path = "../zikaron-seal" }
 zikaron-send = { path = "../zikaron-send" }
+zikaron-cli = { path = "../zikaron-cli" }
 eframe = { version = "0.34", default-features = false, features = ["glow"] }
 raw-window-handle = "0.6"
 bip39 = { version = "2", default-features = false, features = ["alloc"] }

@@ -46,7 +46,7 @@ pub(super) fn consent_key(shell: &Shell, address: &Address) -> Result<Option<cra
 pub(super) struct RerootCarry(crate::facex::State, Option<crate::facex::Pair>, Option<u64>, Option<FeeReading>);
 
 pub(super) fn reroot_carry(shell: &Shell) -> RerootCarry {
-    RerootCarry(shell.persona.clone(), shell.face_pair.clone(), shell.settings.chain_id, shell.reroot_fee.clone())
+    RerootCarry(shell.persona.clone(), shell.face_pair.clone(), shell.settings.chain_id(), shell.reroot_fee.clone())
 }
 
 pub(super) fn reroot_carried(shell: &mut Shell, carried: RerootCarry, now_id: Option<&str>) {

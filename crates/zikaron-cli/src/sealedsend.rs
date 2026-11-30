@@ -171,6 +171,10 @@ impl zikaron_send::gate::Held for Looked<'_> {
     fn unread(&self, f: Fail) -> Fail {
         f
     }
+
+    fn placed(&self) -> Vec<zikaron_send::gate::Placed> {
+        self.0.read_queue().map(|q| zikaron_send::gate::placed_in(&q)).unwrap_or_default()
+    }
 }
 
 impl zikaron_send::Facts for Looked<'_> {
@@ -200,7 +204,7 @@ pub fn export_gate(r: &crate::sealed::Reading) -> Result<zikaron_send::gate::Pas
     zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = r.ground().map_err(|t| crate::sealed::refused(&t))?;
     let ask = gate_ask(r.home(), &ground, r.own.clone()).map_err(fail)?;
-    zikaron_send::gate::pass(&ask, &Looked(r)).map_err(fail)
+    zikaron_send::gate::pass(&ask, &Looked(r), &zikaron_send::gate::Touches::All).map_err(fail)
 }
 
 pub(crate) fn notice_pass(home: &Opened) -> Result<zikaron_send::gate::Pass, Answer> {
@@ -209,7 +213,7 @@ pub(crate) fn notice_pass(home: &Opened) -> Result<zikaron_send::gate::Pass, Ans
         zikaron_send::node::take_machine_route(cli.proxy.as_deref());
         let ground = home.ground()?;
         let ask = gate_ask(home.home(), &ground, Some(home.author.clone()))?;
-        zikaron_send::gate::pass(&ask, &Home(home))
+        zikaron_send::gate::pass(&ask, &Home(home), &zikaron_send::gate::Touches::None)
     };
     run().map_err(refused)
 }
@@ -264,12 +268,12 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
     let queue = home.read_queue()?;
-    let queue = match ground.chain_id {
+    let queue = match ground.chain_id() {
         Some(chain) if cli.cli_anchor == zikaron_seal::machine::CliAnchor::Send && batch::out_first(&queue).is_none() => {
             let at = Place::of(&ground, chain)?;
             let published: Vec<String> = home.last_anchored()?.map(|a| a.rows.into_iter().map(|(id, _)| id.to_ascii_lowercase()).collect()).unwrap_or_default();
             let facts = Home(home);
-            zikaron_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| zikaron_send::keep::owed_on(&at.eps, chain, &at.registry, ground.from_block, pile, &facts))?
+            zikaron_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| zikaron_send::keep::owed_on(&at.eps, chain, &at.registry, &zikaron_send::sites::of(&ground, chain), ground.from_block(), pile, &facts))?
         }
         _ => queue,
     };
@@ -297,7 +301,7 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
             None => Err(Trouble::text(Code::QueueEmpty, "").into()),
         },
         zikaron_seal::machine::Turn::Send => {
-            ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+            ground.chain_id().ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
             let chain = lane.as_ref().map(|(c, _)| *c).unwrap_or_default();
             let at = Place::of(&ground, chain)?;
             let ids = next;
@@ -310,7 +314,7 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
                     return Ok(refused);
                 }
             }
-            let b = Batch { ids: ids.clone(), hashes, chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(&ground), carried };
+            let b = Batch { ids: ids.clone(), hashes, chain, registry: at.registry, sites: zikaron_send::sites::of(&ground, chain), urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(&ground), carried };
             let data = b.calldata();
             let call = zikaron_anchor::send::estimate_call(&from, &at.registry, &data);
             let est = batch::estimate(&GasAsk { chain, call, data, eps: at.eps.clone() })?;
@@ -350,7 +354,7 @@ fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, i
     let hashes = zikaron_seal::queue::Queue::hashes(&ids).map_err(|t| Trouble::text(Code::ContentShape, t.tail))?;
     let ask = gate_ask(home.home(), ground, Some(home.author.clone()))?;
     let carried = batch::carried_of(&home.pile()?, &ids, stuck.chain);
-    let b = Batch { ids: ids.clone(), hashes, chain: stuck.chain, registry: at.registry, urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(ground), carried };
+    let b = Batch { ids: ids.clone(), hashes, chain: stuck.chain, registry: at.registry, sites: zikaron_send::sites::of(ground, stuck.chain), urls: at.urls(None), backoff: zikaron_send::node::SEND_BACKOFF.to_vec(), basis: lanes_of(ground), carried };
     let signer = Key32(home.key);
     let sender = Sender { from: stuck.from, registry: at.registry };
     let nonce = stuck.nonce;
@@ -458,12 +462,12 @@ impl Place {
 }
 
 fn lanes_of(g: &zikaron_seal::ground::Ground) -> Vec<zikaron_send::batch::Lane> {
-    g.chain_id
+    g.chain_id()
         .into_iter()
         .chain(g.other_chains())
         .filter_map(|c| {
             let (registry, from_block) = g.window_of(c)?;
-            Some(zikaron_send::batch::Lane { chain: c, registry, urls: nodes_of(g, c).into_iter().map(|e| e.url).collect(), from_block })
+            Some(zikaron_send::batch::Lane { chain: c, registry, urls: nodes_of(g, c).into_iter().map(|e| e.url).collect(), from_block, sites: zikaron_send::sites::of(g, c) })
         })
         .collect()
 }

@@ -99,8 +99,8 @@ fn an_anchor_whose_bytes_are_here_is_not_missing() {
 
 #[test]
 fn the_gate_asks_every_chain_of_the_basis() {
-    use zikaron_seal::ground::{Earlier, Ground};
-    let ground = Ground { chain_id: Some(2), registry: Some([0x22; 20]), from_block: 50, earlier: vec![Earlier { chain_id: 1, registry: [0x11; 20], from_block: 5 }], ..Default::default() };
+    use zikaron_seal::ground::{Chain, Ground, Standing};
+    let ground = Ground { list: vec![Chain::new(2, Standing::Write, [0x22; 20], 50), Chain::new(1, Standing::Earlier, [0x11; 20], 5), Chain::new(3, Standing::Watch, [0x33; 20], 0)], ..Default::default() };
     let eps = vec![zikaron_send::node::Endpoint::at(2, "http://127.0.0.1:1")];
     let ask = zikaron_send::gate::ask("/h".into(), &ground, &eps, None).expect("asked");
     let lanes: Vec<(u64, [u8; 20], u64, usize)> = ask.lanes.iter().map(|l| (l.chain, l.registry, l.from_block, l.eps.len())).collect();

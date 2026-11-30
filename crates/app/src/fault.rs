@@ -239,6 +239,28 @@ pub enum Known {
     CredentialRowGone,
     CredentialReclaimed,
     FaceSealed,
+    IdentityAmbiguous,
+    WordsUnwritten,
+    NetworkOtherChain,
+    ChainNotAdded,
+    TestModeFixed,
+    TestModeWatching,
+    ChainKept,
+    ContractCheck,
+    CliQueueOnly,
+    ForCell,
+    NothingInRange,
+    NoCopy,
+    FetchConflict,
+    HomeNotOpen,
+    AlreadyQueued,
+    NothingOut,
+    TxNotOut,
+    CapBelow,
+    PriceNotAbove,
+    PriceUnread,
+    ResendsSpent,
+    NothingToFetch,
 }
 
 impl Known {
@@ -305,7 +327,7 @@ impl Known {
         }
     }
 
-    pub const ALL: [Known; 239] = [
+    pub const ALL: [Known; 261] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -545,6 +567,28 @@ impl Known {
         Known::CredentialRowGone,
         Known::CredentialReclaimed,
         Known::FaceSealed,
+        Known::IdentityAmbiguous,
+        Known::WordsUnwritten,
+        Known::NetworkOtherChain,
+        Known::ChainNotAdded,
+        Known::TestModeFixed,
+        Known::TestModeWatching,
+        Known::ChainKept,
+        Known::ContractCheck,
+        Known::CliQueueOnly,
+        Known::ForCell,
+        Known::NothingInRange,
+        Known::NoCopy,
+        Known::FetchConflict,
+        Known::HomeNotOpen,
+        Known::AlreadyQueued,
+        Known::NothingOut,
+        Known::TxNotOut,
+        Known::CapBelow,
+        Known::PriceNotAbove,
+        Known::PriceUnread,
+        Known::ResendsSpent,
+        Known::NothingToFetch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -788,6 +832,28 @@ impl Known {
             Known::CredentialRowGone => "CREDENTIAL_ROW_GONE",
             Known::CredentialReclaimed => "CREDENTIAL_RECLAIMED",
             Known::FaceSealed => "FACE_SEALED",
+            Known::IdentityAmbiguous => "IDENTITY_AMBIGUOUS",
+            Known::WordsUnwritten => "WORDS_UNWRITTEN",
+            Known::NetworkOtherChain => "NETWORK_OTHER_CHAIN",
+            Known::ChainNotAdded => "CHAIN_NOT_ADDED",
+            Known::TestModeFixed => "TEST_MODE_FIXED",
+            Known::TestModeWatching => "TEST_MODE_WATCHING",
+            Known::ChainKept => "CHAIN_KEPT",
+            Known::ContractCheck => "CONTRACT_CHECK",
+            Known::CliQueueOnly => "CLI_QUEUE_ONLY",
+            Known::ForCell => "FOR_CELL",
+            Known::NothingInRange => "NOTHING_IN_RANGE",
+            Known::NoCopy => "NO_COPY",
+            Known::FetchConflict => "FETCH_CONFLICT",
+            Known::HomeNotOpen => "HOME_NOT_OPEN",
+            Known::AlreadyQueued => "ALREADY_QUEUED",
+            Known::NothingOut => "NOTHING_OUT",
+            Known::TxNotOut => "TX_NOT_OUT",
+            Known::CapBelow => "CAP_BELOW",
+            Known::PriceNotAbove => "PRICE_NOT_ABOVE",
+            Known::PriceUnread => "PRICE_UNREAD",
+            Known::ResendsSpent => "RESENDS_SPENT",
+            Known::NothingToFetch => "NOTHING_TO_FETCH",
         }
     }
 }
@@ -1035,6 +1101,28 @@ impl Known {
             Known::CredentialRowGone => L::FaultWhatCredentialRowGone,
             Known::CredentialReclaimed => L::FaultWhatCredentialReclaimed,
             Known::FaceSealed => L::FaultWhatFaceSealed,
+            Known::IdentityAmbiguous => L::FaultWhatIdentityAmbiguous,
+            Known::WordsUnwritten => L::FaultWhatWordsUnwritten,
+            Known::NetworkOtherChain => L::FaultWhatNetworkOtherChain,
+            Known::ChainNotAdded => L::FaultWhatChainNotAdded,
+            Known::TestModeFixed => L::FaultWhatTestModeFixed,
+            Known::TestModeWatching => L::FaultWhatTestModeWatching,
+            Known::ChainKept => L::FaultWhatChainKept,
+            Known::ContractCheck => L::FaultWhatContractCheck,
+            Known::CliQueueOnly => L::FaultWhatCliQueueOnly,
+            Known::ForCell => L::FaultWhatForCell,
+            Known::NothingInRange => L::FaultWhatNothingInRange,
+            Known::NoCopy => L::FaultWhatNoCopy,
+            Known::FetchConflict => L::FaultWhatFetchConflict,
+            Known::HomeNotOpen => L::FaultWhatHomeNotOpen,
+            Known::AlreadyQueued => L::FaultWhatAlreadyQueued,
+            Known::NothingOut => L::FaultWhatNothingOut,
+            Known::TxNotOut => L::FaultWhatTxNotOut,
+            Known::CapBelow => L::FaultWhatCapBelow,
+            Known::PriceNotAbove => L::FaultWhatPriceNotAbove,
+            Known::PriceUnread => L::FaultWhatPriceUnread,
+            Known::ResendsSpent => L::FaultWhatResendsSpent,
+            Known::NothingToFetch => L::FaultWhatNothingToFetch,
         }
     }
 
@@ -1262,6 +1350,28 @@ impl Known {
             Known::CredentialRowGone => None,
             Known::CredentialReclaimed => Some(L::FaultNextCredentialReclaimed),
             Known::FaceSealed => Some(L::FaultNextFaceSealed),
+            Known::IdentityAmbiguous => Some(L::FaultNextIdentityAmbiguous),
+            Known::WordsUnwritten => Some(L::FaultNextWordsUnwritten),
+            Known::NetworkOtherChain => Some(L::FaultNextNetworkOtherChain),
+            Known::ChainNotAdded => None,
+            Known::TestModeFixed => None,
+            Known::TestModeWatching => None,
+            Known::ChainKept => None,
+            Known::ContractCheck => None,
+            Known::CliQueueOnly => Some(L::FaultNextCliQueueOnly),
+            Known::ForCell => Some(L::FaultNextForCell),
+            Known::NothingInRange => Some(L::FaultNextNothingInRange),
+            Known::NoCopy => Some(L::FaultNextNoCopy),
+            Known::FetchConflict => Some(L::FaultNextFetchConflict),
+            Known::HomeNotOpen => Some(L::FaultNextHomeNotOpen),
+            Known::AlreadyQueued => Some(L::FaultNextAlreadyQueued),
+            Known::NothingOut => Some(L::FaultNextNothingOut),
+            Known::TxNotOut => Some(L::FaultNextTxNotOut),
+            Known::CapBelow => Some(L::FaultNextCapBelow),
+            Known::PriceNotAbove => Some(L::FaultNextPriceNotAbove),
+            Known::PriceUnread => Some(L::FaultNextPriceUnread),
+            Known::ResendsSpent => Some(L::FaultNextResendsSpent),
+            Known::NothingToFetch => Some(L::FaultNextNothingToFetch),
         }
     }
 }
@@ -1440,7 +1550,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::PrimaryNoKeyFile => "这个身份还没导出过密钥文件",
         Known::PrimaryAlready => "它已经是主身份",
         Known::BackupPassword => "备份密码错误",
-        Known::BackupNotOurs => "不是 ZIKARON 备份",
+        Known::BackupNotOurs => "不是 Zikaron 备份",
         Known::BackupTooNew => "备份来自更新的版本",
         Known::BackupShape => "备份内容不成形",
         Known::Rekeying => "正在重封或替换这一处数据,暂不收其他动作",
@@ -1476,7 +1586,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::UpgradeHanded => "在任钥曾交出这本账:不能用它升级",
         Known::NotMoved => "这本账尚未升级到 zikaron/2,升级之前不写",
         Known::NotATarget => "收编(旧法)条目只读,不作目标",
-        Known::ChainInBasis => "这条链已在基底里",
+        Known::ChainInBasis => "已在用这条链",
         Known::OfficeNotInWords => "这本账的现行钥不在这组助记词里,一字未写",
         Known::RotateOwed => "在任钥还有条目没上链,不换钥",
         Known::RotateBookless => "基底有链读不到换钥簿(没有簿行或码不对),不换钥",
@@ -1507,6 +1617,28 @@ pub fn translate(k: Known) -> &'static str {
         Known::CredentialRowGone => "没有这一把程序钥(已删)",
         Known::CredentialReclaimed => "命令行凭据不成形(或是旧版的),已删去,纯命令行写入已关",
         Known::FaceSealed => "已换根:这个根不再写面条目",
+        Known::IdentityAmbiguous => "这个名字或地址对得上不止一个身份",
+        Known::WordsUnwritten => "身份已建好,助记词没写进那一档",
+        Known::NetworkOtherChain => "这处家已立了账,只能选它在用的那一条链",
+        Known::ChainNotAdded => "这处家没有添这条链",
+        Known::TestModeFixed => "测试模式的家不能添链或换链",
+        Known::TestModeWatching => "这处家还有添来看的链,先移除再进测试模式",
+        Known::ChainKept => "写入链与先前的写入链不能移除",
+        Known::ContractCheck => "必要合约没过检测,这条链没有添上",
+        Known::CliQueueOnly => "命令行上链设为仅加入队列:命令行不签同意书",
+        Known::ForCell => "为谁留证里有一格带空格或不可打印的字",
+        Known::NothingInRange => "所给时间段里没有上链的条目",
+        Known::NoCopy => "本机书架上没有这个地址的账本副本",
+        Known::FetchConflict => "取回的账与本家现有的内容冲突:一条也没写",
+        Known::HomeNotOpen => "这份数据此刻开着的不是给的那一处家",
+        Known::AlreadyQueued => "这一条已在待上链队列里",
+        Known::NothingOut => "没有已发出、在等回执的一批",
+        Known::TxNotOut => "给的交易不是此刻在等回执的那一笔",
+        Known::CapBelow => "加价后的费率高过给的上限:没有重发",
+        Known::PriceNotAbove => "现价没有高过这一笔的上限:不用加价",
+        Known::PriceUnread => "读不到现价:没有重发",
+        Known::ResendsSpent => "这一批已加价重发三次:不再加价",
+        Known::NothingToFetch => "这一处家没有待取回的账本",
     }
 }
 
@@ -1530,6 +1662,7 @@ pub struct Fault {
     owned: Option<Box<Owned>>,
     machine: Option<String>,
     no_answer: bool,
+    words: Option<Box<crate::lang::Words>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1598,6 +1731,7 @@ impl Fault {
             out: None,
             machine: None,
             no_answer: false,
+            words: None,
         }
     }
 
@@ -1686,7 +1820,7 @@ impl Fault {
 
     pub fn unknown(tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false }
+        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false, words: None }
     }
 
     pub fn class(&self) -> Class {
@@ -1709,6 +1843,10 @@ impl Fault {
         Fault { say: say.or(self.say), then: then.or(self.then), ..self }
     }
 
+    pub fn said_as(self, words: Option<crate::lang::Words>) -> Fault {
+        Fault { words: words.map(Box::new).or(self.words), ..self }
+    }
+
     pub fn then_key(&self) -> Option<crate::lang::Key> {
         self.then
     }
@@ -1722,6 +1860,9 @@ impl Fault {
     }
 
     pub fn human(&self) -> &str {
+        if let (Some(_), Some(w)) = (self.which(), self.words.as_deref()) {
+            return w.spoken();
+        }
         match (self.which(), self.say) {
             (Some(_), Some(said)) => crate::lang::t(said),
             (Some(k), None) => crate::lang::t(k.what()),

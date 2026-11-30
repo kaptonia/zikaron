@@ -49,7 +49,7 @@ pub(super) enum Imported {
     Renewed { grant: String },
 }
 
-pub(super) fn import_grant_dir(shell: &mut Shell, dir: &str) -> Result<(Vec<String>, usize, Vec<crate::fault::Fault>), crate::fault::Fault> {
+pub(super) fn import_grant_dir(shell: &mut Shell, dir: &str) -> Result<(Vec<String>, usize, Vec<(String, crate::fault::Fault)>), crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     let d = dir.trim();
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(d)
@@ -66,11 +66,12 @@ pub(super) fn import_grant_dir(shell: &mut Shell, dir: &str) -> Result<(Vec<Stri
     let mut renewed = 0;
     let mut refused = Vec::new();
     for p in files {
-        match import_grant(shell, &p.display().to_string()) {
+        let named = p.display().to_string();
+        match import_grant(shell, &named) {
             Ok(Imported::Stored { ids: mut got, .. }) => ids.append(&mut got),
             Ok(Imported::Renewed { .. }) => renewed += 1,
             Err(f) if f.which() == Some(Known::AlreadyHeld) => {}
-            Err(f) => refused.push(f),
+            Err(f) => refused.push((named, f)),
         }
     }
     Ok((ids, renewed, refused))
@@ -90,13 +91,13 @@ pub(super) fn list_held(shell: &mut Shell) -> Result<Spawned, crate::fault::Faul
 }
 
 pub(super) fn set_upstream(shell: &mut Shell, grant: &str, dir: &str) -> Result<String, crate::fault::Fault> {
-    let g = grant.trim().to_string();
+    let g = crate::lastread::grant_form(grant);
     if !zikaron::hexfmt::is_hex32(&g) {
-        return Err(crate::fault::Fault::known(crate::fault::Known::ContentShape, g));
+        return Err(crate::fault::Fault::known(crate::fault::Known::ContentShape, grant.trim().to_string()));
     }
     let d = if dir.trim().is_empty() { String::new() } else { crate::home::kept(dir)?.display().to_string() };
     shell.commit_settings(|s| {
-        s.upstreams.retain(|(x, _)| *x != g);
+        s.upstreams.retain(|(x, _)| !x.eq_ignore_ascii_case(&g));
         if !d.is_empty() {
             s.upstreams.push((g.clone(), d));
         }
@@ -123,7 +124,7 @@ pub(super) fn note_held(shell: &mut Shell, grant: &str, note: &str, issuer_note:
     };
     shell.commit_settings(|s| {
         if !note.is_empty() {
-            s.grant_notes.retain(|(x, _)| *x != g);
+            s.grant_notes.retain(|(x, _)| !x.eq_ignore_ascii_case(&g));
             s.grant_notes.push((g.clone(), note.clone()));
         }
         if let Some(a) = &author {
@@ -150,11 +151,11 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
     let ground = ground_bare(shell);
     let eps = shell.endpoints.clone();
     let shelf = shelf_of(shell, "");
-    let chain = shell.settings.chain_id;
+    let chain = shell.settings.chain_id();
     let root = home.root().to_path_buf();
+    let nets = shell.settings.watched();
     let spawned = shell.tasks.spawn(Kind::Review, move || {
         let picked = crate::vaultx::held(&crate::home::Home::open(&at)?)?;
-        let nets = read_nets_now()?;
         crate::task::stage_at(Kind::Review, 0);
         let now = chain.and_then(|c| crate::chainx::head_time(&eps, c).ok()).map(|(t, _, _)| t);
         crate::task::stage_at(Kind::Review, 1);
@@ -171,7 +172,7 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         }
         let main = ground.as_ref().ok().filter(|_| !eps.is_empty() || !nets.is_empty()).map(|g| (&eps[..], g));
         let mut scan = |senders: &[String], pick: &zikaron_anchor::scan::Pick| -> Result<crate::vaultx::LineageRead, String> {
-            let w = crate::widex::scan_picked(main, &nets, senders, crate::widex::Ask::First, pick).map_err(|f| f.evidence())?;
+            let w = crate::widex::scan_landing(main, &nets, senders, crate::widex::Ask::First, pick, &mut |p| crate::task::count(Kind::Review, p.done() as u64, p.all() as u64)).map_err(|f| f.evidence())?;
             Ok(crate::vaultx::LineageRead { fragment: crate::widex::with_unread_windows(&w.fragment, &w.missed, senders), anchors: w.anchors, missed: w.missed })
         };
         let read: Option<&mut dyn FnMut(&[String], &zikaron_anchor::scan::Pick) -> Result<crate::vaultx::LineageRead, String>> = if main.is_some() || !nets.is_empty() { Some(&mut scan) } else { None };
@@ -179,7 +180,7 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         let book = |root: &str| crate::readerx::book_key(root, &offer);
         let all_eps = crate::readnets::all_endpoints(&eps, &nets);
         let grants: Vec<&[u8]> = items.iter().map(|(h, _)| h.bytes.as_slice()).collect();
-        let notes = crate::noticex::for_grants(&grants, &all_eps);
+        let notes = crate::noticex::for_grants(&grants, &all_eps, &|c| crate::readnets::sites_in(ground.as_ref().ok(), &nets, c));
         let no_chain = read.is_none();
         let mut cards = crate::vaultx::review_all(&items, now, read, Some(&book), &notes);
         for c in cards.iter_mut() {

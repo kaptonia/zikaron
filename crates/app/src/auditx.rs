@@ -212,12 +212,20 @@ pub fn input_of(items: &[Vec<u8>], fragment: &Value) -> Result<Value, Fault> {
     book::input_of(&root, items, fragment).map_err(unread)
 }
 
+pub fn hop_root(grant: &[u8], stated: Option<&str>, notices: Option<&Value>) -> Result<String, Fault> {
+    match stated {
+        Some(r) => Ok(r.to_ascii_lowercase()),
+        None => zikaron_glue::notices::root_for(grant, notices).ok_or_else(|| Fault::known(Known::NotAGrant, String::new())),
+    }
+}
+
 pub fn input_for(grant: &[u8], items: &[Vec<u8>], fragment: &Value, stated: Option<&str>, notices: Option<&Value>) -> Result<Value, Fault> {
-    let root = match stated {
-        Some(r) => r.to_ascii_lowercase(),
-        None => zikaron_glue::notices::root_for(grant, notices).ok_or_else(|| Fault::known(Known::NotAGrant, String::new()))?,
-    };
-    book::input_of(&root, items, fragment).map_err(unread)
+    book::input_of(&hop_root(grant, stated, notices)?, items, fragment).map_err(unread)
+}
+
+pub fn first_anchored_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Option<Vec<(String, u64)>> {
+    let read = book::read_under(root, items, fragment).ok()?;
+    Some(read.first.iter().map(|(id, f)| (id.clone(), f.block_timestamp)).collect())
 }
 
 pub fn read(items: &[Vec<u8>], fragment: &Value) -> Result<book::Ledger, Fault> {
@@ -229,6 +237,20 @@ pub use zikaron_glue::recordcheck::FirstAnchor;
 pub fn first_anchored(items: &[Vec<u8>], fragment: &Value) -> Option<Vec<(String, u64)>> {
     let read = read(items, fragment).ok()?;
     Some(read.first.iter().map(|(id, f)| (id.clone(), f.block_timestamp)).collect())
+}
+
+pub fn first_anchor_by(fragment: &Value, id: &str, author: &str) -> Option<u64> {
+    let bare = |x: &str| x.trim().trim_start_matches("0x").to_ascii_lowercase();
+    let Some(Value::Arr(anchors)) = fragment.member("anchors") else { return None };
+    anchors
+        .iter()
+        .filter(|a| a.member("hash").and_then(Value::as_str).is_some_and(|h| bare(h) == bare(id)))
+        .filter(|a| a.member("sender").and_then(Value::as_str).is_some_and(|x| bare(x) == bare(author)))
+        .filter_map(|a| match a.member("blockTimestamp") {
+            Some(Value::Int(t)) => Some(*t),
+            _ => None,
+        })
+        .min()
 }
 
 pub fn first_anchors(items: &[Vec<u8>], fragment: &Value) -> Option<Vec<(String, FirstAnchor)>> {
@@ -244,8 +266,8 @@ pub fn name_registry(first: &mut FirstAnchor, emitters: &zikaron_anchor::scan::E
     }
 }
 
-pub fn revocation_contract(chain: u64, at: &str) -> bool {
-    zikaron_anchor::revoke::at(chain).is_some_and(|r| zikaron::hexfmt::decode(at).is_some_and(|a| a.as_slice() == r.as_slice()))
+pub fn revocation_contract(sites: &zikaron_anchor::revoke::Sites, at: &str) -> bool {
+    sites.revocations.is_some_and(|r| zikaron::hexfmt::decode(at).is_some_and(|a| a.as_slice() == r.as_slice()))
 }
 
 pub fn empty_fragment() -> Value {
@@ -260,6 +282,7 @@ pub struct Ground {
     pub to_block: u64,
     pub senders: Vec<String>,
     pub earlier: Vec<Window>,
+    pub sites: zikaron_anchor::revoke::Sites,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,14 +291,22 @@ pub struct Window {
     pub registry: Address,
     pub from_block: u64,
     pub to_block: u64,
+    pub sites: zikaron_anchor::revoke::Sites,
 }
 
 impl Ground {
     pub fn only(&self, w: Option<&Window>) -> Ground {
         match w {
             None => Ground { earlier: Vec::new(), ..self.clone() },
-            Some(w) => Ground { chain: w.chain, registry: w.registry, from_block: w.from_block, to_block: w.to_block, senders: self.senders.clone(), earlier: Vec::new() },
+            Some(w) => Ground { chain: w.chain, registry: w.registry, from_block: w.from_block, to_block: w.to_block, senders: self.senders.clone(), earlier: Vec::new(), sites: w.sites },
         }
+    }
+
+    pub fn sites_of(&self, chain: u64) -> zikaron_anchor::revoke::Sites {
+        if chain == self.chain {
+            return self.sites;
+        }
+        self.earlier.iter().find(|w| w.chain == chain).map_or_else(|| zikaron_anchor::revoke::Sites::table(chain), |w| w.sites)
     }
 }
 
@@ -284,7 +315,7 @@ pub fn senders_of(items: &[Vec<u8>]) -> Vec<String> {
 }
 
 pub fn basis_of(g: &Ground) -> Value {
-    let registries = zikaron_glue::notices::registries_of(g.chain, &g.registry.hex());
+    let registries = zikaron_glue::notices::registries_of(&g.sites, &g.registry.hex());
     zikaron_glue::basis::basis_of(&zikaron_glue::basis::Window { chain: g.chain, registries: &registries, from_block: g.from_block, to_block: g.to_block, senders: &g.senders })
 }
 
@@ -346,7 +377,7 @@ pub fn scan_table_picked(eps: &[Endpoint], basis_bytes: &[u8], pick: &scan::Pick
     chains.dedup();
     type Read = (Scanned1, scan::Emitters);
     let round = |k: usize, asked: &mut usize| -> Option<(Vec<(u64, String)>, Result<Result<Read, ()>, scan::Refusal>)> {
-        let (mut used, mut https): (Vec<(u64, String)>, Vec<(u64, Box<dyn rpc::Endpoint>)>) = (Vec::new(), Vec::new());
+        let (mut used, mut https): (Vec<(u64, String)>, Vec<(u64, Box<dyn rpc::Endpoint + Send>)>) = (Vec::new(), Vec::new());
         for c in &chains {
             crate::chainx::speak();
             let Some(url) = zikaron_send::agree::nth_for(eps, *c, k) else { continue };
@@ -359,7 +390,7 @@ pub fn scan_table_picked(eps: &[Endpoint], basis_bytes: &[u8], pick: &scan::Pick
             return None;
         }
         *asked += https.len();
-        let mut handed: Vec<(u64, &mut dyn rpc::Endpoint)> = https.iter_mut().map(|(c, h)| (*c, &mut **h as &mut dyn rpc::Endpoint)).collect();
+        let mut handed: Vec<(u64, &mut (dyn rpc::Endpoint + Send))> = https.iter_mut().map(|(c, h)| (*c, &mut **h as &mut (dyn rpc::Endpoint + Send))).collect();
         let got = match scan::run_knowing_picked(basis_bytes, &mut handed, &Facts::Local.known_single(), pick) {
             Ok(Ok((s, emitters, seen))) => {
                 let _ = crate::checkedx::add_single(&seen);
@@ -495,12 +526,19 @@ pub fn scan_basis(eps: &[Endpoint], g: &Ground) -> Result<Scan, Fault> {
         return scan_agreed(eps, g);
     }
     let windows: Vec<Ground> = std::iter::once(g.only(None)).chain(g.earlier.iter().map(|w| g.only(Some(w)))).collect();
+    let each: Vec<zikaron_anchor::endpoints::Each<(Ground, Vec<Endpoint>)>> =
+        windows.iter().map(|w| zikaron_anchor::endpoints::Each::new(w.chain, (w.clone(), eps.iter().filter(|e| e.chain == w.chain).cloned().collect()), None)).collect();
+    let total = each.len() as u64;
+    let mut landed = 0u64;
+    let got = zikaron_anchor::endpoints::each_chain(each, |_, (w, mine): (Ground, Vec<Endpoint>)| scan_agreed(&mine, &w), |_, _| {
+        landed += 1;
+        crate::task::count(crate::task::Kind::Audit, landed, total);
+    });
     let (mut read, mut chains, mut unanswered, mut unproven) = (Vec::new(), Vec::new(), Vec::new(), Vec::<zikaron_send::Why>::new());
     let (mut asked, mut single_source, mut first) = (0usize, false, None);
-    for w in &windows {
-        let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == w.chain).cloned().collect();
-        match scan_agreed(&mine, w) {
-            Ok(Scan::Basis(a)) => {
+    for (chain, got) in got {
+        match got {
+            zikaron_anchor::endpoints::Got::Read(Scan::Basis(a)) => {
                 read.push(a.fragment.clone());
                 if let Some(Value::Arr(xs)) = member(&a.fragment, "basis").and_then(|b| member(b, "chains")) {
                     chains.extend(xs.iter().cloned());
@@ -514,9 +552,14 @@ pub fn scan_basis(eps: &[Endpoint], g: &Ground) -> Result<Scan, Fault> {
                     }
                 }
             }
-            Ok(nolabel @ Scan::NoLabel { .. }) => return Ok(nolabel),
-            Err(f) => {
-                unanswered.push(format!("chainId={} {}", w.chain, f.evidence()));
+            zikaron_anchor::endpoints::Got::Read(nolabel @ Scan::NoLabel { .. }) => return Ok(nolabel),
+            zikaron_anchor::endpoints::Got::Failed(f) => {
+                unanswered.push(format!("chainId={chain} {}", f.evidence()));
+                first.get_or_insert(f);
+            }
+            zikaron_anchor::endpoints::Got::Late | zikaron_anchor::endpoints::Got::Lost => {
+                let f = crate::chainx::late(chain);
+                unanswered.push(f.evidence());
                 first.get_or_insert(f);
             }
         }
@@ -524,7 +567,7 @@ pub fn scan_basis(eps: &[Endpoint], g: &Ground) -> Result<Scan, Fault> {
     if chains.is_empty() {
         return Err(first.unwrap_or_else(|| Fault::known(Known::NoEndpoint, String::new())));
     }
-    let fragment = zikaron_anchor::scan::joined(&read, Value::Obj(vec![("chains".to_string(), Value::Arr(chains))]));
+    let fragment = zikaron_anchor::scan::joined(&read, zikaron_anchor::scan::basis_of_chains(chains));
     Ok(Scan::Basis(Agreed { fragment, unanswered, unproven, asked, single_source }))
 }
 
@@ -582,11 +625,14 @@ mod contract_name_tests {
     #[test]
     fn a_first_anchors_contract_is_named_by_what_it_is() {
         let sepolia = zikaron::hexfmt::encode(&zikaron_anchor::revoke::at(11_155_111).expect("a row"));
-        assert!(super::revocation_contract(11_155_111, &sepolia));
-        assert!(super::revocation_contract(11_155_111, &sepolia.to_ascii_uppercase().replacen("0X", "0x", 1)));
-        assert!(!super::revocation_contract(11_155_111, &format!("0x{}", "11".repeat(20))), "a registry");
-        assert!(!super::revocation_contract(31_337, &sepolia), "a chain with no revocation contract");
-        assert!(!super::revocation_contract(11_155_111, "0x12"), "out of form");
+        let t = |c: u64| zikaron_anchor::revoke::Sites::table(c);
+        assert!(super::revocation_contract(&t(11_155_111), &sepolia));
+        assert!(super::revocation_contract(&t(11_155_111), &sepolia.to_ascii_uppercase().replacen("0X", "0x", 1)));
+        assert!(!super::revocation_contract(&t(11_155_111), &format!("0x{}", "11".repeat(20))), "a registry");
+        assert!(!super::revocation_contract(&t(31_337), &sepolia), "a chain with no revocation contract");
+        assert!(!super::revocation_contract(&t(11_155_111), "0x12"), "out of form");
+        let own = zikaron_anchor::revoke::Sites { revocations: Some([0x44; 20]), ..Default::default() };
+        assert!(super::revocation_contract(&own, &format!("0x{}", "44".repeat(20))), "the contract a home's record names");
     }
 }
 
@@ -600,5 +646,15 @@ mod held_on_tests {
         assert!(!super::held_on(&report, 8, "0xab", "0x01"), "set aside, another sender's");
         assert!(!super::held_on(&report, 10, "0xab", "0x01"), "not on that chain");
         assert!(!super::held_on(&report, 9, "0xcd", "0x01"), "another entry");
+    }
+}
+
+#[cfg(test)]
+mod first_anchor_by_tests {
+    #[test]
+    fn a_hop_with_no_ledger_takes_its_first_anchor_from_the_reading_its_checks_read() {
+        let frag = zikaron::json::parse(br#"{"anchors":[{"blockTimestamp":300,"hash":"0xAB","sender":"0x01"},{"blockTimestamp":200,"hash":"0xab","sender":"0x01"},{"blockTimestamp":100,"hash":"0xab","sender":"0x02"},{"blockTimestamp":50,"hash":"0xcd","sender":"0x01"}],"basis":{"chains":[]}}"#).ok().expect("json");
+        assert_eq!(super::first_anchor_by(&frag, "0xab", "0x01"), Some(200), "its author's earliest anchor of it");
+        assert_eq!(super::first_anchor_by(&frag, "0xef", "0x01"), None, "not anchored");
     }
 }

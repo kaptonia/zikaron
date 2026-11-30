@@ -9,7 +9,7 @@ fn home_with_queued(name: &str) -> (app::shell::Shell, std::path::PathBuf) {
     super::seated(&mut shell, &dir.join("home"));
     answers!(apply(&mut shell, Action::OpenHome { root: dir.join("home").display().to_string() }), Applied::Homed { .. });
     let _ = apply_settled(&mut shell, Action::Genesis { statement: "r34b4".into() });
-    shell.settings.chain_id = Some(31337);
+    super::chain_alone(&mut shell.settings, Some(31337));
     (shell, dir)
 }
 

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build ZIKARON.app and wrap it in a .dmg and a .pkg.
+# Build Zikaron.app and wrap it in a .dmg and a .pkg.
 #
 # Usage: packaging/macos/build.sh [--identity NAME]
 #   --identity NAME   code signing identity (default: "-", an ad-hoc signature)
 #
 # Output goes to dist/: ZIKARON-<version>-macos-<arch>.dmg and .pkg.
-# The .pkg installs ZIKARON.app into /Applications and the `zikaron` command line into /usr/local/bin.
-# Both carry the third-party notices (ZIKARON.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
+# The .pkg installs Zikaron.app into /Applications and the `zikaron` command line into /usr/local/bin.
+# Both carry the third-party notices (Zikaron.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
 # the machine that built them: no extended attributes, owners and dates neutral in the .dmg's catalog, partition
 # names in no one's language, and in the .pkg no owner, inode, device or system build.
 set -euo pipefail
@@ -26,7 +26,7 @@ ARCH="$(uname -m)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 DIST="$ROOT/dist"
 WORK="$DIST/macos-work"
-APP="$WORK/ZIKARON.app"
+APP="$WORK/Zikaron.app"
 PACK="$TARGET_DIR/release/zikaron-pack"
 # Every date the packages record: the moment of the commit being built, unless SOURCE_DATE_EPOCH says another.
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
@@ -65,12 +65,12 @@ codesign --verify --strict "$APP"
 # partition names (written in this machine's language) rewritten in one neutral form.
 DMG_SRC="$WORK/dmg"
 mkdir -p "$DMG_SRC"
-ditto --noextattr --noqtn "$APP" "$DMG_SRC/ZIKARON.app"
+ditto --noextattr --noqtn "$APP" "$DMG_SRC/Zikaron.app"
 ln -s /Applications "$DMG_SRC/Applications"
 DMG="$DIST/ZIKARON-$VERSION-macos-$ARCH.dmg"
 RAW="$WORK/dmg-raw.dmg"
 rm -f "$DMG" "$RAW"
-hdiutil create -quiet -volname "ZIKARON $VERSION" -srcfolder "$DMG_SRC" -fs HFS+ -layout NONE -format UDRW "$RAW"
+hdiutil create -quiet -volname "Zikaron $VERSION" -srcfolder "$DMG_SRC" -fs HFS+ -layout NONE -format UDRW "$RAW"
 "$PACK" hfs-owners "$RAW" --epoch "$SOURCE_DATE_EPOCH"
 hdiutil convert -quiet "$RAW" -format UDZO -o "$DMG"
 "$PACK" dmg-names "$DMG"
@@ -80,7 +80,7 @@ codesign --force --sign "$IDENTITY" --timestamp=none "$DMG"
 # .pkg: the app into /Applications, the command line into /usr/local/bin.
 PKG_ROOT="$WORK/pkgroot"
 mkdir -p "$PKG_ROOT/Applications" "$PKG_ROOT/usr/local/bin"
-ditto --noextattr --noqtn "$APP" "$PKG_ROOT/Applications/ZIKARON.app"
+ditto --noextattr --noqtn "$APP" "$PKG_ROOT/Applications/Zikaron.app"
 cp -X "$APP/Contents/MacOS/zikaron" "$PKG_ROOT/usr/local/bin/zikaron"
 xattr -cr "$PKG_ROOT"
 PKG="$DIST/ZIKARON-$VERSION-macos-$ARCH.pkg"

@@ -55,6 +55,8 @@ pub enum Reason {
     CredentialPassMissing,
     CredentialPassUnknown,
     Unchecked,
+    NoDesk,
+    Failed,
 }
 
 impl Reason {
@@ -115,10 +117,12 @@ impl Reason {
             Reason::CredentialPassMissing => "E_CREDENTIAL_PASS_MISSING",
             Reason::CredentialPassUnknown => "E_CREDENTIAL_PASS_UNKNOWN",
             Reason::Unchecked => "E_UNCHECKED",
+            Reason::NoDesk => "E_NO_DESK",
+            Reason::Failed => "E_FAILED",
         }
     }
 
-    pub const ALL: [Reason; 54] = [
+    pub const ALL: [Reason; 56] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -173,6 +177,8 @@ impl Reason {
         Reason::CredentialPassMissing,
         Reason::CredentialPassUnknown,
         Reason::Unchecked,
+        Reason::NoDesk,
+        Reason::Failed,
     ];
 }
 
@@ -259,6 +265,9 @@ pub enum Key {
     Omitted,
     Joined,
     ReadTo,
+    Companion,
+    WorkFound,
+    Mismatches,
 }
 
 impl Key {
@@ -318,6 +327,9 @@ impl Key {
             Key::FirstAt => "firstAt",
             Key::Originals => "originals",
             Key::LeftOut => "leftOut",
+            Key::Companion => "companion",
+            Key::WorkFound => "workFound",
+            Key::Mismatches => "mismatches",
             Key::Handoff => "handoff",
             Key::Taken => "taken",
             Key::Closing => "closing",
@@ -332,7 +344,7 @@ impl Key {
             Key::Sealed => "sealed",
         }
     }
-    pub const ALL: [Key; 66] = [
+    pub const ALL: [Key; 69] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -381,6 +393,9 @@ impl Key {
         Key::Deleted,
         Key::Originals,
         Key::LeftOut,
+        Key::Companion,
+        Key::WorkFound,
+        Key::Mismatches,
         Key::Handoff,
         Key::Taken,
         Key::Closing,

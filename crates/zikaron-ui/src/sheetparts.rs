@@ -154,6 +154,26 @@ pub fn fact(ui: &mut egui::Ui, name: &str, value: &str) {
     }
 }
 
+pub fn fact_box(ui: &mut egui::Ui, rows: &[(&str, &str)]) {
+    const ROW_H: f32 = 48.0;
+    const KEY_W: f32 = 96.0;
+    let w = ui.available_width();
+    let h = ROW_H * rows.len() as f32 + 4.0;
+    let (r, _) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(r, 12.0, c(C::Tone));
+    for (i, (k, v)) in rows.iter().enumerate() {
+        let top = r.top() + 2.0 + ROW_H * i as f32;
+        let mid = top + ROW_H / 2.0;
+        if i > 0 {
+            p.hline((r.left() + 14.0)..=(r.right() - 14.0), top, egui::Stroke::new(1.0_f32, c(C::Line2)));
+        }
+        let room = (r.width() - 28.0 - KEY_W - tokens::S3).max(0.0);
+        crate::paint::at(&p, ui, pos2(r.left() + 14.0, mid), egui::Align2::LEFT_CENTER, k, Type::Note, c(C::Ink2), KEY_W);
+        crate::paint::at(&p, ui, pos2(r.left() + 14.0 + KEY_W + tokens::S3, mid), egui::Align2::LEFT_CENTER, v, Type::Note, c(C::Ink), room);
+    }
+}
+
 pub fn title_seg(ui: &mut egui::Ui, title: &str, id_salt: &str, labels: &[&str], current: usize) -> Option<usize> {
     crate::sheet::said_title(ui.ctx(), title);
     let w = ui.available_width();

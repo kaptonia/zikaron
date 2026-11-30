@@ -24,6 +24,7 @@ pub enum State<R, F> {
     Unaudited,
     Auditing,
     Before(&'static str),
+    Partial(R),
     Done(R),
     Failed(F),
 }
@@ -79,11 +80,20 @@ impl<R: Clone + Send + 'static, F: Clone + Send + 'static> Audits<R, F> {
 
     pub fn ask(&self, key: Key, job: Job<R, F>) -> bool {
         let mut i = self.lock();
-        if matches!(i.states.get(&key), Some(State::Auditing | State::Before(_))) {
+        if matches!(i.states.get(&key), Some(State::Auditing | State::Before(_) | State::Partial(_))) {
             return false;
         }
         i.states.insert(key, State::Auditing);
         i.queue.push_back(Ask::Audit(key, job));
+        true
+    }
+
+    pub fn part(&self, key: &Key, r: R) -> bool {
+        let mut i = self.lock();
+        if !matches!(i.states.get(key), Some(State::Auditing | State::Partial(_))) {
+            return false;
+        }
+        i.states.insert(*key, State::Partial(r));
         true
     }
 
