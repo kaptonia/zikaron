@@ -384,8 +384,8 @@ fn a_folder_has_the_dialog_too() {
 }
 
 #[test]
-fn only_linux_asks_file_or_folder_first() {
-    assert_eq!(app::platform::asks_file_or_folder(), cfg!(target_os = "linux"));
+fn linux_and_windows_ask_file_or_folder_first() {
+    assert_eq!(app::platform::asks_file_or_folder(), cfg!(target_os = "linux") || cfg!(target_os = "windows"));
 }
 
 #[test]

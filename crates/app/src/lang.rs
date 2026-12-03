@@ -634,6 +634,7 @@ pub enum Key {
     U3TermsDrop,
     DropClickAny,
     PickFile,
+    PickReselect,
     PickFolder,
     PickEither,
     SettingSaved,
@@ -2511,7 +2512,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 2397] = [
+    pub const ALL: [Key; 2398] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -3035,6 +3036,7 @@ impl Key {
         Key::U3TermsDrop,
         Key::DropClickAny,
         Key::PickFile,
+        Key::PickReselect,
         Key::PickFolder,
         Key::PickEither,
         Key::SettingSaved,
@@ -4912,7 +4914,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 2397] = [
+pub const TABLE: [(Key, &str, &str); 2398] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
@@ -5448,6 +5450,7 @@ pub const TABLE: [(Key, &str, &str); 2397] = [
     (Key::U3TermsDrop, "拖入条款文件", "Drop the terms file"),
     (Key::DropClickAny, "或点按选择", "or click to choose"),
     (Key::PickFile, "选择文件", "Choose a file"),
+    (Key::PickReselect, "重新选择", "Choose again"),
     (Key::PickFolder, "选择目录", "Choose folder"),
     (Key::PickEither, "选择文件或文件夹", "Choose a file or folder"),
     (Key::SettingSaved, "已保存", "Saved"),
