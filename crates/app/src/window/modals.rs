@@ -1210,7 +1210,8 @@ impl Win {
                 let why = still_needs(&[(!ready, Key::RecordContent)]);
                 commit = page::Pen::new().press_saying_why(ui, go, busy_say, ready, phase, &why).clicked();
                 close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-                let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_label(crate::platform::Pick::FileOrFolder), Role::Secondary, true).clicked()).inner;
+                let pick_words = if me.shell.content.is_some() || !me.typed.batch_files.is_empty() { t(Key::PickReselect) } else { pick_label(crate::platform::Pick::FileOrFolder) };
+                let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_words, Role::Secondary, true).clicked()).inner;
                 chose = path_answer(ui.ctx(), egui::Id::new("zikaron-path-new-record"), asked, crate::platform::Pick::FileOrFolder);
             },
         );
