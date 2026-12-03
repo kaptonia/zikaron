@@ -366,6 +366,12 @@ fn known_folder(id: &Guid) -> Option<std::path::PathBuf> {
     out
 }
 
+// Keep developer builds away from the installed application’s machine data.
+#[cfg(debug_assertions)]
+const APP_FOLDER: &str = "ZIKARON-DEV";
+
+// Release builds retain the stable production data directory.
+#[cfg(not(debug_assertions))]
 const APP_FOLDER: &str = "ZIKARON";
 
 pub const HOME_VAR: &str = "USERPROFILE";
@@ -982,9 +988,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_in_home_keeps_the_app_folder_under_it() {
+    fn a_stand_in_home_uses_the_build_specific_app_folder() {
         let stand_in = Path::new(r"C:\stand-in\home");
-        assert_eq!(app_data_dir(stand_in), stand_in.join("AppData").join("Local").join(APP_FOLDER));
+        let folder = if cfg!(debug_assertions) { "ZIKARON-DEV" } else { "ZIKARON" };
+        assert_eq!(app_data_dir(stand_in), stand_in.join("AppData").join("Local").join(folder));
     }
 
     #[test]
