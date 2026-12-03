@@ -1203,7 +1203,7 @@ impl Win {
                 });
                 repo_picked = path_answer(ui.ctx(), egui::Id::new("zikaron-path-new-record-repo"), ask_repo, crate::platform::Pick::Folder);
             },
-            |ui, _me| {
+            |ui, me| {
                 let busy = hashing_now || recording_now;
                 let phase = if busy { Phase::Busy { frac: None } } else { Phase::Idle };
                 let busy_say = t(if hashing_now { Key::U3Hashing } else { Key::U3Recording });
