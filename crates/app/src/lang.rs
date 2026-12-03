@@ -2512,7 +2512,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 2397] = [
+    pub const ALL: [Key; 2398] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -4914,7 +4914,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 2397] = [
+pub const TABLE: [(Key, &str, &str); 2398] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
