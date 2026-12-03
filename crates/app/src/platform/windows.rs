@@ -96,7 +96,7 @@ pub(super) fn dialog_brings_folders() -> bool {
 }
 
 pub(super) fn asks_file_or_folder() -> bool {
-    false
+    true
 }
 
 pub(super) fn window_backend() -> super::Backend {
