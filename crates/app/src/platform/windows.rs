@@ -63,12 +63,23 @@ unsafe extern "system" {
     fn GetTempPathW(len: u32, buf: *mut u16) -> u32;
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn MessageBoxW(owner: Handle, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    fn GetCursorPos(point: *mut Point) -> i32;
+    fn ScreenToClient(window: Handle, point: *mut Point) -> i32;
 }
 
 const DIALOG_KIND: u32 = 0x0000_0010 | 0x0001_0000;
+
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = false;
 
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     Ok(Box::new(move || {
@@ -91,20 +102,21 @@ pub(super) fn say_without_window(line: &str, sentence: &str) {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), DIALOG_KIND) };
 }
 
-pub(super) fn dialog_brings_folders() -> bool {
-    false
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    false
-}
-
 pub(super) fn window_backend() -> super::Backend {
     super::Backend::Default
 }
 
 pub(super) fn watch_drops(_window: super::drops::Window, _wake: super::drops::Wake) -> Option<super::drops::Watcher> {
     None
+}
+
+pub(super) fn pointer_at(window: super::drops::Window) -> Option<super::drops::At> {
+    let super::drops::Window::Win32 { hwnd } = window else { return None };
+    let mut p = Point::default();
+    if unsafe { GetCursorPos(&mut p) } == 0 || unsafe { ScreenToClient(hwnd as Handle, &mut p) } == 0 {
+        return None;
+    }
+    Some(super::drops::At::Pixels(f64::from(p.x), f64::from(p.y)))
 }
 
 const RULE_YEARS: std::ops::RangeInclusive<u16> = 1970..=2100;

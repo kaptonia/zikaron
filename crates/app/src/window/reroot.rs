@@ -279,7 +279,7 @@ impl Win {
             if n > 0 {
                 self.ux.reroot.estimate = Some(n);
                 let mark = self.shell.tasks.landings(crate::task::Kind::Gas);
-                match apply(&mut self.shell, Action::EstimateGas { count: n }) {
+                match self.note(Action::EstimateGas { count: n }) {
                     Applied::Trouble(f) => self.ux.reroot.trouble = Some(f),
                     _ => self.ux.reroot.estimated = Some(mark),
                 }
@@ -315,15 +315,15 @@ impl Win {
         };
         let gas = self.shell.gas.filter(|(n, _)| Some(*n) == self.ux.reroot.estimate).map(|(_, g)| g);
         let cap = self.shell.fees.unwrap_or_else(zikaron_anchor::send::Fees::fallback).cap_wei();
-        let gas_said = gas.map(|g| format!("{g} \u{b7} {}", eth_said(cap))).unwrap_or_default();
         let fee = self.shell.reroot_fee.clone();
         let office = self.shell.anchor.map(|a| a.hex()).unwrap_or_default();
-        let batch = self.shell.next_batch(usize::MAX);
+        let lane = self.shell.next_lane(usize::MAX);
+        let batch = lane.as_ref().map(|(_, ids)| ids.clone()).unwrap_or_default();
         let ahead = match f.as_ref().and_then(|f| f.entry.as_ref()) {
             Some(e) if self.goes_later(e, usize::MAX) => batch.len(),
             _ => 0,
         };
-        let anchoring = self.shell.settings.chain_id();
+        let anchoring = lane.map(|(c, _)| c).or(self.shell.settings.chain_id());
         let can_send = self.card_batch().is_some();
         let (mut go, mut close, mut next): (Option<Action>, bool, Option<Part>) = (None, false, None);
         let mut make = false;
@@ -432,16 +432,17 @@ impl Win {
                             }
                             let _ = fr.info(ui, t(Key::NetGroup), card::Show::Text(&chain.map(|c| crate::readnets::chain_name(c, None).to_string()).unwrap_or_default()));
                             let _ = fr.info(ui, t(Key::PsSendingKey), card::Show::Mono(&office));
+                            let gas_said = gas.map(|g| format!("{g} \u{b7} {}", me.fee_words(chain, cap))).unwrap_or_default();
                             let _ = fr.info(ui, t(Key::U3GasEstimate), if gas.is_some() { card::Show::Mono(&gas_said) } else { card::Show::Empty(t(Key::U3Estimating)) });
                         });
                     }
                     Part::Fee => {
                         if let Some(fee) = fee.as_ref() {
                             zikaron_ui::fields::rows(ui, |ui, fr| {
-                                let _ = fr.info(ui, &fill1(Key::PsTransfer, &eth_said(fee.give)), card::Show::Empty(""));
+                                let _ = fr.info(ui, &fill1(Key::PsTransfer, &me.fee_words(Some(fee.chain), fee.give)), card::Show::Empty(""));
                                 let _ = fr.info(ui, t(Key::NetGroup), card::Show::Text(&crate::readnets::chain_name(fee.chain, None).to_string()));
                                 let _ = fr.info(ui, t(Key::PsSendingKey), card::Show::Mono(&office));
-                                let _ = fr.info(ui, t(Key::U3GasEstimate), card::Show::Mono(&eth_said(fee.cost)));
+                                let _ = fr.info(ui, t(Key::U3GasEstimate), card::Show::Mono(&me.fee_words(Some(fee.chain), fee.cost)));
                             });
                         }
                     }
@@ -580,7 +581,7 @@ impl Win {
             Action::SendBatch { .. } => flow(&self.shell).and_then(|f| f.entry).is_some_and(|e| !self.ux.reroot.lane.iter().any(|b| b.eq_ignore_ascii_case(&e))),
             _ => false,
         };
-        match apply(&mut self.shell, a) {
+        match self.note(a) {
             Applied::Queued { .. } => {
                 self.ux.reroot.part = if self.card_batch().is_some() { Part::Send } else { Part::Steps };
                 self.ux.reroot.estimate = None;

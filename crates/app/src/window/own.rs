@@ -27,11 +27,13 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::Publish => Key::DoCheckPublished,
         Kind::Fetch => Key::DoFetchLedger,
         Kind::Vet => Key::TaskVet,
-        Kind::Peek => Key::PeekReading,
+        Kind::Fingerprint => Key::TaskFingerprint,
+        Kind::Peek => Key::TaskPeek,
         Kind::Gate => Key::TaskGate,
         Kind::Backup => Key::WizBackupTitle,
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainReads => Key::TaskChainReads,
+        Kind::ChainGas => Key::TaskChainGas,
         Kind::Gas => Key::U3GasEstimate,
         Kind::Take => Key::TaskTake,
         Kind::Record => Key::TaskRecord,
@@ -55,7 +57,7 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
 
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
-    !matches!(k, Kind::Ledger | Kind::Grants | Kind::Held | Kind::Vet | Kind::Peek | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep)
+    !matches!(k, Kind::Ledger | Kind::Grants | Kind::Held | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep)
 }
 
 impl Win {
@@ -90,6 +92,8 @@ impl Win {
 
 pub(super) const APP_ID: &str = "zikaron-desk";
 
+const GAS_UNIT: &str = "ETH";
+
 pub(super) fn icon() -> egui::IconData {
     egui::IconData { rgba: crate::about::ICON.to_vec(), width: 256, height: 256 }
 }
@@ -122,6 +126,9 @@ impl Win {
         self.act(Action::ReadChains, now);
         if self.gas_readable() {
             self.act(Action::ReadChain, now);
+        }
+        if self.own_gas_payer().is_some() {
+            self.act(Action::ReadChainGas, now);
         }
     }
 }
@@ -533,8 +540,24 @@ pub(super) const IMPORT_TABS: &[super::identity::ImportTab] = &[super::identity:
 pub(super) const IMPORT_SEAT_ROW: bool = true;
 
 impl Win {
-    pub(super) fn own_gas_fact(&self) -> Option<(Mark, zikaron_ui::layer::Amount)> {
-        None
+    pub(super) fn own_gas_payer(&self) -> Option<crate::key::Address> {
+        self.shell.anchor
+    }
+
+    pub(super) fn own_gas_unit(&self, chain: Option<u64>) -> Option<&'static str> {
+        match chain {
+            Some(c) => (crate::readnets::known_name(c).is_some() || crate::deploy::KNOWN.iter().any(|d| d.chain_id == c)).then_some(GAS_UNIT),
+            None => Some(GAS_UNIT),
+        }
+    }
+
+    pub(super) fn own_id_middle(&self) -> Option<(&'static str, Mark, String)> {
+        let s = &self.shell.settings;
+        let said = match s.chain_id() {
+            Some(id) => (Mark::Ok, crate::readnets::called(id, s.chain(id).and_then(|c| c.name.as_deref())).head().to_string()),
+            None => (Mark::Warn, t(Key::SetNetworkNone).to_string()),
+        };
+        Some((t(Key::ChainTagWrite), said.0, said.1))
     }
 
     pub(super) fn own_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
@@ -581,4 +604,168 @@ impl Win {
     pub(super) fn own_pushed(&self, place: Place, hist: &mut History) {
         let _ = (place, hist);
     }
+}
+
+pub(super) fn action_word(a: &Action) -> Option<Key> {
+    use crate::action::RotateStep as R;
+    Some(match a {
+        Action::SelfCheck => Key::DoSelfCheck,
+        Action::Measure => Key::TaskArchive,
+        Action::SwitchRole { to: crate::roles::Role::Author } => Key::ActToAuthor,
+        Action::SwitchRole { to: crate::roles::Role::Grantee } => Key::ActToGrantee,
+        Action::ConfirmIdentity { .. } | Action::MakeIdentity { .. } => Key::WizKeyTitle,
+        Action::ImportIdentity { .. } => Key::IdDoImportGo,
+        Action::SwitchIdentity { .. } => Key::IdSwitchTitle,
+        Action::DeleteIdentity { .. } => Key::IdDoDeleteGo,
+        Action::SetPin { .. } => Key::WizPinTitle,
+        Action::Unlock { .. } => Key::ActUnlock,
+        Action::Reseal { .. } => Key::ActReseal,
+        Action::ChangePin { .. } => Key::ChangePinTitle,
+        Action::RecoverWords { .. } => Key::ActRecoverWords,
+        Action::RecoverKeystore { .. } => Key::PinByFile,
+        Action::RevealWords { .. } => Key::IdWordsTitle,
+        Action::BackupKey { .. } => Key::IdDoBackupGo,
+        Action::SetPrimary { .. } => Key::PrimaryTitle,
+        Action::ExportBackup { .. } => Key::ActExportBackup,
+        Action::PeekBackup { .. } => Key::ActPeekBackup,
+        Action::RestoreBackup { .. } => Key::ActRestoreBackup,
+        Action::MigrateHome { .. } => Key::TaskMigrate,
+        Action::ExportMirror { .. } => Key::DoExportMirrorGo,
+        Action::Reconcile => Key::TaskReconcile,
+        Action::ReadChain => Key::ActReadGas,
+        Action::ReadChainTime => Key::TaskChainTime,
+        Action::ReadLedger => Key::TaskLedger,
+        Action::Audit => Key::StageCheckLedger,
+        Action::TakeContent { .. } | Action::TakeDropped { .. } => Key::TaskTake,
+        Action::RecordWork { .. } => Key::TaskRecord,
+        Action::EstimateGas { .. } => Key::ActEstimateGas,
+        Action::SendBatch { .. } => Key::TaskAnchor,
+        Action::BumpFee { .. } => Key::ActBumpFee,
+        Action::ExportKit { .. } => Key::U3UseForKit,
+        Action::VetAttachments { .. } => Key::TaskVet,
+        Action::Peek { .. } => Key::TaskPeek,
+        Action::DraftGrant { .. } => Key::U3GrantKey,
+        Action::ReadGrants => Key::TaskGrants,
+        Action::Revoke { .. } => Key::PageRevoke,
+        Action::MigrateGrants => Key::ActMigrateGrants,
+        Action::UpgradeCost => Key::ActUpgradeCost,
+        Action::Rotate { step: R::Look } => Key::ActRotLook,
+        Action::Rotate { step: R::Vet { .. } } => Key::ActRotVet,
+        Action::Rotate { step: R::Declare { .. } } => Key::ActRotDeclare,
+        Action::Rotate { step: R::Accede { .. } } => Key::RotAccede,
+        Action::Rotate { step: R::Withdraw { .. } | R::Cancel } => Key::RotWithdraw,
+        Action::Rotate { step: R::Sweep { .. } } => Key::ActRotSweep,
+        Action::Rotate { step: R::Enroll { .. } } => Key::PsEnter,
+        Action::Rotate { step: R::Hand { .. } | R::Begin { .. } | R::Write | R::Leave { .. } | R::SweepTo { .. } } => return None,
+        Action::ReadBook { .. } | Action::ReadOther { diligence: false, .. } => Key::TaskBook,
+        Action::Diligence { .. } | Action::ReadOther { diligence: true, .. } => Key::TaskDiligence,
+        Action::VerifyWork { .. } => Key::TaskVerify,
+        Action::SeeFile { .. } => Key::TaskFingerprint,
+        Action::ExtractOriginals { .. } => Key::DoExtract,
+        Action::CleanExports { yes } if yes.trim().is_empty() => Key::TaskCleanList,
+        Action::CleanExports { .. } => Key::CleanTitle,
+        Action::CheckDelivery { .. } => Key::TaskDelivery,
+        Action::CheckPayload { .. } => Key::V2TabCheckGrant,
+        Action::AuditCheck | Action::AuditOthers => Key::TaskBehind,
+        Action::ReviewVault => Key::TaskReview,
+        Action::ListHeld => Key::TaskHeld,
+        Action::ExportBadge { .. } => Key::TaskBadge,
+        Action::ExportGrantFile { .. } => Key::V2ExportGrantFile,
+        Action::CheckPublished { .. } => Key::DoCheckPublished,
+        Action::FetchLedger { .. } => Key::DoFetchLedger,
+        Action::FetchAside { .. } => Key::ActFetchAside,
+        Action::CheckTail { .. } => Key::TaskCheckTail,
+        Action::AddChain { .. } => Key::ChainAddNetwork,
+        Action::ChooseChain { .. } => Key::ActChooseChain,
+        Action::CheckChain { .. } => Key::TaskChainCheck,
+        Action::ReadChains => Key::TaskChainReads,
+        Action::ReadChainGas => Key::TaskChainGas,
+        Action::SetCliPath { on: true } => Key::TaskCliPath,
+        Action::SetCliPath { on: false } => Key::ActCliPathOff,
+        Action::SetCliAlone { .. } => Key::ActCliAlone,
+        Action::FaceReread => Key::ActFaceReread,
+        Action::FaceHome { .. } => Key::ActFaceHome,
+        Action::FaceKey { .. } => Key::ActFaceKey,
+        Action::FaceReseat { .. } => Key::PsReseat,
+        Action::FaceConsent { .. } => Key::ActFaceConsent,
+        Action::CliPassAdd { .. } => Key::CliPassAddGo,
+        Action::FaceBooks => Key::TaskFaceBooks,
+        Action::FaceRerootMake { .. } => Key::ActRerootMake,
+        Action::FaceRerootFee { go: false } => Key::ActRerootEstimate,
+        Action::FaceRerootFee { go: true } => Key::ActRerootSend,
+        Action::FaceJoined { .. } => Key::TaskFaceJoined,
+        Action::Show(_)
+        | Action::Quit
+        | Action::ReadIdentities
+        | Action::NewIdentity
+        | Action::DropFresh
+        | Action::NameIdentity { .. }
+        | Action::ResetEmptyKeybox
+        | Action::SetMachineAside
+        | Action::Lock
+        | Action::HideWords
+        | Action::SetAutoLock { .. }
+        | Action::Resume
+        | Action::CatchUp
+        | Action::ChooseNetwork { .. }
+        | Action::OpenHome { .. }
+        | Action::ChangeHome { .. }
+        | Action::SetCap { .. }
+        | Action::RecheckAll
+        | Action::SetEndpoints { .. }
+        | Action::SetLogAsks { .. }
+        | Action::Genesis { .. }
+        | Action::Adopt { .. }
+        | Action::OpenEntry { .. }
+        | Action::Annotate { .. }
+        | Action::Retract { .. }
+        | Action::MoveChain { .. }
+        | Action::SetAuditEvery { .. }
+        | Action::SetAutoAnchor { .. }
+        | Action::SetHideLocalDeletions { .. }
+        | Action::SetShowReleased { .. }
+        | Action::RegisterRepo { .. }
+        | Action::SetKitLink { .. }
+        | Action::DropKitCopy { .. }
+        | Action::CheckRepo
+        | Action::PickKit { .. }
+        | Action::QueueEntry { .. }
+        | Action::CheckClash { .. }
+        | Action::ReadStory { .. }
+        | Action::Upgrade
+        | Action::RememberAddress { .. }
+        | Action::ForgetAddress { .. }
+        | Action::SaveSnapshot { .. }
+        | Action::ImportGrant { .. }
+        | Action::ImportGrantDir { .. }
+        | Action::SetUpstream { .. }
+        | Action::NoteHeld { .. }
+        | Action::SetReviewEvery { .. }
+        | Action::SetLang { .. }
+        | Action::SetZone { .. }
+        | Action::SetAppearance { .. }
+        | Action::CopyGrantCode { .. }
+        | Action::SetPublish { .. }
+        | Action::ViewOldData { .. }
+        | Action::LeaveOldData
+        | Action::TakeWriter
+        | Action::RemoveChain { .. }
+        | Action::ListChains
+        | Action::ListKits
+        | Action::ReadCliPath
+        | Action::SetCliAnchor { .. }
+        | Action::SetCliDesktop { .. }
+        | Action::CliAloneOff
+        | Action::SendAsked { .. }
+        | Action::SetProxy { .. }
+        | Action::SetRestMode { .. }
+        | Action::AddRest { .. }
+        | Action::RemoveRest { .. }
+        | Action::FaceAccount { .. }
+        | Action::FaceName { .. }
+        | Action::FaceRelease { .. }
+        | Action::CliPassDrop { .. }
+        | Action::FaceReroot { .. }
+        | Action::FaceOrigin { .. } => return None,
+    })
 }

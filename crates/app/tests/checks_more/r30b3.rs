@@ -546,11 +546,11 @@ fn a_verification_refused_on_the_spot_leaves_no_earlier_verdict() {
     let (a, grant, _, _) = author(&at, "核验");
     let p1 = package(&a, &grant, &at.join("p1.zkgrant"));
     let mut g = grantee(&at.join("grantee"));
-    assert!(matches!(apply(&mut g, Action::VerifyWork { path: p1.display().to_string(), work: String::new(), then_to: String::new() }), Applied::Started(Kind::Verify)));
+    assert!(matches!(apply(&mut g, Action::VerifyWork { path: p1.display().to_string(), work: String::new(), file: String::new(), then_to: String::new() }), Applied::Started(Kind::Verify)));
     let _ = landed(&mut g, Kind::Verify);
     assert!(g.verified.is_some(), "a verdict for the first package");
     let gone = at.join("nowhere");
-    let refused = apply(&mut g, Action::VerifyWork { path: gone.display().to_string(), work: String::new(), then_to: String::new() });
+    let refused = apply(&mut g, Action::VerifyWork { path: gone.display().to_string(), work: String::new(), file: String::new(), then_to: String::new() });
     assert!(matches!(refused, Applied::Trouble(_)), "refused on the spot: {refused:?}");
     assert!(g.verified.is_none(), "the first package's verdict is gone with the try");
 }
@@ -720,7 +720,7 @@ fn a_kit_stated_on_a_chain_not_added_is_still_read_on_the_chains_the_reader_has(
     })
     .expect("the reader's chain");
     r.endpoints = app::chainx::nodes_of(&r.settings);
-    assert!(matches!(apply(&mut r, Action::VerifyWork { path: kit.display().to_string(), work: String::new(), then_to: String::new() }), Applied::Started(Kind::Verify)));
+    assert!(matches!(apply(&mut r, Action::VerifyWork { path: kit.display().to_string(), work: String::new(), file: String::new(), then_to: String::new() }), Applied::Started(Kind::Verify)));
     match landed(&mut r, Kind::Verify) {
         Ok(Done::Verified(v)) => {
             assert_eq!(v.not_added.as_ref().map(|x| x.chain_id), Some(31338), "the chain the kit states is offered to add");

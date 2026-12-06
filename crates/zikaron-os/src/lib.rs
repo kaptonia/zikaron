@@ -252,6 +252,37 @@ pub fn app_data_dir(user_home: &Path) -> std::path::PathBuf {
     imp::app_data_dir(user_home)
 }
 
+pub const DATA_VAR: &str = "ZIKARON_DATA";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoData {
+    NoHome,
+    NotAbsolute(std::path::PathBuf),
+}
+
+pub fn data_named() -> Result<Option<std::path::PathBuf>, NoData> {
+    named_data(std::env::var_os(DATA_VAR))
+}
+
+fn named_data(var: Option<std::ffi::OsString>) -> Result<Option<std::path::PathBuf>, NoData> {
+    match var.filter(|v| !v.is_empty()).map(std::path::PathBuf::from) {
+        None => Ok(None),
+        Some(p) if p.is_absolute() => Ok(Some(p)),
+        Some(p) => Err(NoData::NotAbsolute(p)),
+    }
+}
+
+pub fn data_dir() -> Result<std::path::PathBuf, NoData> {
+    data_from(data_named()?, user_home)
+}
+
+fn data_from(named: Option<std::path::PathBuf>, home: impl FnOnce() -> Option<std::path::PathBuf>) -> Result<std::path::PathBuf, NoData> {
+    match named {
+        Some(d) => Ok(d),
+        None => home().map(|u| app_data_dir(&u)).ok_or(NoData::NoHome),
+    }
+}
+
 pub fn system_proxies() -> Option<Proxies> {
     proxy::system()
 }
@@ -347,6 +378,27 @@ mod tests {
         assert_eq!(home_from(Some("".into()), os), Some("from-the-os".into()), "empty: the OS");
         assert_eq!(home_from(None, none), None, "neither: none");
         assert_eq!(home_from(Some("".into()), none), None);
+    }
+
+    #[test]
+    fn the_data_folder_named_by_the_variable_is_taken_only_whole() {
+        use std::path::PathBuf;
+        let abs = std::env::temp_dir().join("zk-data-named");
+        assert_eq!(named_data(None), Ok(None), "unset: the platform's place");
+        assert_eq!(named_data(Some("".into())), Ok(None), "empty: the platform's place");
+        assert_eq!(named_data(Some(abs.clone().into_os_string())), Ok(Some(abs.clone())), "a full path: that folder");
+        for rel in ["data", "./data", "../data", "data/inner", "~/data"] {
+            assert_eq!(named_data(Some(rel.into())), Err(NoData::NotAbsolute(PathBuf::from(rel))), "{rel}: refused, not joined to the current folder");
+        }
+        #[cfg(windows)]
+        for rel in [r"\data", r"C:data"] {
+            assert_eq!(named_data(Some(rel.into())), Err(NoData::NotAbsolute(PathBuf::from(rel))), "{rel}: not a full path on this system");
+        }
+        let home = std::env::temp_dir().join("zk-data-home");
+        assert_eq!(data_from(Some(abs.clone()), || panic!("the home is not asked")), Ok(abs.clone()), "named: no home needed");
+        assert_eq!(data_from(Some(abs.clone()), || None), Ok(abs), "named and no home: still that folder");
+        assert_eq!(data_from(None, || Some(home.clone())), Ok(app_data_dir(&home)), "unnamed: the platform's place for the home");
+        assert_eq!(data_from(None, || None), Err(NoData::NoHome), "unnamed and no home: named as no home");
     }
 
     #[test]

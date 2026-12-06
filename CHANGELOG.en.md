@@ -2,6 +2,48 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.2
+
+This version lets one environment variable say where this machine's data lives; "Verify record" can check an original; a new record is confirmed before it is written; each chain's gas balance and every fee are said in that chain's own unit.
+
+### Upgrading from 0.2.1
+
+- **Install over it and keep using your data**; there is nothing to do by hand. With `ZIKARON_DATA` unset, this machine's data stays in the platform's default place, the same as 0.2.1. This version changes no format of ledgers, settings or record kits, so 0.2.1 still reads what it writes.
+- If you set `ZIKARON_DATA`, only this version and later honour it: 0.2.1 looks in the platform's default place and does not see the data in that folder.
+- From 0.2.0, follow "Upgrading from 0.2.0" under "0.2.1" below.
+
+### This machine's data
+
+- **The `ZIKARON_DATA` environment variable**: set to a folder's full path, it holds all of this machine's data for the window, the command line and MCP, and the platform's default place is neither read nor written; unset or empty, nothing changes. Given as a relative path, the window does not open and says why, and the command line answers `E_ARGS` with exit 2, writing nothing. The config "Copy config" gives an AI app carries it, and so does the one copied after a program key is added.
+
+### Verify record
+
+- **Check an original**: the "Verify record" page has a "File" row; choose a file, folder or Git repository and it is fingerprinted as when it was signed, compared with the records in the kit, and the matching record is named. `kit-verify --file` on the command line (through the desktop, or a credential pointed at a home) and the `file` parameter of MCP's `kit-verify` judge and answer alike.
+- An original dropped into the box above is answered "This is not a record kit or a record file." (the command line answers `E_NOT_A_RECORD`) instead of "1 mismatch".
+- A symbolic link given to verify a record or to make a new record is read as the file, folder or record kit it points to, the same in the window, the command line and MCP; a link to nothing is said as not found.
+
+### New record
+
+- **Confirm, then write**: "Add to ledger" opens a "Check, then add to the ledger" card naming the file, the record name and fingerprint, when the fee is charged, and that a record cannot be fully removed once added; a second press there writes.
+- With a folder or Git repository chosen, the "File" row shows only its name, cut short where it does not fit; point at it for the full path.
+
+### Chains and fees
+
+- **Gas balance on each chain**: each chain's group in Settings > Network has a "Gas balance" row, every chain read on "Read chain". The identity card's middle cell is now "Writing chain".
+- Fee estimates, caps, balances and transfers are said in the chain's own unit: ETH on a preset chain, a bare number on a chain you added; a sum over several chains carries a unit only when they share one.
+
+### Interface
+
+- **"In progress" at the bottom left names the action you pressed**, as do "… is already running; request skipped" and the busy words on a key.
+- **Folders on Windows**: a place that takes a file or a folder asks which first; such keys read "Choose a file or folder" on every system.
+- On a page with several drop zones (the record box and the "File" row of "Verify record"; "File" and "Terms" of "Verify grant"), what you drop lands in the one you let go over.
+- The identity page's tab "Name and faces" is now "Identity links".
+
+### Fixes
+
+- With the upgrade card open during a key change, "… is already running; request skipped" no longer comes up again and again.
+- Renaming an identity to a name another one holds no longer says "this one was not imported".
+
 ## 0.2.1
 
 In this version each data folder has its own set of chains: chains can be added, the writing chain moved at a press, and every chain is read at once. The command line does what the desktop does, MCP can do what the command line can, and the app is named Zikaron.

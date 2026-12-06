@@ -1,9 +1,5 @@
 use super::*;
 
-pub(super) fn eth_said(wei: u128) -> String {
-    fill1(Key::SetGasSay, &eth_cap(wei))
-}
-
 pub(super) fn eth_exact(wei: u128) -> String {
     const WEI: u128 = 1_000_000_000_000_000_000;
     let frac = format!("{:018}", wei % WEI);
@@ -96,11 +92,12 @@ pub(super) fn user_kind_key(k: zikaron_glue::book::Kind) -> Key {
 
 #[cfg(test)]
 mod amounts {
-    use super::eth_said;
+    use super::super::chainpages::with_unit;
+    use super::eth_cap;
 
     #[test]
-    fn an_amount_said_carries_its_unit() {
-        assert_eq!(eth_said(30_700_000_000_000), "0.0000307 ETH");
-        assert_eq!(eth_said(0), "0 ETH");
+    fn an_amount_said_carries_its_unit_where_the_chain_has_one() {
+        assert_eq!(with_unit(&eth_cap(30_700_000_000_000), Some("ETH")), "0.0000307 ETH");
+        assert_eq!(with_unit(&eth_cap(30_700_000_000_000), None), "0.0000307");
     }
 }

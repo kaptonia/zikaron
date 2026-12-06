@@ -1,8 +1,14 @@
 use super::*;
 
-pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<Spawned, crate::fault::Fault> {
+pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str, file: &str) -> Result<Spawned, crate::fault::Fault> {
     shell.verified = None;
     let source = crate::verifyx::source_of(path)?;
+    if let crate::verifyx::Source::Bytes(p) = &source {
+        if !zikaron_glue::recordcheck::is_record_at(p).map_err(|e| crate::fault::classify(&e, &p.display().to_string()).at_place(path.trim()))? {
+            return Err(crate::fault::Fault::known(crate::fault::Known::NotARecord, p.display().to_string()).at_place(path.trim()));
+        }
+    }
+    let file = file.trim().to_string();
     let work = work.trim().to_string();
     if !work.is_empty() {
         crate::verifyx::work_of(&work)?;
@@ -123,7 +129,7 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             _ => None,
         };
         let work_found = (!work.is_empty() && !bytes.is_empty()).then(|| crate::verifyx::work_present(&bytes, &work));
-        let mismatches = crate::verifyx::mismatches(kit.as_ref(), &rejected, &review, work_found);
+        let mismatches = crate::verifyx::mismatches(kit.as_ref(), &rejected, &review, work_found, None);
         let filed = match (&kit, &manifest) {
             (Some(k), Some(m)) if !k.ok || read_chain => Some(
                 machine
@@ -145,7 +151,7 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             ),
             _ => None,
         };
-        Ok(Done::Verified(Box::new(crate::verifyx::Verified {
+        let mut verified = crate::verifyx::Verified {
             path,
             source,
             kit,
@@ -154,6 +160,8 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             review,
             work,
             work_found,
+            file: None,
+            works: crate::verifyx::works_of(&bytes),
             mismatches,
             records,
             takes,
@@ -164,7 +172,14 @@ pub(super) fn verify_work(shell: &mut Shell, path: &str, work: &str) -> Result<S
             basis: if read_chain { crate::verifyx::basis_read(&fragment) } else { Vec::new() },
             grant,
             filed,
-        })))
+        };
+        if !file.is_empty() {
+            verified.file = Some(crate::verifyx::GivenFile::reading(&file));
+            crate::task::land_part(Done::Verified(Box::new(verified.clone())));
+            let seen = crate::verifyx::file_found(&file, &verified.works, crate::verifyx::digests_given(&file));
+            verified.refile(Some(seen));
+        }
+        Ok(Done::Verified(Box::new(verified)))
     }))
 }
 

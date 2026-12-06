@@ -105,6 +105,9 @@ fn known(name: &str) -> bool {
 
 pub fn run(a: &Args) -> Answer {
     crate::seam();
+    if let Err(zikaron_os::NoData::NotAbsolute(_)) = zikaron_os::data_named() {
+        out::misuse(Reason::Args, out::Subject::Variable(zikaron_os::DATA_VAR), out::Said::DataNotAbsolute);
+    }
     let answer = {
         let _action = zikaron_anchor::action::open(None);
         run_in(a)
@@ -1892,6 +1895,9 @@ pub(crate) fn kit_verify(a: &Args) -> Answer {
         Err(answer) => return answer,
     };
     let p = opened.as_ref().map(|o| o.file.as_path()).unwrap_or(given);
+    if opened.is_none() && !zikaron_glue::doorverbs::is_address(&at) && matches!(zikaron_glue::recordcheck::is_record_at(p), Ok(false)) {
+        return out::denied(Reason::NotARecord, vec![(Key::Detail, s(&p.display().to_string()))]).telling(out::Said::NotARecord.text().to_string());
+    }
     let unpacked = if zikaron_glue::container::is_container_at(p) {
         match zikaron_glue::read::unpack(p) {
             Ok(u) => Some(u),

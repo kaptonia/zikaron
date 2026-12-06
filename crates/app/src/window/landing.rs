@@ -19,7 +19,7 @@ impl Win {
     }
 
     pub(super) fn land(&mut self, ctx: &egui::Context, now: f64) {
-        let landed = self.shell.drain_at(now);
+        let landed: Vec<crate::task::Outcome> = self.shell.drain_at(now).into_iter().filter(|o| !o.part).collect();
         if self.shell.followed && self.shell.rows_current() && std::mem::take(&mut self.shell.followed) && self.shell.settings.auto_anchor && self.shell.sendable_now() > 0 && self.ux.u3.confirm.is_none() {
             let n = self.shell.sendable_now();
             self.u3_open_confirm(U3Confirm::Send { count: n });
@@ -60,8 +60,8 @@ impl Win {
         if landed.iter().any(|o| !o.stale && matches!(o.result, Ok(Done::Rotation { withdrawn: true, .. }))) {
             self.toasts.say_keys(t(Key::SaidDeclarationWithdrawn).to_string(), "", "", Tone::Note, now, Vec::new());
         }
-        let claimed: Vec<_> = landed.into_iter().filter(|o| !landing::goes_back(o.kind, Back::Said)).filter(|o| self.ux.claim(o.kind)).collect();
-        for o in claimed {
+        let claimed: Vec<_> = landed.into_iter().filter_map(|o| self.ux.claim(o.kind).filter(|_| !landing::goes_back(o.kind, Back::Said)).map(|a| (o, a))).collect();
+        for (o, asked) in claimed {
             let kind = o.kind;
             if o.renoded {
                 continue;
@@ -88,7 +88,7 @@ impl Win {
                 Ok(Done::Check(r)) => (fill2(Key::SaidSelfCheck, &r.found().to_string(), &r.marks.to_string()), Tone::Note),
                 Ok(Done::Archive { bytes, items, .. }) => (fill2(Key::SaidMeasured, &size_say(bytes), &items.to_string()), Tone::Note),
                 Ok(Done::Chain { gas_wei, .. }) => match gas_wei {
-                    Some(w) => (fill1(Key::SaidChain, &eth_held(w)), Tone::Note),
+                    Some(w) => (fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w))), Tone::Note),
                     None => (t(Key::SaidChainNone).to_string(), Tone::Bad),
                 },
                 Ok(Done::Reconciled { label, complete, .. }) => (fill1(Key::SaidReconciled, &label_human(&label)), if complete { Tone::Note } else { Tone::Bad }),
@@ -125,7 +125,7 @@ impl Win {
                 Ok(Done::Rotation { .. }) | Ok(Done::RotateVetted { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
                 Ok(Done::ChainTime(_)) => continue,
                 Ok(Done::Persona(..)) | Ok(Done::FaceBooks(_)) | Ok(Done::RerootFee(_)) | Ok(Done::FaceJoined(_)) | Ok(Done::Behind { .. }) => continue,
-                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) | Ok(Done::FileDigests { .. }) => continue,
                 Ok(Done::Book { anchors, entries, .. }) => (fill2(Key::SaidBook, &anchors.to_string(), &entries.to_string()), if entries == 0 { Tone::Bad } else { Tone::Note }),
                 Ok(Done::Grants { rows, .. }) => (fill1(Key::SaidGrants, &rows.len().to_string()), Tone::Note),
                 Ok(Done::Diligence(r)) => (diligence_said(&r), if r.double_sold() { Tone::Bad } else { Tone::Note }),
@@ -169,7 +169,7 @@ impl Win {
                     if x.judged.verdict == zikaron_kit::tokens::CheckVerdict::Fail.as_str() { Tone::Bad } else { Tone::Note },
                 ),
                 Ok(Done::Submitted { .. }) => {
-                    self.ux.asked.push(crate::task::Kind::Anchor);
+                    self.ux.asked.push(super::Asked { kind: crate::task::Kind::Anchor, word: asked.word, rail: true });
                     continue;
                 }
                 Ok(Done::Anchored { tx, state, .. }) if crate::action::receipt_failed(&state) => {
@@ -204,7 +204,9 @@ impl Win {
         if let Some(a) = self.shell.vault_said.take() {
             let site = self.ux.vault_site.take();
             self.card_follows = site == Some(VaultSite::Persona);
+            self.ux.acting = self.ux.gated.iter().find(|(k, _)| *k == crate::task::Kind::Vault).map(|(_, w)| *w);
             let a = self.told(a, None, now);
+            self.ux.acting = None;
             self.card_follows = false;
             if let Some(site) = site {
                 self.vault_back(site, a, now);
@@ -215,7 +217,9 @@ impl Win {
                 self.ux.landed.insert(crate::task::Kind::Gate, (!matches!(a, Applied::Trouble(_) | Applied::Refused(_)), now));
             }
             self.card_follows = self.ux.gate_site == Some(VaultSite::Persona);
+            self.ux.acting = self.ux.gated.iter().find(|(k, _)| *k == crate::task::Kind::Gate).map(|(_, w)| *w);
             let a = self.told(a, None, now);
+            self.ux.acting = None;
             self.card_follows = false;
             if !matches!(a, Applied::Started(_)) {
                 if let Some(site) = self.ux.gate_site.take() {

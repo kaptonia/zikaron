@@ -85,6 +85,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("zikaron_anchor::book::CODE_HASH", zikaron_anchor::book::CODE_HASH.into()),
         ("zikaron_anchor::revoke::CODE_HASH", zikaron_anchor::revoke::CODE_HASH.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
+        ("zikaron_os::DATA_VAR", zikaron_os::DATA_VAR.into()),
         ("app::trace::SINK_ENV", app::trace::SINK_ENV.into()),
         ("app::chainx::REST_KEYS_ENV", app::chainx::REST_KEYS_ENV.into()),
         ("zikaron_os::door::NAME_HEAD", zikaron_os::door::NAME_HEAD.into()),

@@ -598,10 +598,10 @@ impl Win {
                             if n == 3 {
                                 if let Stage::Sweep { chain, send, .. } = &stage {
                                     let (mark, said) = match (held, send) {
-                                        (Some(v), _) => (Mark::Busy, fill1(Key::RotSweepOut, &eth_exact(v))),
+                                        (Some(v), _) => (Mark::Busy, fill1(Key::RotSweepOut, &me.gas_words(Some(*chain), &eth_exact(v)))),
                                         _ if crate::rotatex::step_waits(&stage, sending) => (Mark::Busy, t(Key::UpWaiting).to_string()),
                                         _ if unread => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
-                                        (None, Some(v)) => (Mark::Todo, fill1(if handed.is_some() { Key::RotSweepOutSend } else { Key::RotSweepSend }, &eth_exact(*v))),
+                                        (None, Some(v)) => (Mark::Todo, fill1(if handed.is_some() { Key::RotSweepOutSend } else { Key::RotSweepSend }, &me.gas_words(Some(*chain), &eth_exact(*v)))),
                                         _ if busy => (Mark::Busy, t(Key::RotReading).to_string()),
                                         _ => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
                                     };
@@ -612,7 +612,7 @@ impl Win {
                                         let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
                                     }
                                 } else if at > 3 && !crate::action::sweep_open(&me.shell) {
-                                    let rows = swept_rows(&me.shell);
+                                    let rows = swept_rows(me);
                                     match rows.as_slice() {
                                         [(_, said)] if !many => {
                                             let _ = f.info(ui, t(*k), card::Show::MarkAmount(Mark::Ok, said));
@@ -717,7 +717,7 @@ impl Win {
                         close = rot_back_key(ui, &mut backed);
                     }
                     Stage::Behind => {
-                        if page::Page::new().primary_with(ui, t(Key::DoReconcile), !busy && !me.shell.tasks.in_flight(crate::task::Kind::Audit)).1.clicked() {
+                        if page::Page::new().primary_with(ui, t(Key::StageCheckLedger), !busy && !me.shell.tasks.in_flight(crate::task::Kind::Audit)).1.clicked() {
                             go = Some(Action::Audit);
                         }
                     }
@@ -909,7 +909,7 @@ impl Win {
         let leg = crate::upgradex::leg(&stage, &self.shell.queue);
         let read = self.shell.upgrade.is_some() && crate::upgradex::known(self.shell.upgrade_read, leg);
         if read && !auto && !matches!(stage, crate::upgradex::Stage::Done | crate::upgradex::Stage::Handed | crate::upgradex::Stage::Nothing) && self.ux.upgrade_cost_for.as_ref() != Some(&stage) {
-            if self.act(Action::UpgradeCost, now) != Applied::Refused(crate::task::Kind::Rotate) {
+            if self.note(Action::UpgradeCost) != Applied::Refused(crate::task::Kind::Rotate) {
                 self.ux.upgrade_cost_for = Some(stage.clone());
             }
         }
@@ -923,7 +923,7 @@ impl Win {
             ctx,
             sheet::Spec::new("upgrade", tk::SHEET_W),
             self,
-            |ui, _me| {
+            |ui, me| {
                 sheet::title(ui, t(Key::UpTitle), "");
                 card::form(ui, |ui, f| {
                     if handed {
@@ -953,7 +953,7 @@ impl Win {
                     }
                     if !auto && !done {
                         match cost {
-                            Some((txs, wei)) if txs > 0 => f.note(ui, &fill2(Key::UpConfirmSends, &txs.to_string(), &eth_cap(wei))),
+                            Some((txs, wei)) if txs > 0 => f.note(ui, &fill2(Key::UpConfirmSends, &txs.to_string(), &me.basis_fee_words(wei))),
                             Some(_) => {}
                             None if costing => f.note(ui, t(Key::PeekReading)),
                             None => {}
@@ -999,10 +999,10 @@ impl Win {
             Walk::Stop => self.ux.upgrade_auto = false,
             Walk::Hold => {}
             Walk::Estimate(n) => {
-                self.act(Action::EstimateGas { count: n }, now);
+                self.act_said(Action::EstimateGas { count: n }, Some(Key::UpTitle), now);
             }
             Walk::Send(n) => {
-                self.act(Action::SendBatch { count: n }, now);
+                self.act_said(Action::SendBatch { count: n }, Some(Key::UpTitle), now);
             }
             Walk::Upgrade => {
                 if let Applied::Trouble(_) = self.act(Action::Upgrade, now) {
@@ -1012,7 +1012,7 @@ impl Win {
             Walk::Audit => {
                 if now - self.ux.upgrade_read_at > 5.0 {
                     self.ux.upgrade_read_at = now;
-                    let _ = self.act(Action::Audit, now);
+                    let _ = self.act_said(Action::Audit, Some(Key::UpTitle), now);
                 }
             }
         }
@@ -1031,7 +1031,7 @@ impl Win {
         }
         match self.ux.u3.follow_audit {
             None if self.shell.queue.submitted().is_empty() && self.shell.queue_uncovered_now() => {
-                if matches!(apply(&mut self.shell, Action::Audit), Applied::Started(_) | Applied::Refused(_)) {
+                if matches!(self.note(Action::Audit), Applied::Started(_) | Applied::Refused(_)) {
                     self.ux.u3.follow_audit = Some(0);
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
@@ -1047,7 +1047,7 @@ impl Win {
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
                 }
-                if stage == 0 && !self.shell.failed.contains_key(&crate::task::Kind::Audit) && !self.shell.audit_in_step() && matches!(apply(&mut self.shell, Action::Audit), Applied::Started(_)) {
+                if stage == 0 && !self.shell.failed.contains_key(&crate::task::Kind::Audit) && !self.shell.audit_in_step() && matches!(self.note(Action::Audit), Applied::Started(_)) {
                     self.ux.u3.follow_audit = Some(1);
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
@@ -1071,7 +1071,7 @@ impl Win {
         };
         self.ux.u3.send_after_estimate = None;
         let before = self.shell.faults.len();
-        match apply(&mut self.shell, Action::EstimateGas { count }) {
+        match self.note(Action::EstimateGas { count }) {
             Applied::Started(_) | Applied::Refused(_) => self.ux.u3.estimating = Some(count),
             Applied::Trouble(f) => {
                 if self.faults_told >= before {
@@ -1102,6 +1102,9 @@ impl Win {
         if self.ux.u3.new_anchor.is_none() {
             return;
         }
+        if self.ux.u3.new_anchor == Some(1) {
+            return self.new_anchor_confirm_sheet(ctx, now);
+        }
         if self.typed.batch_files.len() == 1 && !self.shell.tasks.in_flight(crate::task::Kind::Take) && !self.shell.tasks.in_flight(crate::task::Kind::Record) {
             let one = std::mem::take(&mut self.typed.batch_files);
             self.take_for_record(one, now);
@@ -1127,7 +1130,7 @@ impl Win {
         let cost = t(if auto { Key::U3CostSendNext } else { Key::U3CostQueue });
         let mut picked: Option<Vec<String>> = None;
         let (mut repo_picked, mut chose): (Option<String>, Option<String>) = (None, None);
-        let (mut close, mut commit, mut ask_repo, mut check_repo, mut clear_batch) = (false, false, false, false, false);
+        let (mut close, mut ahead, mut ask_repo, mut check_repo, mut clear_batch) = (false, false, false, false, false);
         let out = sheet::show(
             ctx,
             sheet::Spec::new("new-record", tk::SHEET_W),
@@ -1153,19 +1156,8 @@ impl Win {
                     } else {
                         match content.as_ref() {
                             Some(x) => {
-                                let size = x.size.map(size_say).unwrap_or_else(|| x.detail.clone());
-                                let name = width::file_name(&x.subject);
-                                let room = (ui.available_width() * 0.55).max(40.0);
-                                let _ = f.line(ui, file, t(Key::U3File), "", false, false, c(C::Ink), |ui| {
-                                    if !size.is_empty() {
-                                        paint::text(ui, &size, Type::Small, c(C::Ink3));
-                                    }
-                                    let shown = width::elide_mid(ui, &name, Type::Note.font(), room);
-                                    let r = paint::text(ui, &shown, Type::Note, c(C::Ink));
-                                    if shown != name {
-                                        let _ = zikaron_ui::layer::tip(r, &name);
-                                    }
-                                });
+                                let size = x.size.map(size_say).unwrap_or_default();
+                                f.file_noted(ui, t(Key::U3File), &width::file_name(&x.subject), &size, &x.subject, t(Key::PickNone));
                                 let hex = x.hex();
                                 if let Some(v) = f.info(ui, t(Key::ContentHash), card::Show::Short(&hex)) {
                                     tell_copied(ui.ctx(), Some(v));
@@ -1208,7 +1200,7 @@ impl Win {
                 let phase = if busy { Phase::Busy { frac: None } } else { Phase::Idle };
                 let busy_say = t(if hashing_now { Key::U3Hashing } else { Key::U3Recording });
                 let why = still_needs(&[(!ready, Key::RecordContent)]);
-                commit = page::Pen::new().press_saying_why(ui, go, busy_say, ready, phase, &why).clicked();
+                ahead = key::show(ui, key::Key::new(go, Role::Guide).enabled(ready).why(&why).phase(phase).busy_text(busy_say)).clicked();
                 close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
                 let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_label(crate::platform::Pick::FileOrFolder), Role::Secondary, true).clicked()).inner;
                 chose = path_answer(ui.ctx(), egui::Id::new("zikaron-path-new-record"), asked, crate::platform::Pick::FileOrFolder);
@@ -1230,8 +1222,60 @@ impl Win {
         }
         if close || out.esc {
             self.ux.u3.new_anchor = None;
+        } else if ahead && ready && !hashing_now && !recording_now {
+            self.ux.u3.new_anchor = Some(1);
         }
-        if commit && !hashing_now && !recording_now {
+    }
+
+    fn new_anchor_confirm_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        let content = self.shell.content.clone();
+        let batch = self.typed.batch_files.clone();
+        if content.is_none() && batch.is_empty() {
+            self.ux.u3.new_anchor = Some(0);
+            return;
+        }
+        let recording_now = self.shell.tasks.in_flight(crate::task::Kind::Record);
+        let root = self.shell.home.as_ref().map(|h| h.root().display().to_string()).unwrap_or_default();
+        let what = match (&content, batch.len()) {
+            (_, n) if n > 0 => fill1(Key::U3FilesN, &n.to_string()),
+            (Some(x), _) => width::file_name(&x.subject),
+            (None, _) => String::new(),
+        };
+        let name = self.typed.work_note.trim().to_string();
+        let hex = content.as_ref().filter(|_| batch.is_empty()).map(|x| x.hex());
+        let go = t(self.anchor_key());
+        let cost = t(if self.shell.settings.auto_anchor { Key::U3CostSendNext } else { Key::U3CostQueue });
+        let (mut commit, mut back) = (false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("new-record-confirm", tk::SHEET_W),
+            self,
+            |ui, _me| {
+                sheet::title(ui, t(Key::U3RecordConfirmTitle), "");
+                card::form(ui, |ui, f| {
+                    let _ = f.info(ui, t(Key::U3File), card::Show::Text(&what));
+                    if !name.is_empty() {
+                        let _ = f.info(ui, t(Key::U3WorkName), card::Show::Text(&name));
+                    }
+                    if let Some(h) = &hex {
+                        if let Some(v) = f.info(ui, t(Key::ContentHash), card::Show::Short(h)) {
+                            tell_copied(ui.ctx(), Some(v));
+                        }
+                    }
+                    let _ = f.info(ui, t(Key::CfCost), card::Show::Text(cost));
+                    f.note(ui, t(Key::U3RecordStays));
+                    details_row(ui, f, "new-record-confirm-details", &[(t(Key::CfWhere), Val::mono(root.clone()))]);
+                });
+            },
+            |ui, _me| {
+                let phase = if recording_now { Phase::Busy { frac: None } } else { Phase::Idle };
+                commit = page::Pen::new().press_saying(ui, go, t(Key::U3Recording), true, phase).clicked();
+                back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
+            },
+        );
+        if (back || out.esc) && !recording_now {
+            self.ux.u3.new_anchor = Some(0);
+        } else if commit && !recording_now {
             self.record_now(now);
         }
     }
@@ -1313,7 +1357,7 @@ impl Win {
         }
         let asking = self.ux.u3.send_after_estimate == Some(count);
         let gas = self.shell.gas.filter(|(n, _)| *n == count && !asking).map(|(_, g)| g);
-        let cap_say = eth_said(self.shell.fees.unwrap_or_else(zikaron_anchor::send::Fees::fallback).cap_wei());
+        let cap_say = self.fee_words(self.shell.gas_lane.as_ref().map(|(c, _)| *c).or(self.shell.settings.chain_id()), self.shell.fees.unwrap_or_else(zikaron_anchor::send::Fees::fallback).cap_wei());
         let fees_now = self.shell.fees;
         let fees_left = self.shell.fees_left.clone();
         let phase = if sending {
@@ -1426,16 +1470,16 @@ impl Win {
             ctx,
             sheet::Spec::new("bump", tk::SHEET_W),
             self,
-            |ui, _me| {
+            |ui, me| {
                 sheet::title(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpTitle }), "");
-                let at_gas = |per_gas: u64| eth_said(u128::from(per_gas) * u128::from(stuck.sent.gas_limit));
+                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));
                 card::form(ui, |ui, f| {
                     let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&entries.to_string()));
                     if !unheld {
                         let _ = f.info(ui, t(Key::U3BumpOldCap), card::Show::Mono(&at_gas(stuck.sent.max_fee)));
                     }
                     let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&at_gas(base_now)));
-                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&eth_said(fees.cap_wei())));
+                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&me.fee_words(Some(stuck.chain), fees.cap_wei())));
                     details_row(ui, f, "bump-details", &[(t(Key::U3GasEstimate), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
                 });
                 if !stuck.left.is_empty() {
@@ -1876,15 +1920,17 @@ impl Win {
     }
 }
 
-fn swept_rows(shell: &crate::shell::Shell) -> Vec<(u64, zikaron_ui::layer::Amount)> {
+fn swept_rows(me: &Win) -> Vec<(u64, zikaron_ui::layer::Amount)> {
     use crate::rotatex::Settled;
+    let shell = &me.shell;
     crate::action::swept_now(shell)
         .into_iter()
         .map(|(chain, how)| {
+            let unit = |x: &str| me.gas_words(Some(chain), x);
             let said = match how {
-                Settled::Sent { value, .. } => no_amount(fill1(if shell.handed.is_some() { Key::RotSweepOutSent } else { Key::RotSweepSent }, &eth_exact(value))),
-                Settled::Short { held, .. } => held_amount(held, |x| fill1(Key::RotSweepShort, x)),
-                Settled::Left { held: Some(held) } => held_amount(held, |x| fill1(Key::RotSweepLeft, x)),
+                Settled::Sent { value, .. } => no_amount(fill1(if shell.handed.is_some() { Key::RotSweepOutSent } else { Key::RotSweepSent }, &unit(&eth_exact(value)))),
+                Settled::Short { held, .. } => held_amount(held, |x| fill1(Key::RotSweepShort, &unit(x))),
+                Settled::Left { held: Some(held) } => held_amount(held, |x| fill1(Key::RotSweepLeft, &unit(x))),
                 Settled::Left { held: None } => no_amount(t(Key::RotSweepLeftUnread)),
             };
             (chain, said)

@@ -376,7 +376,7 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
             if zikaron_glue::doorverbs::is_address(&kit) && !then_to.trim().is_empty() {
                 return Err(("originals-to", Reason::Args, Said::AddressNoOriginals));
             }
-            Action::VerifyWork { path: kit, work: one("work").unwrap_or_default().to_string(), then_to }
+            Action::VerifyWork { path: kit, work: one("work").unwrap_or_default().to_string(), file: one("file").unwrap_or_default().to_string(), then_to }
         }
         "migrate" => match one("estimate") {
             None => Action::Upgrade,

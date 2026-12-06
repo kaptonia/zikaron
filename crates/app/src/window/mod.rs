@@ -79,6 +79,7 @@ struct Typed {
     extract_to: String,
     vf_path: String,
     vf_work: String,
+    vf_file: String,
     vt_typed: String,
     vt_note: String,
     vt_issuer_note: String,
@@ -115,6 +116,8 @@ struct Win {
     motion_asked: Option<f64>,
     painted_lang: crate::lang::Lang,
     drops: Option<crate::platform::drops::Watcher>,
+    drop_window: crate::platform::drops::Window,
+    drop_at: Option<egui::Pos2>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +228,7 @@ impl Win {
             self.reduced = zikaron_os::reduce_motion();
         }
         zikaron_ui::motion::set_reduced(&ctx, self.reduced);
+        zikaron_ui::drop::set_at(&ctx, self.drop_at);
         self.draw_frame(ui);
         if ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("zikaron-copied"))).is_some() {
             self.toasts.say(t(Key::SaidCopied), Tone::Note, now);
@@ -302,9 +306,15 @@ fn grant_file_said(path: &str) -> String {
 }
 
 impl eframe::App for Win {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let Some(w) = self.drops.as_ref() {
             feed_drops(raw, w.hovering(), w.take());
+        }
+        let carrying = !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty();
+        let told = self.drops.as_ref().and_then(|w| w.at()).map(|(x, y)| crate::platform::drops::At::Points(x, y)).or_else(|| crate::platform::drops::pointer(self.drop_window));
+        self.drop_at = if carrying { told.map(|at| drop_point(at, ctx.zoom_factor(), ctx.pixels_per_point())) } else { None };
+        if !raw.hovered_files.is_empty() {
+            ctx.request_repaint();
         }
     }
 
@@ -346,6 +356,13 @@ impl Win {
     }
 }
 
+pub(super) fn drop_point(at: crate::platform::drops::At, zoom: f32, pixels_per_point: f32) -> egui::Pos2 {
+    match at {
+        crate::platform::drops::At::Points(x, y) => egui::pos2(x as f32 / zoom, y as f32 / zoom),
+        crate::platform::drops::At::Pixels(x, y) => egui::pos2(x as f32 / pixels_per_point, y as f32 / pixels_per_point),
+    }
+}
+
 pub(super) fn feed_drops(raw: &mut egui::RawInput, hovering: bool, dropped: Vec<std::path::PathBuf>) {
     if hovering && raw.hovered_files.is_empty() {
         raw.hovered_files.push(egui::HoveredFile::default());
@@ -383,13 +400,24 @@ fn gap_say(g: crate::watchx::Gap) -> String {
 }
 
 impl Win {
-    fn task_word(&self, k: crate::task::Kind) -> Key {
+    fn kind_word(&self, k: crate::task::Kind) -> Key {
         if k == crate::task::Kind::Fetch && self.shell.fetch_checks_tail {
             Key::TaskCheckTail
         } else {
             task_key(k)
         }
     }
+
+    pub(super) fn word_of(&self, k: crate::task::Kind) -> Key {
+        self.ux.asked.iter().rev().find(|a| a.kind == k).map(|a| a.word).unwrap_or_else(|| self.kind_word(k))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) kind: crate::task::Kind,
+    pub(super) word: Key,
+    pub(super) rail: bool,
 }
 
 impl Win {
@@ -441,6 +469,11 @@ impl Win {
 
 impl Win {
     fn act(&mut self, a: Action, now: f64) -> Applied {
+        let word = own::action_word(&a);
+        self.act_said(a, word, now)
+    }
+
+    pub(super) fn act_said(&mut self, a: Action, word: Option<Key>, now: f64) -> Applied {
         if matches!(a, Action::OpenEntry { .. }) {
             self.opened = None;
         }
@@ -454,11 +487,25 @@ impl Win {
             self.ux.origin.push((k, self.ux.nav.stack, h));
         }
         self.tell_faults(now);
+        self.ux.acting = word;
         let applied = apply(&mut self.shell, a);
         if applied == Applied::Started(crate::task::Kind::Gate) {
             self.ux.gate_site = None;
         }
-        self.told(applied, want, now)
+        let r = self.told(applied, want, now);
+        self.ux.acting = None;
+        r
+    }
+
+    pub(super) fn note(&mut self, a: Action) -> Applied {
+        let word = own::action_word(&a);
+        let r = apply(&mut self.shell, a);
+        if let Applied::Started(k) = r {
+            let word = word.unwrap_or_else(|| self.kind_word(k));
+            self.ux.asked.retain(|x| x.kind != k);
+            self.ux.asked.push(Asked { kind: k, word, rail: false });
+        }
+        r
     }
 
     fn entry_say(&self, id: &str) -> String {
@@ -483,10 +530,16 @@ impl Win {
             Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
             Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
             Applied::Started(k) => {
-                self.ux.asked.push(k);
+                let word = self.ux.acting.take().unwrap_or_else(|| self.kind_word(k));
+                if matches!(k, crate::task::Kind::Vault | crate::task::Kind::Gate) {
+                    self.ux.gated.retain(|(x, _)| *x != k);
+                    self.ux.gated.push((k, word));
+                }
+                self.ux.asked.retain(|x| x.kind != k);
+                self.ux.asked.push(Asked { kind: k, word, rail: true });
                 (String::new(), Tone::Note)
             }
-            Applied::Refused(k) => (fill1(Key::SaidInFlight, t(self.task_word(k))), Tone::Bad),
+            Applied::Refused(k) => (fill1(Key::SaidInFlight, t(self.word_of(k))), Tone::Bad),
             Applied::Stopped(r) => (fill1(Key::SaidReaped, &r.joined.to_string()), Tone::Note),
             Applied::Seated(r) => (fill1(Key::SaidSeated, t(id_seat_key(r))), Tone::Note),
             Applied::Identities(_) | Applied::FreshWords | Applied::WordsShown | Applied::WordsHidden => (String::new(), Tone::Note),
@@ -960,7 +1013,7 @@ impl Win {
             let named = crate::action::funds_key(f.tail());
             let short = named.or(self.shell.anchor);
             match crate::action::funds_of(f.tail()) {
-                Some((need, have)) => next = fill2(Key::FundsNeedHave, &eth_cap(need), &eth_held(have)),
+                Some((need, have)) => next = fill2(Key::FundsNeedHave, &self.basis_fee_words(need), &self.basis_gas_words(&eth_held(have))),
                 None if named.is_some() && named != self.shell.anchor => next.clear(),
                 None => {}
             }
@@ -1028,6 +1081,7 @@ fn task_of(a: &Action) -> Option<crate::task::Kind> {
         Action::CheckPayload { .. } => Kind::Check,
         Action::AuditCheck | Action::AuditOthers => Kind::Behind,
         Action::VerifyWork { .. } => Kind::Verify,
+        Action::SeeFile { .. } => Kind::Fingerprint,
         Action::ExtractOriginals { .. } => Kind::Extract,
         Action::ReadBook { .. } => Kind::Book,
         Action::Diligence { .. } => Kind::Diligence,
@@ -1189,7 +1243,9 @@ struct Ux {
     publish_edit: bool,
     proxy_manual: bool,
     proxy_seeded: bool,
-    asked: Vec<crate::task::Kind>,
+    asked: Vec<Asked>,
+    acting: Option<Key>,
+    gated: Vec<(crate::task::Kind, Key)>,
     landed: std::collections::BTreeMap<crate::task::Kind, (bool, f64)>,
     origin: Vec<(crate::task::Kind, Stack, History)>,
     syncing: Vec<crate::task::Kind>,
@@ -1367,14 +1423,10 @@ impl Ux {
         self.pin_shake = None;
     }
 
-    fn claim(&mut self, k: crate::task::Kind) -> bool {
-        match self.asked.iter().position(|x| *x == k) {
-            Some(i) => {
-                self.asked.remove(i);
-                true
-            }
-            None => false,
-        }
+    fn claim(&mut self, k: crate::task::Kind) -> Option<Asked> {
+        let had = self.asked.iter().rev().find(|x| x.kind == k && x.rail).copied();
+        self.asked.retain(|x| x.kind != k);
+        had
     }
 }
 
@@ -1477,6 +1529,7 @@ impl OneStop {
 struct U4 {
     vault_by_issuer: bool,
     verify_again: bool,
+    see_asked: bool,
     import_open: bool,
     import_err: Option<(String, String, String)>,
     grant_file_seen: Option<(String, Option<Result<String, crate::fault::Fault>>)>,
@@ -1645,5 +1698,18 @@ pub fn held_said(added: usize, renewed: usize, refused: usize) -> String {
         (_, 0) => fill2(Key::SaidHeldAndRenewed, &a, &n),
         (0, _) => fill2(Key::SaidHeldPartly, &a, &r),
         _ => fill3(Key::SaidHeldRenewedPartly, &a, &n, &r),
+    }
+}
+
+#[cfg(test)]
+mod drop_points {
+    use super::egui;
+    use crate::platform::drops::At;
+
+    #[test]
+    fn a_place_the_system_gives_is_turned_into_the_frames_points() {
+        assert_eq!(super::drop_point(At::Points(300.0, 120.0), 1.0, 2.0), egui::pos2(300.0, 120.0), "points as the window's own: as given");
+        assert_eq!(super::drop_point(At::Points(300.0, 120.0), 1.5, 2.0), egui::pos2(200.0, 80.0), "points under a zoom: divided by it");
+        assert_eq!(super::drop_point(At::Pixels(600.0, 240.0), 1.0, 2.0), egui::pos2(300.0, 120.0), "pixels: divided by the pixels a point takes");
     }
 }

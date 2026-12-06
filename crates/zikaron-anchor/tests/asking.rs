@@ -619,14 +619,35 @@ fn enough_is_two_places_by_the_kind_of_read() {
 
 #[test]
 fn once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds() {
-    let t = Instant::now();
-    let got = endpoints::until_enough(vec![10u64, 8_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| true);
-    let took = t.elapsed();
-    assert_eq!(got, vec![Some(10), Some(u64::MAX)], "the one not in by then is read as not answered");
-    assert!(took >= endpoints::GRACE_LEAST && took < Duration::from_millis(5_000), "waited the least grace, not the whole time: {took:?}");
     assert_eq!(endpoints::grace_after(Duration::from_secs(4)), Duration::from_secs(8), "twice the first one's time");
-    let t = Instant::now();
-    let got = endpoints::until_enough(vec![10u64, 2_000], |ms| { std::thread::sleep(Duration::from_millis(ms)); ms }, || u64::MAX, endpoints::every, |_: &u64| false);
-    assert_eq!(got, vec![Some(10), Some(2_000)], "an answer that is no answer starts no wait");
-    assert!(t.elapsed() >= Duration::from_millis(2_000));
+    assert_eq!(endpoints::grace_after(Duration::from_millis(10)), endpoints::GRACE_LEAST, "three seconds at least");
+    let held = |answered: bool| {
+        let (seen, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(std::sync::Mutex::new(wait));
+        let seen = std::sync::Mutex::new(seen);
+        let work = move |n: u64| {
+            if n == 1 {
+                let _ = wait.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            }
+            n
+        };
+        let said = move |r: &u64| {
+            if *r == 0 {
+                let _ = seen.lock().unwrap_or_else(|e| e.into_inner()).send(());
+            }
+            answered
+        };
+        endpoints::until_enough(vec![0u64, 1], work, || u64::MAX, endpoints::every, said)
+    };
+    endpoints::set_grace(Some(Duration::from_secs(600)));
+    assert_eq!(held(true), vec![Some(0), Some(1)], "one in after the first, within the grace, is read");
+    endpoints::set_grace(Some(Duration::ZERO));
+    assert_eq!(held(false), vec![Some(0), Some(1)], "an answer that is no answer starts no wait");
+    let (go, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(std::sync::Mutex::new(gate));
+    let got = endpoints::until_enough(vec![0u64, 1], move |n| { if n == 1 { let _ = gate.lock().unwrap_or_else(|e| e.into_inner()).recv(); } n }, || u64::MAX, endpoints::every, |_: &u64| true);
+    let _ = go.send(());
+    assert_eq!(got, vec![Some(0), Some(u64::MAX)], "the one not in by the end of the grace is read as not answered");
+    endpoints::set_grace(None);
+    assert_eq!(endpoints::grace_after(Duration::from_secs(4)), Duration::from_secs(8), "none set: the formula again");
 }

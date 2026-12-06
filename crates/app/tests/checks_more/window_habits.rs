@@ -166,7 +166,7 @@ fn pages_with_drop_zones_say_so_and_the_window_stands_aside() {
         (Place::View(View::Verify, T::VERIFY_CHECK), true),
         (Place::View(View::Log, 0), false),
     ] {
-        let (back, r) = app::window::probe_drop(&ctx, s, place, std::slice::from_ref(&one), W, H);
+        let (back, r) = app::window::probe_drop(&ctx, s, place, std::slice::from_ref(&one), None, W, H);
         s = back;
         assert_eq!(r.page_drops, takes, "{place:?} declares: {r:?}");
         assert_eq!(r.sheet.is_some(), !takes, "{place:?}: the whole-window drop {}: {r:?}", if takes { "stands aside" } else { "takes it" });
@@ -276,4 +276,100 @@ fn a_new_grant_starts_from_the_chain_time_read_as_it_opens() {
     let (_, from, texts) = app::window::probe_grant_start(&ctx, staged(&closing_node()), 150, W, H);
     assert_eq!(from, heard.to_string(), "the start falls back to the time heard last");
     assert!(texts.iter().any(|t| *t == stale), "the fallback is said: {stale:?} among {texts:?}");
+}
+
+#[test]
+fn each_action_that_starts_work_names_itself_at_the_bottom_left() {
+    if super::alone_in(module_path!(), "each_action_that_starts_work_names_itself_at_the_bottom_left") {
+        return;
+    }
+    use app::action::RotateStep as R;
+    use app::task::Kind;
+    let ctx = zikaron_ui::egui::Context::default();
+    super::vault_open();
+    let shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let s = String::new;
+    let acts = vec![
+        (Action::SelfCheck, Kind::SelfCheck, app::lang::Key::DoSelfCheck),
+        (Action::SwitchRole { to: app::roles::Role::Grantee }, Kind::Seat, app::lang::Key::ActToGrantee),
+        (Action::SwitchIdentity { id: s() }, Kind::Seat, app::lang::Key::IdSwitchTitle),
+        (Action::ExportMirror { to: s() }, Kind::Gate, app::lang::Key::DoExportMirrorGo),
+        (Action::ReadChain, Kind::Chain, app::lang::Key::ActReadGas),
+        (Action::Audit, Kind::Audit, app::lang::Key::StageCheckLedger),
+        (Action::EstimateGas { count: 1 }, Kind::Gas, app::lang::Key::ActEstimateGas),
+        (Action::SendBatch { count: 1 }, Kind::Anchor, app::lang::Key::TaskAnchor),
+        (Action::BumpFee { tx: s(), cap: 0 }, Kind::Anchor, app::lang::Key::ActBumpFee),
+        (Action::MigrateGrants, Kind::Gate, app::lang::Key::ActMigrateGrants),
+        (Action::Revoke { grant: s(), case: s() }, Kind::Gate, app::lang::Key::PageRevoke),
+        (Action::Rotate { step: R::Look }, Kind::Rotate, app::lang::Key::ActRotLook),
+        (Action::Rotate { step: R::Vet { to: s() } }, Kind::Rotate, app::lang::Key::ActRotVet),
+        (Action::Rotate { step: R::Withdraw { chain: 1 } }, Kind::Rotate, app::lang::Key::RotWithdraw),
+        (Action::Rotate { step: R::Sweep { chain: 1, value: 1 } }, Kind::Rotate, app::lang::Key::ActRotSweep),
+        (Action::Rotate { step: R::Enroll { chain: 1 } }, Kind::Rotate, app::lang::Key::PsEnter),
+        (Action::UpgradeCost, Kind::Rotate, app::lang::Key::ActUpgradeCost),
+        (Action::FaceRerootFee { go: false }, Kind::RerootFee, app::lang::Key::ActRerootEstimate),
+        (Action::FaceRerootFee { go: true }, Kind::RerootFee, app::lang::Key::ActRerootSend),
+        (Action::FaceHome { chain: 1 }, Kind::Gate, app::lang::Key::ActFaceHome),
+        (Action::FaceReseat { entry: s() }, Kind::Gate, app::lang::Key::PsReseat),
+        (Action::ExportGrantFile { id: s(), to: s(), original: s(), seal_to: s(), key: None }, Kind::Gate, app::lang::Key::V2ExportGrantFile),
+        (Action::SetCliPath { on: true }, Kind::CliPath, app::lang::Key::TaskCliPath),
+        (Action::SetCliPath { on: false }, Kind::CliPath, app::lang::Key::ActCliPathOff),
+        (Action::CleanExports { yes: s() }, Kind::CleanList, app::lang::Key::TaskCleanList),
+        (Action::CleanExports { yes: "yes".into() }, Kind::Clean, app::lang::Key::CleanTitle),
+        (Action::AddChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ChainAddNetwork),
+        (Action::ChooseChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ActChooseChain),
+        (Action::FetchAside { from: s(), password: Default::default() }, Kind::Fetch, app::lang::Key::ActFetchAside),
+        (Action::CheckTail { every: false }, Kind::Fetch, app::lang::Key::TaskCheckTail),
+        (Action::VerifyWork { path: s(), work: s(), file: s(), then_to: s() }, Kind::Verify, app::lang::Key::TaskVerify),
+        (Action::ReadChains, Kind::ChainReads, app::lang::Key::TaskChainReads),
+    ];
+    let probe: Vec<(Action, Kind)> = acts.iter().map(|(a, k, _)| (a.clone(), *k)).collect();
+    let (_, said) = app::window::probe_task_words(&ctx, shell, &probe, 1180.0, 760.0);
+    for ((a, k, want), (word, rail, refused)) in acts.iter().zip(said) {
+        assert_eq!(word, Some(*want), "{a:?}: its own word");
+        assert_eq!(refused, app::lang::fill1(app::lang::Key::SaidInFlight, app::lang::t(*want)), "{a:?}: the running action is named when another is turned away");
+        if app::window::probe_task_long(*k) {
+            assert_eq!(rail, app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(*want)), "{a:?}: the bottom left names the action");
+        }
+    }
+}
+
+#[test]
+fn a_gate_that_goes_on_keeps_the_words_of_the_action_that_started_it() {
+    if super::alone_in(module_path!(), "a_gate_that_goes_on_keeps_the_words_of_the_action_that_started_it") {
+        return;
+    }
+    let ctx = zikaron_ui::egui::Context::default();
+    super::vault_open();
+    let shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let first = Action::Revoke { grant: String::new(), case: String::new() };
+    let between = Action::RevealWords { pin: app::secret::Secret::of("") };
+    let (_, rail) = app::window::probe_gate_goes_on(&ctx, shell, first, between, 1180.0, 760.0);
+    let own = app::lang::t(app::lang::Key::PageRevoke);
+    let other = app::lang::t(app::lang::Key::IdWordsTitle);
+    assert!(rail.iter().any(|x| x.contains(own)), "the revocation's second leg is named as the revocation: {rail:?}");
+    assert!(!rail.iter().any(|x| x.contains(other)), "a passcode asked meanwhile lends it no words: {rail:?}");
+}
+
+#[test]
+fn the_upgrade_card_asks_its_cost_by_itself_without_saying_anything_was_not_done() {
+    if super::alone_in(module_path!(), "the_upgrade_card_asks_its_cost_by_itself_without_saying_anything_was_not_done") {
+        return;
+    }
+    let ctx = zikaron_ui::egui::Context::default();
+    super::vault_open();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let at = std::env::temp_dir().join(format!("zk-upgrade-ask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    super::seated(&mut shell, &at.join("author"));
+    assert!(matches!(apply(&mut shell, Action::OpenHome { root: at.join("author").display().to_string() }), Applied::Homed { .. }));
+    let _ = app::action::apply_settled(&mut shell, Action::Genesis { statement: "upgrade".into() });
+    super::write_on(&mut shell.settings, 31_337, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
+    assert!(shell.anchor.is_some(), "a signing key");
+    let (_, said, opened) = app::window::probe_upgrade_open_while(&ctx, shell, app::task::Kind::Rotate, 1180.0, 1600.0);
+    let _ = std::fs::remove_dir_all(&at);
+    assert!(opened, "the upgrade card is open");
+    let not_done = app::lang::fill1(app::lang::Key::SaidInFlight, "");
+    let tail = not_done.trim_start();
+    assert!(!said.iter().any(|x| x.ends_with(tail)), "a key change running: the card's own asking says nothing was not done: {said:?}");
 }

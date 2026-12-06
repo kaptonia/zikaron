@@ -361,6 +361,26 @@ fn a_drag_hovers_only_over_this_window_and_a_drop_lands_once() {
 }
 
 #[test]
+fn a_drop_keeps_where_the_pointer_last_was_until_it_lands() {
+    use app::platform::drops::{Drops, Watcher};
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(Drops::default()));
+    let w = Watcher::over(shared.clone());
+    let feed = |f: &dyn Fn(&mut Drops)| f(&mut shared.lock().expect("the state"));
+    assert_eq!(w.at(), None, "no drag yet: no place");
+    feed(&|d| {
+        d.entered(true, true);
+        d.moved(10.0, 20.0);
+    });
+    assert_eq!(w.at(), Some((10.0, 20.0)), "where it came in");
+    feed(&|d| d.moved(300.5, 40.25));
+    assert_eq!(w.at(), Some((300.5, 40.25)), "where it moved to");
+    feed(&|d| d.left());
+    feed(&|d| d.delivered(b"file:///srv/u/a.txt\r\n"));
+    assert_eq!(w.at(), Some((300.5, 40.25)), "the place it was let go stays for the frame the files land in");
+    assert_eq!(w.take(), vec![PathBuf::from("/srv/u/a.txt")]);
+}
+
+#[test]
 fn the_window_feeds_the_pieces_drag_into_the_frame() {
     let a = PathBuf::from("/x/a");
     let b = PathBuf::from("/x/b");
@@ -384,8 +404,9 @@ fn a_folder_has_the_dialog_too() {
 }
 
 #[test]
-fn only_linux_asks_file_or_folder_first() {
-    assert_eq!(app::platform::asks_file_or_folder(), cfg!(target_os = "linux"));
+fn a_system_whose_dialog_takes_one_kind_at_a_time_asks_first() {
+    assert_eq!(app::platform::ONE_DIALOG_TAKES_BOTH, cfg!(target_os = "macos"), "macOS: one dialog takes a file or a folder; Linux and Windows: one kind at a time");
+    assert_eq!(app::platform::asks_file_or_folder(), !app::platform::ONE_DIALOG_TAKES_BOTH);
 }
 
 #[test]

@@ -60,8 +60,30 @@ pub fn of_file(p: &Path) -> Result<Content, Fault> {
     })
 }
 
+pub fn file_digest_until(p: &Path, keep: &dyn Fn() -> bool) -> std::io::Result<[u8; 32]> {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(p)?;
+    let mut h = crate::cryptx::Sha256Stream::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        crate::verifyx::between_reads(keep);
+        if !keep() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+        }
+        match f.read(&mut buf)? {
+            0 => break,
+            n => h.update(&buf[..n]),
+        }
+    }
+    Ok(h.finish())
+}
+
 pub fn manifest(dir: &Path) -> Result<(Value, usize, usize), Fault> {
-    let (rows, skipped) = zikaron_glue::recording::dir_rows(dir).map_err(|(e, at)| classify(&e, &at.display().to_string()))?;
+    manifest_with(dir, &mut |p| std::fs::read(p).map(|b| file_digest(&b)))
+}
+
+fn manifest_with(dir: &Path, file: &mut zikaron_glue::recording::FileDigest<'_>) -> Result<(Value, usize, usize), Fault> {
+    let (rows, skipped) = zikaron_glue::recording::dir_rows_with(dir, file).map_err(|(e, at)| classify(&e, &at.display().to_string()))?;
     if rows.is_empty() {
         return Err(Fault::known(Known::DirEmpty, dir.display().to_string()));
     }
@@ -70,7 +92,11 @@ pub fn manifest(dir: &Path) -> Result<(Value, usize, usize), Fault> {
 }
 
 pub fn dir_digests(p: &Path) -> Result<Vec<[u8; 32]>, Fault> {
-    let (doc, _, _) = manifest(p)?;
+    dir_digests_until(p, &|| true)
+}
+
+pub fn dir_digests_until(p: &Path, keep: &dyn Fn() -> bool) -> Result<Vec<[u8; 32]>, Fault> {
+    let (doc, _, _) = manifest_with(p, &mut |q| file_digest_until(q, keep))?;
     Ok(zikaron_glue::recording::dir_contents(&zikaron_glue::recording::manifest_rows(&doc)).into_iter().map(|(d, _)| d).collect())
 }
 

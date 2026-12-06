@@ -82,11 +82,13 @@ unsafe fn path_of(panel: *mut c_void) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy().to_string())
 }
 
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = true;
+
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     let (files, folders) = match kind {
         super::Pick::File => (true, false),
         super::Pick::Folder => (false, true),
-        super::Pick::FileOrFolder => (true, true),
+        super::Pick::FileOrFolder => (true, ONE_DIALOG_TAKES_BOTH),
     };
     let unavailable = || crate::fault::Fault::known(crate::fault::Known::DialogUnavailable, String::new());
     let rx = unsafe {
@@ -120,20 +122,35 @@ unsafe extern "C" {
 
 const CS_DARWIN_USER_TEMP_DIR: i32 = 65537;
 
-pub(super) fn dialog_brings_folders() -> bool {
-    true
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    false
-}
-
 pub(super) fn window_backend() -> super::Backend {
     super::Backend::Default
 }
 
 pub(super) fn watch_drops(_window: super::drops::Window, _wake: super::drops::Wake) -> Option<super::drops::Watcher> {
     None
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+pub(super) fn pointer_at(window: super::drops::Window) -> Option<super::drops::At> {
+    let super::drops::Window::AppKit { view } = window else { return None };
+    if view.is_null() {
+        return None;
+    }
+    let host = unsafe { message(view, "window") };
+    if host.is_null() {
+        return None;
+    }
+    let read: unsafe extern "C" fn(*mut c_void, *mut c_void) -> Point = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let on_window = unsafe { read(host, sel("mouseLocationOutsideOfEventStream")) };
+    let convert: unsafe extern "C" fn(*mut c_void, *mut c_void, Point, *mut c_void) -> Point = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let in_view = unsafe { convert(view, sel("convertPoint:fromView:"), on_window, std::ptr::null_mut()) };
+    Some(super::drops::At::Points(in_view.x, in_view.y))
 }
 
 pub(super) fn user_temp_dir() -> Option<std::path::PathBuf> {

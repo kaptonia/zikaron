@@ -121,8 +121,8 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     let home = home_of(ledger);
     let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
     let lock = take_lock(&home, &machine)?;
-    if let Some(u) = zikaron_os::user_home() {
-        let _ = zikaron_os::machine::settle_pointer(&u, &machine);
+    if let Ok(folder) = zikaron_os::data_dir() {
+        let _ = zikaron_os::machine::settle_pointer(&folder, &machine);
     }
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let author = office_of(&home, &machine, &account, &local, &names, &label)?;

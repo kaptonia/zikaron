@@ -422,6 +422,7 @@ pub struct Shell {
     pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::chainx::Checked)>>,
     pub chain_saved: Option<Result<(), crate::fault::Fault>>,
     pub chain_reads: Vec<(u64, crate::own::Verdicts)>,
+    pub chain_gas: crate::chainpages::GasReads,
     pub kits_root: Option<String>,
     pub clock: fn() -> u64,
     pub diligence: Option<crate::diligx::Read>,
@@ -630,6 +631,7 @@ impl Shell {
             chain_check: None,
             chain_saved: None,
             chain_reads: Vec::new(),
+            chain_gas: Default::default(),
             kits_root: None,
             unfetched: None,
             handed_off: None,
@@ -1960,6 +1962,7 @@ impl Shell {
             chain_check: _,
             chain_saved: _,
             chain_reads,
+            chain_gas,
             kits_root: _,
             unfetched,
             handed_off,
@@ -2174,6 +2177,7 @@ impl Shell {
         *persona = crate::facex::State::Unread;
         *face_books = None;
         chain_reads.clear();
+        *chain_gas = Default::default();
         *face_pair = None;
         *reroot_fee = None;
         if !home {
@@ -2611,6 +2615,19 @@ impl Shell {
                 Ok(Done::ChainsRead(reads)) => {
                     self.chain_reads = reads.clone();
                     self.chain_reads.sort_by_key(|(c, _)| *c);
+                }
+                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
+                Ok(Done::FileDigests { path, turn, got: Some(got) }) if *turn == crate::verifyx::file_turn() => {
+                    if let Some(v) = self.verified.as_mut().filter(|v| v.file.as_ref().is_some_and(|f| f.path == *path)) {
+                        let found = crate::verifyx::file_found(path, &v.works, got.clone());
+                        v.refile(Some(found));
+                    }
+                }
+                Ok(Done::FileDigests { .. }) => {}
+                Ok(Done::ChainsGas { who, each }) => {
+                    for (chain, gas) in each {
+                        self.chain_gas.landed(*who, *chain, gas.clone());
+                    }
                 }
                 Ok(Done::Submitted { .. }) | Ok(Done::Anchored { .. }) if o.earlier => {
                     if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {

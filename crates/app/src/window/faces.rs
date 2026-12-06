@@ -273,6 +273,18 @@ pub fn refuse_arguments() -> i32 {
     2
 }
 
+pub fn data_line(given: &str) -> String {
+    format!("E_ARGS {} is not a full path: {given}", zikaron_os::DATA_VAR)
+}
+
+pub fn refuse_data() -> Option<i32> {
+    let Err(zikaron_os::NoData::NotAbsolute(p)) = crate::platform::data_dir() else { return None };
+    speak_this_machines_language();
+    let given = p.display().to_string();
+    without_window(&data_line(&given), fill2(Key::SaidNoWindowData, zikaron_os::DATA_VAR, &given));
+    Some(2)
+}
+
 pub(super) fn without_window(line: &str, sentence: String) {
     crate::platform::say_without_window(line, &sentence);
 }
@@ -305,6 +317,8 @@ pub(super) fn fresh_win(shell: Shell, typed: Typed, ux: Ux) -> Win {
         motion_asked: None,
         painted_lang: crate::lang::lang(),
         drops: None,
+        drop_window: crate::platform::drops::Window::Other,
+        drop_at: None,
     }
 }
 
@@ -432,10 +446,10 @@ impl KitProbe {
     }
 
     pub fn lands(&mut self, ctx: &egui::Context) -> bool {
-        self.win.ux.asked.push(crate::task::Kind::Kit);
+        self.win.ux.asked.push(super::Asked { kind: crate::task::Kind::Kit, word: super::own::task_key(crate::task::Kind::Kit), rail: true });
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while self.win.ux.asked.contains(&crate::task::Kind::Kit) && std::time::Instant::now() < until {
+        while self.win.ux.asked.iter().any(|a| a.kind == crate::task::Kind::Kit) && std::time::Instant::now() < until {
             self.t += 0.1;
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.t), ..Default::default() };
             let win = &mut self.win;
@@ -601,8 +615,28 @@ pub struct DropReading {
     pub taken: Option<String>,
     pub name: String,
     pub verify_path: String,
+    pub verify_file: String,
+    pub check_file: String,
+    pub check_terms: String,
+    pub faults: Vec<String>,
     pub toast: Option<String>,
     pub page_drops: bool,
+}
+
+pub(super) fn drop_reading(ctx: &egui::Context, win: &Win) -> DropReading {
+    DropReading {
+        route: zikaron_ui::probe::route_drawn(ctx),
+        sheet: win.ux.u3.new_anchor,
+        taken: win.shell.content.as_ref().map(|c| c.subject.clone()),
+        name: win.typed.work_note.clone(),
+        verify_path: win.typed.vf_path.clone(),
+        verify_file: win.typed.vf_file.clone(),
+        check_file: win.typed.ck_file.clone(),
+        check_terms: win.typed.ck_terms.clone(),
+        faults: win.shell.faults.iter().filter_map(|f| f.which()).map(|k| k.as_str().to_string()).collect(),
+        toast: win.toasts.showing().map(|s| s.to_string()),
+        page_drops: win.ux.page_drops,
+    }
 }
 
 pub struct WizardExit {

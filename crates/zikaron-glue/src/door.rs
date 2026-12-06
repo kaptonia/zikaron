@@ -19,6 +19,8 @@ mod member {
     pub const COMPANION: &str = "companion";
     pub const WORK: &str = "work";
     pub const FOUND: &str = "found";
+    pub const FILE: &str = "file";
+    pub const DIGEST: &str = "digest";
     pub const MISMATCHES: &str = "mismatches";
     pub const FORM: &str = "form";
     pub const VERB: &str = "verb";
@@ -172,8 +174,16 @@ pub struct Record {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkSeen {
-    pub found: bool,
+    pub found: Option<bool>,
+    pub file: Option<FileSeen>,
     pub mismatches: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSeen {
+    pub found: bool,
+    pub digest: String,
+    pub entry: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,7 +306,19 @@ impl Reply {
                 }
                 put(member::UNANSWERED, Value::Arr(unanswered.iter().map(|x| s(x)).collect()));
                 if let Some(w) = work {
-                    put(member::WORK, Value::Obj(vec![(member::FOUND.to_string(), Value::Bool(w.found)), (member::MISMATCHES.to_string(), Value::Arr(w.mismatches.iter().map(|x| s(x)).collect()))]));
+                    let mut m = Vec::new();
+                    if let Some(found) = w.found {
+                        m.push((member::FOUND.to_string(), Value::Bool(found)));
+                    }
+                    if let Some(f) = &w.file {
+                        let mut fm = vec![(member::DIGEST.to_string(), s(&f.digest)), (member::FOUND.to_string(), Value::Bool(f.found))];
+                        if let Some(e) = &f.entry {
+                            fm.push((member::ENTRY_ID.to_string(), s(e)));
+                        }
+                        m.push((member::FILE.to_string(), Value::Obj(fm)));
+                    }
+                    m.push((member::MISMATCHES.to_string(), Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
+                    put(member::WORK, Value::Obj(m));
                 }
             }
             Reply::KitRefused { verdict, subject } => {
@@ -482,9 +504,25 @@ impl Reply {
                     work: match v.member(member::WORK) {
                         None => None,
                         Some(w) => Some(WorkSeen {
-                            found: match w.member(member::FOUND)? {
-                                Value::Bool(b) => *b,
-                                _ => return None,
+                            found: match w.member(member::FOUND) {
+                                None => None,
+                                Some(Value::Bool(b)) => Some(*b),
+                                Some(_) => return None,
+                            },
+                            file: match w.member(member::FILE) {
+                                None => None,
+                                Some(f) => Some(FileSeen {
+                                    found: match f.member(member::FOUND)? {
+                                        Value::Bool(b) => *b,
+                                        _ => return None,
+                                    },
+                                    digest: f.member(member::DIGEST)?.as_str()?.to_string(),
+                                    entry: match f.member(member::ENTRY_ID) {
+                                        None => None,
+                                        Some(Value::Str(e)) => Some(e.clone()),
+                                        Some(_) => return None,
+                                    },
+                                }),
                             },
                             mismatches: strs(w.member(member::MISMATCHES)?)?,
                         }),
@@ -658,7 +696,23 @@ mod tests {
                 ],
                 taken: Some(Taken { path: "/t".into(), names: vec!["a 原件.pdf".into()] }),
                 unanswered: vec!["eth_getLogs · 节点 a 答:范围过宽".into()],
-                work: Some(WorkSeen { found: false, mismatches: vec!["0xe".into()] }),
+                work: Some(WorkSeen { found: Some(false), file: None, mismatches: vec!["0xe".into()] }),
+            },
+            Reply::Verified {
+                kit_id: "k".into(),
+                entries: 1,
+                records: Vec::new(),
+                taken: None,
+                unanswered: Vec::new(),
+                work: Some(WorkSeen { found: None, file: Some(FileSeen { found: true, digest: "0xd".into(), entry: Some("0xe".into()) }), mismatches: Vec::new() }),
+            },
+            Reply::Verified {
+                kit_id: "k".into(),
+                entries: 1,
+                records: Vec::new(),
+                taken: None,
+                unanswered: Vec::new(),
+                work: Some(WorkSeen { found: Some(true), file: Some(FileSeen { found: false, digest: "0xd".into(), entry: None }), mismatches: vec!["file absent".into()] }),
             },
             Reply::Verified { kit_id: "k".into(), entries: 0, records: Vec::new(), taken: None, unanswered: Vec::new(), work: None },
             Reply::KitRefused { verdict: "v1".into(), subject: Some("a".into()) },

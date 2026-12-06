@@ -567,12 +567,22 @@ pub fn set_dial_again(d: Option<Duration>) {
     *DIAL_AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = d;
 }
 
+static BEFORE_DIAL_AGAIN: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+
+pub fn set_before_dial_again(f: Option<fn()>) {
+    *BEFORE_DIAL_AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = f;
+}
+
 fn dial(t: &Target, ways: &[Way], clock: &Clock) -> Result<keep::Live, Fail> {
     match open(t, ways, clock) {
         Err(f @ (Fail::Connect(_) | Fail::Handshake(_))) => {
             let beat = DIAL_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(DIAL_AGAIN_AFTER);
             if clock.left()?.is_some_and(|left| left <= beat) {
                 return Err(f);
+            }
+            let before = *BEFORE_DIAL_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(before) = before {
+                before();
             }
             if !beat.is_zero() {
                 std::thread::sleep(beat);

@@ -827,10 +827,10 @@ pub fn probe_network_reading(ctx: &egui::Context, shell: Shell, width: f32, heig
         let _ = wait.recv();
         Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
     });
-    win.ux.asked.push(read);
+    win.ux.asked.push(super::Asked { kind: read, word: super::own::action_word(&Action::ReadChains).unwrap_or(super::own::task_key(read)), rail: true });
     let out = settle(&mut win);
     let during = under(&out);
-    let said = fill1(Key::NavDoing, t(super::own::task_key(read)));
+    let said = fill1(Key::NavDoing, t(win.word_of(read)));
     let reported = texts_of(&out).iter().any(|d| d.text == said);
     drop(hold);
     (win.shell, before, during, reported)
@@ -839,6 +839,7 @@ pub fn probe_network_reading(ctx: &egui::Context, shell: Shell, width: f32, heig
 #[derive(Clone, Debug)]
 pub enum NetPress {
     AddRpc(String),
+    AddRpcOn(u64, String),
     AddRest(String, String),
     AtRowEnd(String),
     Key(String),
@@ -850,9 +851,13 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Network), role));
     ux.wizard_asked = true;
     let mut typed = Typed::default();
-    let first = crate::chainpages::order(shell.settings.chains.iter().map(|c| (c.chain_id, c.standing)).collect(), |c| c.1 as u8).first().map(|c| c.0);
+    let groups: Vec<u64> = crate::chainpages::order(shell.settings.chains.iter().map(|c| (c.chain_id, c.standing)).collect(), |c| c.1 as u8).into_iter().map(|c| c.0).collect();
+    let first = match &press {
+        NetPress::AddRpcOn(c, _) => Some(*c),
+        _ => groups.first().copied(),
+    };
     match (&press, first) {
-        (NetPress::AddRpc(text), Some(c)) => {
+        (NetPress::AddRpc(text) | NetPress::AddRpcOn(_, text), Some(c)) => {
             typed.node_new.insert(c, text.clone());
         }
         (NetPress::AddRest(base, key), Some(c)) => {
@@ -882,8 +887,11 @@ pub fn probe_network_press(ctx: &egui::Context, shell: Shell, press: NetPress, w
         let keys = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, ws)| ws.iter().filter(|w| w.sense.senses_click() && w.rect.width() < 80.0 && w.rect.height() < 60.0).map(|w| w.rect).collect::<Vec<_>>()).collect::<Vec<_>>());
         keys.into_iter().filter(|k| k.top() <= r.center().y && k.bottom() >= r.center().y && k.left() > r.left()).max_by(|a, b| a.left().total_cmp(&b.left())).map(|k| k.center())
     };
+    let rest_adds: Vec<egui::Rect> = drawn.iter().filter(|d| d.text == t(Key::NetRestKey)).filter_map(|k| adds.iter().find(|r| r.top() > k.rect.bottom()).copied()).collect();
+    let rpc_adds: Vec<egui::Rect> = adds.iter().filter(|r| !rest_adds.contains(r)).copied().collect();
     let at = match &press {
         NetPress::AddRpc(_) => adds.first().map(|r| r.center()),
+        NetPress::AddRpcOn(c, _) => groups.iter().position(|g| g == c).and_then(|i| rpc_adds.get(i)).map(|r| r.center()),
         NetPress::AddRest(..) => drawn.iter().find(|d| d.text == t(Key::NetRestKey)).and_then(|k| adds.iter().find(|r| r.top() > k.rect.bottom())).map(|r| r.center()),
         NetPress::AtRowEnd(words) => row_end(words),
         NetPress::Key(words) => drawn.iter().find(|d| d.text == *words).map(|d| d.rect.center()),
@@ -1232,7 +1240,14 @@ pub enum DataScene {
     KitExportSealedKey,
     KeysDetails,
     VerifyNotAdded,
+    VerifyFileMatch,
+    VerifyFileAbsent,
+    VerifyFileReading,
+    VerifyFileUnread,
+    VerifyNotRecord,
 }
+
+pub const LONG_FOLDER: &str = "Delivery-2026-final-cut-with-storyboards-and-score-project-files-third-revision-terms-attached";
 
 pub const LONG_RELEASE: &str = "name \u{b7} The Quite Long Registered Name Of A Studio Whose Binding Is Let Go Here, Read Whole On Its Sheet";
 
@@ -1245,6 +1260,9 @@ pub enum SheetScene {
     Cli,
     NewRecord,
     NewRecordConfirm,
+    NewRecordFolder,
+    NewRecordRepo,
+    NewRecordBatchConfirm,
     Send,
     SendFollows,
     NoEstimate,
@@ -1412,6 +1430,9 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         Role::Author => sheets.extend([
             (Place::Home, SheetScene::NewRecord),
             (Place::Home, SheetScene::NewRecordConfirm),
+            (Place::Home, SheetScene::NewRecordFolder),
+            (Place::Home, SheetScene::NewRecordRepo),
+            (Place::Home, SheetScene::NewRecordBatchConfirm),
             (log, SheetScene::Send),
             (log, SheetScene::SendFollows),
             (log, SheetScene::NoEstimate),
@@ -1451,6 +1472,11 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyKit),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyGrant),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyNotAdded),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyFileMatch),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyFileAbsent),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyFileReading),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyFileUnread),
+        Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_WORK), DataScene::VerifyNotRecord),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersRead),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OthersList),
         Scene::Data(Place::View(View::Verify, crate::nav::tab::VERIFY_OTHERS), DataScene::OtherEntry),
@@ -1714,6 +1740,8 @@ fn stage_data(win: &mut Win, d: DataScene) {
                 review: Ok(crate::verifyx::AnchorReview { anchors: n, asked: n, unanchored: Vec::new(), anchored: n, unread: Vec::new() }),
                 work: String::new(),
                 work_found: None,
+                file: None,
+                works: works.iter().map(|r| (r.id.clone(), r.work.clone().unwrap_or_default())).collect(),
                 mismatches: Vec::new(),
                 records,
                 takes: Some(Ok(zikaron_glue::extract::Plan { take, left: Vec::new() })),
@@ -1725,6 +1753,28 @@ fn stage_data(win: &mut Win, d: DataScene) {
                 grant: None,
                 filed: None,
             });
+        }
+        DataScene::VerifyFileMatch | DataScene::VerifyFileAbsent | DataScene::VerifyFileReading | DataScene::VerifyFileUnread => {
+            stage_data(win, DataScene::VerifyKit);
+            let given = format!("/geometry/{LONG_FOLDER}");
+            win.typed.vf_file = given.clone();
+            if let Some(v) = win.shell.verified.as_mut() {
+                let first = v.records.first().map(|r| (r.id.clone(), r.content.clone())).unwrap_or_default();
+                let seen = match d {
+                    DataScene::VerifyFileMatch => crate::verifyx::FileSeen::Read { digest: first.1, entry: Some(first.0) },
+                    DataScene::VerifyFileAbsent => crate::verifyx::FileSeen::Read { digest: format!("0x{}", "ab".repeat(32)), entry: None },
+                    DataScene::VerifyFileReading => crate::verifyx::FileSeen::Reading,
+                    _ => crate::verifyx::FileSeen::Unread(crate::fault::classify(&std::io::Error::from(std::io::ErrorKind::PermissionDenied), &given)),
+                };
+                let source = (!matches!(seen, crate::verifyx::FileSeen::Unread(_))).then_some(crate::anchorx::Source::Dir);
+                v.file = Some(crate::verifyx::GivenFile { path: given, source, seen });
+                v.mismatches = crate::verifyx::mismatches(v.kit.as_ref(), &v.rejected, &v.review, v.work_found, v.file.as_ref());
+            }
+        }
+        DataScene::VerifyNotRecord => {
+            win.typed.vf_path = "/geometry/hello.png".into();
+            win.shell.verified = None;
+            win.ux.u4.verify_refused = Some(crate::fault::Fault::known(crate::fault::Known::NotARecord, win.typed.vf_path.clone()));
         }
         DataScene::VerifyNotAdded => {
             stage_data(win, DataScene::VerifyKit);
@@ -2060,6 +2110,19 @@ fn stage(win: &mut Win, scene: Scene) {
                         detail: format!("{} bytes", bytes.len()),
                         size: Some(bytes.len() as u64),
                     });
+                    win.ux.u3.new_anchor = Some(1);
+                }
+                SheetScene::NewRecordFolder | SheetScene::NewRecordRepo => {
+                    win.u3_new_anchor_open();
+                    let (source, subject) = match s {
+                        SheetScene::NewRecordFolder => (crate::anchorx::Source::Dir, format!("/geometry/{LONG_FOLDER}")),
+                        _ => (crate::anchorx::Source::Git, "/geometry/zikaron-desk".to_string()),
+                    };
+                    win.shell.content = Some(crate::anchorx::Content { source, digest: crate::anchorx::file_digest(subject.as_bytes()), subject, detail: String::new(), size: None });
+                }
+                SheetScene::NewRecordBatchConfirm => {
+                    win.u3_new_anchor_open();
+                    win.typed.batch_files = vec!["/geometry/one.txt".into(), "/geometry/two.txt".into()];
                     win.ux.u3.new_anchor = Some(1);
                 }
                 SheetScene::Send => {
@@ -2835,15 +2898,7 @@ pub fn probe_drop_untaken(ctx: &egui::Context, shell: Shell, over_sheet: bool, p
     for _ in 0..4 {
         run(&mut win, Vec::new());
     }
-    let reading = DropReading {
-        route: zikaron_ui::probe::route_drawn(ctx),
-        sheet: win.ux.u3.new_anchor,
-        taken: win.shell.content.as_ref().map(|c| c.subject.clone()),
-        name: win.typed.work_note.clone(),
-        verify_path: win.typed.vf_path.clone(),
-        toast: win.toasts.showing().map(|s| s.to_string()),
-        page_drops: win.ux.page_drops,
-    };
+    let reading = drop_reading(ctx, &win);
     (win.shell, reading)
 }
 
@@ -3522,4 +3577,230 @@ pub fn probe_upgrade_comes_up_steps(ctx: &egui::Context, shell: Shell, steps: &[
         open.push(win.ux.upgrade_open);
     }
     (win.shell, open)
+}
+
+pub fn probe_new_record(ctx: &egui::Context, shell: Shell, paths: &[String], presses: &[&str], width: f32, height: f32) -> (Shell, Vec<(Option<u8>, Vec<String>)>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    win.u3_new_anchor_open();
+    win.take_for_record(paths.to_vec(), 0.0);
+    let settle = |win: &mut Win, run: &mut dyn FnMut(&mut Win, Vec<egui::Event>) -> egui::FullOutput| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut out = run(win, Vec::new());
+        while (win.shell.tasks.in_flight(crate::task::Kind::Take) || win.shell.tasks.in_flight(crate::task::Kind::Record)) && std::time::Instant::now() < until {
+            out = run(win, Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for _ in 0..6 {
+            out = run(win, Vec::new());
+        }
+        out
+    };
+    let mut out = settle(&mut win, &mut run);
+    let mut said = vec![(win.ux.u3.new_anchor, texts_of(&out).into_iter().map(|d| d.text).collect::<Vec<String>>())];
+    for words in presses {
+        if let Some(at) = texts_of(&out).iter().filter(|d| d.text == *words).max_by(|a, b| a.rect.top().total_cmp(&b.rect.top())).map(|d| d.rect.center()) {
+            let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(true)]);
+            let _ = run(&mut win, vec![click(false)]);
+        }
+        out = settle(&mut win, &mut run);
+        said.push((win.ux.u3.new_anchor, texts_of(&out).into_iter().map(|d| d.text).collect()));
+    }
+    (win.shell, said)
+}
+
+pub fn probe_task_words(ctx: &egui::Context, shell: Shell, acts: &[(Action, crate::task::Kind)], width: f32, height: f32) -> (Shell, Vec<(Option<Key>, String, String)>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut said = Vec::new();
+    for (a, k) in acts {
+        let word = super::own::action_word(a);
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let _ = win.shell.tasks.spawn_turnless(*k, move || {
+            let _ = wait.recv();
+            Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
+        });
+        win.ux.acting = word;
+        let _ = win.told(Applied::Started(*k), None, 0.0);
+        win.ux.acting = None;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            out = ctx.run_ui(input, |ui| win.draw(ui));
+        }
+        let shown = fill1(Key::NavDoing, t(word.unwrap_or_else(|| super::own::task_key(*k))));
+        let rail = texts_of(&out).into_iter().map(|d| d.text).find(|x| *x == shown).unwrap_or_default();
+        let refused = fill1(Key::SaidInFlight, t(win.word_of(*k)));
+        drop(hold);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while win.shell.tasks.in_flight(*k) && std::time::Instant::now() < until {
+            win.shell.drain();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        win.ux.asked.clear();
+        said.push((word, rail, refused));
+    }
+    (win.shell, said)
+}
+
+pub fn probe_gate_goes_on(ctx: &egui::Context, shell: Shell, first: Action, between: Action, width: f32, height: f32) -> (Shell, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let held = |win: &mut Win, k: crate::task::Kind| {
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let _ = win.shell.tasks.spawn_turnless(k, move || {
+            let _ = wait.recv();
+            Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
+        });
+        hold
+    };
+    let gate = held(&mut win, crate::task::Kind::Gate);
+    win.ux.acting = super::own::action_word(&first);
+    let _ = win.told(Applied::Started(crate::task::Kind::Gate), None, 0.0);
+    let vault = held(&mut win, crate::task::Kind::Vault);
+    win.ux.acting = super::own::action_word(&between);
+    let _ = win.told(Applied::Started(crate::task::Kind::Vault), None, 0.0);
+    win.ux.acting = None;
+    drop(gate);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while win.shell.tasks.in_flight(crate::task::Kind::Gate) && std::time::Instant::now() < until {
+        win.shell.drain();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let _again = held(&mut win, crate::task::Kind::Gate);
+    win.shell.gate_said = Some(Applied::Started(crate::task::Kind::Gate));
+    let mut out = egui::FullOutput::default();
+    let mut clock = 0.0;
+    for _ in 0..4 {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+        out = ctx.run_ui(input, |ui| win.draw(ui));
+    }
+    let doing = fill1(Key::NavDoing, "");
+    let rail = texts_of(&out).into_iter().map(|d| d.text).filter(|x| x.starts_with(doing.as_str())).collect();
+    drop(vault);
+    (win.shell, rail)
+}
+
+pub fn probe_upgrade_open_while(ctx: &egui::Context, shell: Shell, busy: crate::task::Kind, width: f32, height: f32) -> (Shell, Vec<String>, bool) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Log, 0), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    if win.shell.upgrade.is_none() {
+        win.shell.upgrade = Some(crate::upgradex::Stage::Anchor { owed: 2 });
+    }
+    win.shell.upgrade_read = true;
+    win.upgrade_sheet_open();
+    let (hold, wait) = std::sync::mpsc::channel::<()>();
+    let _ = win.shell.tasks.spawn_turnless(busy, move || {
+        let _ = wait.recv();
+        Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
+    });
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut said = Vec::new();
+    for _ in 0..8 {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| win.draw(ui));
+        if let Some(x) = win.toasts.showing() {
+            said.push(x.to_string());
+        }
+    }
+    let opened = win.ux.upgrade_open;
+    drop(hold);
+    (win.shell, said, opened)
+}
+
+pub fn probe_task_long(k: crate::task::Kind) -> bool {
+    super::own::task_long(k)
+}
+
+#[derive(Clone, Debug)]
+pub struct FileTurnSnap {
+    pub checking: bool,
+    pub verified: bool,
+    pub file: Option<String>,
+    pub texts: Vec<String>,
+    pub toasts: usize,
+}
+
+pub fn probe_file_turn(ctx: &egui::Context, shell: Shell, kit: &str, first: &str, then: Option<&str>, release: &dyn Fn(), width: f32, height: f32) -> (Shell, Vec<FileTurnSnap>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Verify, crate::nav::tab::VERIFY_WORK), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    win.typed.vf_path = kit.to_string();
+    win.ux.u4.verify_autorun = true;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    let settle = |win: &mut Win, run: &mut dyn FnMut(&mut Win) -> egui::FullOutput, until: &dyn Fn(&Win) -> bool| -> egui::FullOutput {
+        let bound = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut out = run(win);
+        while !until(win) && std::time::Instant::now() < bound {
+            out = run(win);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        for _ in 0..4 {
+            out = run(win);
+        }
+        out
+    };
+    let snap = |win: &Win, out: &egui::FullOutput| FileTurnSnap {
+        checking: win.shell.tasks.in_flight(crate::task::Kind::Fingerprint),
+        verified: win.shell.verified.is_some(),
+        file: win.shell.verified.as_ref().and_then(|v| v.file.as_ref()).map(|f| format!("{} {:?}", f.path, f.seen)),
+        texts: texts_of(out).into_iter().map(|d| d.text).collect(),
+        toasts: win.toasts.waiting() + win.toasts.live(),
+    };
+    let fingerprinting = |w: &Win| w.shell.tasks.in_flight(crate::task::Kind::Fingerprint);
+    let out = settle(&mut win, &mut run, &|w| w.shell.verified.is_some() && !w.shell.tasks.in_flight(crate::task::Kind::Verify));
+    let mut said = vec![snap(&win, &out)];
+    win.verify_file_set(Some(first.to_string()));
+    let out = settle(&mut win, &mut run, &fingerprinting);
+    said.push(snap(&win, &out));
+    win.verify_file_set(then.map(str::to_string));
+    let out = match then {
+        None => settle(&mut win, &mut run, &|w| !fingerprinting(w)),
+        Some(_) => settle(&mut win, &mut run, &|w| fingerprinting(w) && w.ux.u4.see_asked == false),
+    };
+    said.push(snap(&win, &out));
+    release();
+    let out = settle(&mut win, &mut run, &|w| !fingerprinting(w) && !w.ux.u4.see_asked);
+    said.push(snap(&win, &out));
+    (win.shell, said)
 }

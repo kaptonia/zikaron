@@ -223,7 +223,7 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         ("check-grant", &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint"], true),
         ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint"], true),
         ("badge", &["decode"], true),
-        ("kit-verify", &["kit", "fragment", "originals-to", "work", "home"], false),
+        ("kit-verify", &["kit", "fragment", "originals-to", "work", "file", "home"], false),
         ("contract", &[], true),
     ];
     let want: Vec<(String, Vec<String>, bool)> = want

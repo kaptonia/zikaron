@@ -164,8 +164,8 @@ impl Win {
             self.refresh_chain(now);
         }
         if status.line_clicked {
-            if let Some(k) = self.running_task() {
-                self.view_task(k as u64, now);
+            if let Some(a) = self.running_task() {
+                self.view_task(a.kind as u64, now);
             }
         }
         if settings {
@@ -250,11 +250,11 @@ impl Win {
         } else {
             rail::Sync::Idle
         };
-        if let Some(k) = self.running_task() {
-            let others = self.ux.asked.iter().filter(|x| **x != k && self.shell.tasks.in_flight(**x)).count();
-            let name = t(self.task_word(k));
+        if let Some(a) = self.running_task() {
+            let others = self.ux.asked.iter().filter(|x| x.rail && x.kind != a.kind && self.shell.tasks.in_flight(x.kind)).count();
+            let name = t(a.word);
             let words = if others > 0 { fill2(Key::NavDoingMore, name, &(others + 1).to_string()) } else { fill1(Key::NavDoing, name) };
-            return (words, rail::Voice::Task, Some(crate::task::stage(k).and_then(|s| s.frac())), sync);
+            return (words, rail::Voice::Task, Some(crate::task::stage(a.kind).and_then(|s| s.frac())), sync);
         }
         if !self.ux.syncing.is_empty() {
             return (t(Key::NavReading).to_string(), rail::Voice::Quiet, None, sync);
@@ -277,8 +277,8 @@ impl Win {
         task_long(k) && self.rail_shown()
     }
 
-    pub(super) fn running_task(&self) -> Option<crate::task::Kind> {
-        self.ux.asked.iter().rev().find(|k| self.shell.tasks.in_flight(**k) && task_long(**k)).copied()
+    pub(super) fn running_task(&self) -> Option<super::Asked> {
+        self.ux.asked.iter().rev().find(|a| a.rail && self.shell.tasks.in_flight(a.kind) && task_long(a.kind)).copied()
     }
 
     pub(super) fn task_away(&self, k: crate::task::Kind) -> bool {
@@ -313,7 +313,7 @@ impl Win {
         for a in wants {
             match apply(&mut self.shell, a) {
                 Applied::Started(k) => self.ux.syncing.push(k),
-                Applied::Refused(k) => self.toasts.say(fill1(Key::SaidInFlight, t(self.task_word(k))), Tone::Bad, now),
+                Applied::Refused(k) => self.toasts.say(fill1(Key::SaidInFlight, t(self.word_of(k))), Tone::Bad, now),
                 Applied::Trouble(f) if crate::watchx::is_network(&f) => self.say_fault(&f, now),
                 _ => {}
             }
@@ -339,7 +339,7 @@ impl Win {
         let mut failed = false;
         for r in results {
             match r {
-                Ok(Done::Chain { gas_wei: Some(w), .. }) => parts.push(fill1(Key::SaidChain, &eth_held(w))),
+                Ok(Done::Chain { gas_wei: Some(w), .. }) => parts.push(fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w)))),
                 Ok(Done::Chain { gas_wei: None, .. }) => {
                     failed = true;
                     parts.push(t(Key::SaidChainNone).to_string());

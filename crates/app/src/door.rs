@@ -914,6 +914,11 @@ pub fn extracted_reply(result: &Result<Done, Fault>, verified: Reply) -> Reply {
 }
 
 pub fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
+    if let (Some(k), Some(crate::verifyx::FileSeen::Unread(f))) = (&v.kit, v.file.as_ref().map(|f| &f.seen)) {
+        if k.ok {
+            return refused(f);
+        }
+    }
     match &v.kit {
         Some(k) if k.ok => Reply::Verified {
             kit_id: k.kit_id.clone(),
@@ -921,7 +926,14 @@ pub fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
             records: v.records.iter().map(|r| zikaron_glue::door::Record { entry_id: r.id.clone(), content: r.content.clone(), original: r.original, chain: r.chain, deleted: r.deleted.as_ref().map(|d| d.by.clone()) }).collect(),
             taken: None,
             unanswered: v.unanswered.clone(),
-            work: (!v.work.trim().is_empty()).then(|| zikaron_glue::door::WorkSeen { found: v.work_found.unwrap_or(false), mismatches: v.mismatches.clone() }),
+            work: (!v.work.trim().is_empty() || v.file.is_some()).then(|| zikaron_glue::door::WorkSeen {
+                found: (!v.work.trim().is_empty()).then(|| v.work_found.unwrap_or(false)),
+                file: v.file.as_ref().and_then(|f| match &f.seen {
+                    crate::verifyx::FileSeen::Read { digest, entry } => Some(zikaron_glue::door::FileSeen { found: entry.is_some(), digest: digest.clone(), entry: entry.clone() }),
+                    _ => None,
+                }),
+                mismatches: v.mismatches.clone(),
+            }),
         },
         Some(k) => Reply::KitRefused { verdict: k.verdict.clone(), subject: Some(k.subject.clone()).filter(|x| !x.is_empty()) },
         None => Reply::KitRefused { verdict: zikaron_kit::tokens::KitFailToken::ManifestAbsent.as_str().to_string(), subject: None },

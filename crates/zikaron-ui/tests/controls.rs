@@ -412,6 +412,42 @@ fn the_parts_draw_and_read_egui_input() {
 }
 
 #[test]
+fn a_drop_lands_on_the_zone_under_the_pointer_and_else_on_the_first() {
+    use zikaron_ui::{drop, egui};
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+    let frame = |ctx: &egui::Context, at: Option<egui::Pos2>, file: Option<&str>| {
+        drop::set_at(ctx, at);
+        let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        input.dropped_files.extend(file.map(|f| egui::DroppedFile { path: Some(f.into()), ..Default::default() }));
+        let mut got = (Vec::new(), Vec::new(), egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let _ = ctx.run_ui(input, |root| {
+            egui::CentralPanel::default().show_inside(root, |ui| {
+                let top = ui.cursor().min;
+                got.0 = drop::zone(ui, "first", None, &["first"], None, 120.0, drop::Shape::Column, true).dropped;
+                got.2 = egui::Rect::from_min_max(top, egui::pos2(top.x + ui.available_width(), top.y + 120.0));
+                let top = ui.cursor().min;
+                got.1 = drop::zone(ui, "second", None, &["second"], None, 120.0, drop::Shape::Line, true).dropped;
+                got.3 = egui::Rect::from_min_max(top, egui::pos2(top.x + ui.available_width(), top.y + 120.0));
+            });
+        });
+        got
+    };
+    let file = "/tmp/a-dropped-file".to_string();
+    for (form, told, first, second) in [("on the second", Some(1), false, true), ("on the first", Some(0), true, false), ("no place told", None, true, false), ("outside both", Some(2), true, false)] {
+        let ctx = egui::Context::default();
+        let _ = zikaron_ui::skin::dress(&ctx);
+        let (_, _, a, b) = frame(&ctx, None, None);
+        let at = told.map(|i| match i {
+            0 => a.center(),
+            1 => b.center(),
+            _ => egui::pos2(screen.right() - 2.0, screen.bottom() - 2.0),
+        });
+        let (got_a, got_b, _, _) = frame(&ctx, at, Some(&file));
+        assert_eq!((!got_a.is_empty(), !got_b.is_empty()), (first, second), "{form}: first {got_a:?}, second {got_b:?}");
+    }
+}
+
+#[test]
 fn sentences_said_in_one_beat_come_on_screen_in_turn_and_a_later_one_replaces() {
     use zikaron_ui::egui;
     use zikaron_ui::toast::{Toasts, Tone, LIFE_NOTE};

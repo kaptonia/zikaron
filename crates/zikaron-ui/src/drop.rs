@@ -42,10 +42,31 @@ fn zones_at(ctx: &egui::Context, pass: u64) -> Zones {
     }
 }
 
-fn is_receiver(ctx: &egui::Context, me: egui::Id) -> bool {
+fn at_id() -> egui::Id {
+    egui::Id::new("zikaron-drop-at")
+}
+
+pub fn set_at(ctx: &egui::Context, at: Option<egui::Pos2>) {
+    ctx.data_mut(|d| d.insert_temp(at_id(), at));
+}
+
+pub fn at(ctx: &egui::Context) -> Option<egui::Pos2> {
+    ctx.data(|d| d.get_temp::<Option<egui::Pos2>>(at_id())).flatten()
+}
+
+fn is_receiver(ctx: &egui::Context, me: egui::Id, rect: Rect) -> bool {
     let pass = crate::motion::pass(ctx);
-    let pointer = ctx.input(|i| i.pointer.latest_pos());
     let z = zones_at(ctx, pass);
+    let told = at(ctx);
+    if let Some(p) = told {
+        if rect.contains(p) {
+            return true;
+        }
+        if z.last.iter().chain(z.this.iter()).any(|(id, r)| *id != me && r.contains(p)) {
+            return false;
+        }
+    }
+    let pointer = if told.is_some() { None } else { ctx.input(|i| i.pointer.latest_pos()) };
     if z.last.iter().any(|(id, _)| *id == me) {
         let under = z.last.iter().find(|(_, r)| pointer.is_some_and(|p| r.contains(p)));
         under.or(z.last.first()).map(|(id, _)| *id) == Some(me)
@@ -94,12 +115,12 @@ pub fn zone(ui: &mut egui::Ui, id_salt: &str, glyph: Option<Glyph>, lines: &[&st
     let in_sheet = ui.layer_id().order == egui::Order::Foreground;
     let accept = accept && (in_sheet || !crate::sheet::up(ui.ctx()));
     let me = ui.id().with(("zikaron-drop", id_salt));
-    let receiver = accept && is_receiver(ui.ctx(), me);
-    let hovering = receiver && dragging(ui.ctx());
-    let dropped = if receiver { take_dropped(ui.ctx()) } else { Vec::new() };
     let w = ui.available_width();
     let height = height.max(crate::grid::cell_height(ui));
     let (rect, resp) = ui.allocate_exact_size(vec2(w, height), egui::Sense::click());
+    let receiver = accept && is_receiver(ui.ctx(), me, rect);
+    let hovering = receiver && dragging(ui.ctx());
+    let dropped = if receiver { take_dropped(ui.ctx()) } else { Vec::new() };
     if accept {
         register(ui.ctx(), me, rect);
     }

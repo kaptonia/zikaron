@@ -86,6 +86,17 @@ fn slurp(p: &str) -> Vec<u8> {
     std::fs::read(p).unwrap_or_else(|_| unreadable(p))
 }
 
+fn not_held(dir: &str, wanted: &[String]) -> Option<String> {
+    if wanted.is_empty() {
+        return None;
+    }
+    let held = match zikaron_kit::v2::kit::walk(std::path::Path::new(dir)) {
+        Ok(en) => en,
+        Err(subject) => return Some(subject),
+    };
+    wanted.iter().find(|p| held.get(p.as_str()).map_or(true, |b| b.is_empty())).cloned()
+}
+
 fn pair_at<'a>(spec: &'a str, shape: &str) -> (&'a str, &'a str) {
     spec.split_once('=').unwrap_or_else(|| misuse(shape))
 }
@@ -164,22 +175,25 @@ fn main() -> ExitCode {
             }
         }
         "verify" => {
-            f.close(&["kit"]);
+            f.close(&["kit", "has"]);
             let dir = f.need("kit");
             match zikaron_glue::book::kit_counts(std::path::Path::new(&dir)) {
-                Ok(v) => say(
-                    &Value::Obj(vec![
-                        (Key::Entries.as_str().into(), Value::Int(v.entries as u64)),
-                        (Key::Files.as_str().into(), Value::Int(v.files as u64)),
-                        (Key::KitId.as_str().into(), Value::Str(v.kit_id)),
-                        (String::from("invalid"), Value::Int(v.invalid as u64)),
-                        (Key::Ok.as_str().into(), Value::Bool(true)),
-                        (Key::Path.as_str().into(), Value::Str(dir.clone())),
-                        (Key::Proofs.as_str().into(), Value::Int(v.proofs as u64)),
-                        (Key::State.as_str().into(), Value::Str(zikaron_kit::tokens::KIT_OK.into())),
-                    ]),
-                    0,
-                ),
+                Ok(v) => match not_held(&dir, &f.many("has")) {
+                    Some(p) => refused("E_NOT_IN_KIT", &p, 1),
+                    None => say(
+                        &Value::Obj(vec![
+                            (Key::Entries.as_str().into(), Value::Int(v.entries as u64)),
+                            (Key::Files.as_str().into(), Value::Int(v.files as u64)),
+                            (Key::KitId.as_str().into(), Value::Str(v.kit_id)),
+                            (String::from("invalid"), Value::Int(v.invalid as u64)),
+                            (Key::Ok.as_str().into(), Value::Bool(true)),
+                            (Key::Path.as_str().into(), Value::Str(dir.clone())),
+                            (Key::Proofs.as_str().into(), Value::Int(v.proofs as u64)),
+                            (Key::State.as_str().into(), Value::Str(zikaron_kit::tokens::KIT_OK.into())),
+                        ]),
+                        0,
+                    ),
+                },
                 Err((verdict, subject)) => say(
                     &Value::Obj(vec![
                         (Key::Detail.as_str().into(), match subject {

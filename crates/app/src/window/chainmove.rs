@@ -14,7 +14,7 @@ impl Win {
         };
         self.ux.chain_move = Some((chain, count));
         if count.is_some() && self.shell.audit_report_in_step().is_none() && !self.shell.tasks.in_flight(crate::task::Kind::Audit) {
-            self.act(Action::Audit, now);
+            self.act_said(Action::Audit, Some(Key::ChainMakeWrite), now);
         }
     }
 

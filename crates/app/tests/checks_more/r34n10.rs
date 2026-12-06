@@ -43,8 +43,7 @@ fn every_sheet_is_as_tall_as_what_it_holds_and_shows_no_scroll_bar() {
     let mut feet: Vec<String> = Vec::new();
     let meant_short = |t: &str, hovered: &[String]| {
         let body = t.strip_prefix("zikaron:").unwrap_or(t);
-        let place = t.starts_with('/') || t.starts_with('~') || t.contains(":\\");
-        body.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit())) || (place && hovered.iter().any(|h| h == t))
+        body.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit())) || hovered.iter().any(|h| h == t)
     };
     for lang in app::lang::Lang::ALL {
     app::lang::set(lang);

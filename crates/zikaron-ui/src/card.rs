@@ -417,6 +417,15 @@ pub enum Detail {
     Quiet(String),
 }
 
+pub fn file_name(ui: &mut egui::Ui, name: &str, note: &str, whole: &str, room: f32) -> egui::Response {
+    let note_w = if note.is_empty() { 0.0 } else { crate::paint::galley(ui, note, Type::Small, c(C::Ink3)).size().x + ui.spacing().item_spacing.x };
+    if !note.is_empty() {
+        let _ = crate::paint::line(ui, note, Type::Small, c(C::Ink3), room);
+    }
+    let r = crate::paint::line(ui, name, Type::Note, c(C::Ink), (room - note_w).max(0.0));
+    crate::layer::tip(r, whole)
+}
+
 pub fn short(v: &str) -> String {
     let n = v.chars().count();
     if n <= 13 {
@@ -886,13 +895,16 @@ impl Form {
     }
 
     pub fn file(&mut self, ui: &mut egui::Ui, label: &str, name: &str, whole: &str, none: &str) {
+        self.file_noted(ui, label, name, "", whole, none);
+    }
+
+    pub fn file_noted(&mut self, ui: &mut egui::Ui, label: &str, name: &str, note: &str, whole: &str, none: &str) {
         let room = self.value_room(ui, label, GLYPH_LEAD);
         let _ = self.line(ui, Some(Lead::Glyph(Glyph::File)), label, "", false, false, c(C::Ink), |ui| {
             if name.is_empty() {
                 crate::paint::line(ui, none, Type::Note, c(C::Ink3), room);
             } else {
-                let r = crate::paint::line(ui, name, Type::Note, c(C::Ink), room);
-                let _ = crate::layer::tip(r, whole);
+                let _ = file_name(ui, name, note, whole, room);
             }
         });
     }

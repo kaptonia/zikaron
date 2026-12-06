@@ -129,7 +129,7 @@ pub(super) fn drop_kit_copy(shell: &mut Shell, path: &str) -> Result<(crate::kit
 
 pub fn dropped_source(path: &str) -> Result<(crate::anchorx::Source, std::path::PathBuf), crate::fault::Fault> {
     let p = std::path::Path::new(path.trim());
-    let md = std::fs::symlink_metadata(p)
+    let md = std::fs::metadata(p)
         .map_err(|e| crate::fault::classify(&e, &p.display().to_string()))?;
     let source = if md.is_dir() {
         if p.join(".git").exists() {

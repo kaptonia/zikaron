@@ -25,7 +25,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
     ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", "proxy", "rest-keys"], &[]),
     ("badge", &[], &["encode", "decode"], &[Need::OneOf(&["encode", "decode"])]),
     ("kit-export", &[], &["ledger", "root", "note", "out", "entry", "file", "as", "home", "to", "to-key", "endpoint", "proxy", "rest-keys", "originals", "since", "until", "companion", "leave-out"], &[Need::Flag("ledger"), Need::Flag("out")]),
-    ("kit-verify", &[], &["kit", "fragment", "originals-to", "work", "home", "ledger", "key"], &[Need::Flag("kit")]),
+    ("kit-verify", &[], &["kit", "fragment", "originals-to", "work", "file", "home", "ledger", "key"], &[Need::Flag("kit")]),
     ("grant-package", &[], &["ledger", "home", "grant", "originals", "to", "out", "package", "originals-to", "key", "book", "fragment", "notices", "endpoint", "proxy", "rest-keys"], &[Need::OneOf(&["out", "package"])]),
     ("clean", &[], &["home", "ledger", "yes"], &[Need::OneOf(&["home", "ledger"])]),
     ("hand-over", &[], &["ledger", "out"], &[Need::Flag("ledger"), Need::Flag("out")]),
@@ -238,7 +238,7 @@ pub const HOME_FLAGS: [(&str, &[&str]); 5] = [
     ("history", &["dir", "repo", "for-app", "for-identity", "for-ref", "for-seat"]),
     ("grant", &["exclusive", "terms-file"]),
     ("kit-export", &["since", "until", "companion", "leave-out"]),
-    ("kit-verify", &["work"]),
+    ("kit-verify", &["work", "file"]),
     ("migrate", &["estimate"]),
 ];
 

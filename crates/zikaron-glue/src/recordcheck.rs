@@ -239,3 +239,54 @@ pub fn work_of(kind: crate::book::Kind, body: &Value) -> Option<String> {
         _ => None,
     }
 }
+
+pub fn is_record_at(p: &Path) -> std::io::Result<bool> {
+    let md = std::fs::metadata(p)?;
+    if md.is_dir() {
+        return Ok(p.join(crate::names::MANIFEST).is_file() || holds_entry_file(p));
+    }
+    if !md.is_file() {
+        return Ok(false);
+    }
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    let mut head = [0u8; 64];
+    let mut got = 0;
+    while got < head.len() {
+        match f.read(&mut head[got..])? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    let head = &head[..got];
+    if crate::container::is_container(head) || crate::addressed::is_addressed(head) || crate::sealed::is_sealed(head) {
+        return Ok(true);
+    }
+    let mut bytes = head.iter().copied().chain(std::io::BufReader::new(f).bytes().map_while(Result::ok));
+    let white = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+    if bytes.by_ref().find(|b| !white(b)) != Some(b'{') {
+        return Ok(false);
+    }
+    let first = bytes.by_ref().find(|b| !white(b));
+    Ok(first == Some(b'"') && bytes.take(ENTRY_HEAD.len() - 1).eq(ENTRY_HEAD[1..].iter().copied()))
+}
+
+const ENTRY_HEAD: &[u8] = b"\"author\"";
+
+fn holds_entry_file(dir: &Path) -> bool {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let Ok(listing) = std::fs::read_dir(&at) else { return true };
+        for e in listing {
+            let Ok(e) = e else { return true };
+            let q = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&q) else { return true };
+            if m.is_dir() {
+                stack.push(q);
+            } else if m.is_file() && q.file_name().and_then(|n| n.to_str()).and_then(zikaron_store::layout::parse_entry_file).is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}

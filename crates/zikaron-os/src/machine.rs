@@ -13,8 +13,18 @@ pub enum Layer {
 #[derive(Debug)]
 pub enum Unread {
     NoHome,
+    NotAbsolute(PathBuf),
     PointerShape(PathBuf),
     Pointer(PathBuf, std::io::Error),
+}
+
+impl From<crate::NoData> for Unread {
+    fn from(n: crate::NoData) -> Unread {
+        match n {
+            crate::NoData::NoHome => Unread::NoHome,
+            crate::NoData::NotAbsolute(p) => Unread::NotAbsolute(p),
+        }
+    }
 }
 
 pub fn pointer_dir(user_home: &Path) -> PathBuf {
@@ -43,8 +53,7 @@ pub fn pointer_bytes(machine: &Path, folder: &Path) -> Vec<u8> {
     }
 }
 
-pub fn settle_pointer(user_home: &Path, machine: &Path) -> std::io::Result<bool> {
-    let folder = pointer_dir(user_home);
+pub fn settle_pointer(folder: &Path, machine: &Path) -> std::io::Result<bool> {
     let ptr = folder.join(POINTER);
     let Ok(now) = std::fs::read(&ptr) else { return Ok(false) };
     if read_pointer(&now, &folder).as_deref() != Some(machine) {
@@ -71,20 +80,19 @@ pub fn settle_pointer(user_home: &Path, machine: &Path) -> std::io::Result<bool>
     Ok(true)
 }
 
-pub fn of(user_home: &Path) -> Result<(PathBuf, Layer), Unread> {
-    let folder = pointer_dir(user_home);
+pub fn of(folder: &Path) -> Result<(PathBuf, Layer), Unread> {
     let ptr = folder.join(POINTER);
-    let read_pointer = |bytes: &[u8]| self::read_pointer(bytes, &folder);
+    let read_pointer = |bytes: &[u8]| self::read_pointer(bytes, folder);
     match std::fs::read(&ptr) {
         Ok(bytes) => return read_pointer(&bytes).map(|p| (p, Layer::Pointer)).ok_or(Unread::PointerShape(ptr)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(Unread::Pointer(ptr, e)),
     }
-    Ok((crate::app_data_dir(user_home).join(APP_DIR), Layer::Default))
+    Ok((folder.join(APP_DIR), Layer::Default))
 }
 
 pub fn here() -> Result<(PathBuf, Layer), Unread> {
-    of(&crate::user_home().ok_or(Unread::NoHome)?)
+    of(&crate::data_dir()?)
 }
 
 #[cfg(test)]
@@ -104,35 +112,35 @@ mod tests {
         let folder = pointer_dir(&u);
         std::fs::create_dir_all(&folder).expect("folder");
         let inside = folder.join("machine-here");
-        assert!(!settle_pointer(&u, &inside).expect("none"), "no pointer: none laid");
+        assert!(!settle_pointer(&folder, &inside).expect("none"), "no pointer: none laid");
         assert!(!folder.join(POINTER).exists());
         std::fs::write(folder.join(POINTER), format!("{}\n", inside.display())).expect("absolute");
-        assert!(settle_pointer(&u, &inside).expect("rewritten"), "absolute inside: rewritten");
+        assert!(settle_pointer(&folder, &inside).expect("rewritten"), "absolute inside: rewritten");
         assert_eq!(std::fs::read(folder.join(POINTER)).expect("read"), pointer_bytes(&inside, &folder));
         assert_eq!(read_pointer(&std::fs::read(folder.join(POINTER)).expect("read"), &folder).as_deref(), Some(inside.as_path()));
-        assert!(!settle_pointer(&u, &inside).expect("same"), "already in its form: not written again");
+        assert!(!settle_pointer(&folder, &inside).expect("same"), "already in its form: not written again");
         let outside = scratch("settle-out");
         std::fs::write(folder.join(POINTER), format!("{}\n", outside.display())).expect("outside");
-        assert!(!settle_pointer(&u, &outside).expect("outside"), "outside the folder: left absolute");
-        assert!(!settle_pointer(&u, &inside).expect("another"), "names another place: left");
+        assert!(!settle_pointer(&folder, &outside).expect("outside"), "outside the folder: left absolute");
+        assert!(!settle_pointer(&folder, &inside).expect("another"), "names another place: left");
         assert_eq!(std::fs::read(folder.join(POINTER)).expect("read"), format!("{}\n", outside.display()).into_bytes());
     }
 
     #[test]
     fn the_machine_directory_is_read_level_by_level() {
         let u = scratch("levels");
-        assert_eq!(of(&u).expect("default").1, Layer::Default);
-        assert_eq!(of(&u).expect("default").0, crate::app_data_dir(&u).join(APP_DIR));
+        assert_eq!(of(&pointer_dir(&u)).expect("default").1, Layer::Default);
+        assert_eq!(of(&pointer_dir(&u)).expect("default").0, crate::app_data_dir(&u).join(APP_DIR));
         let earlier = ["Library", "Application Support", "ZIKARON"].iter().fold(u.clone(), |p, s| p.join(s));
         std::fs::create_dir_all(&earlier).expect("an earlier version's folder");
-        assert_eq!(of(&u).expect("default"), (crate::app_data_dir(&u).join(APP_DIR), Layer::Default), "not read");
+        assert_eq!(of(&pointer_dir(&u)).expect("default"), (crate::app_data_dir(&u).join(APP_DIR), Layer::Default), "not read");
         let there = u.join("elsewhere");
         std::fs::create_dir_all(pointer_dir(&u)).expect("pointer dir");
         std::fs::write(pointer_dir(&u).join(POINTER), format!("{}\n", there.display())).expect("pointer");
-        assert_eq!(of(&u).expect("pointer"), (there, Layer::Pointer));
+        assert_eq!(of(&pointer_dir(&u)).expect("pointer"), (there, Layer::Pointer));
         for bad in [&b"../relative\n"[..], b"./here\n", b"a/../b\n", b"/no/newline", b"/two\n/lines\n", b"\n", b"\xff\n", b"rel\r\n", b""] {
             std::fs::write(pointer_dir(&u).join(POINTER), bad).expect("bad pointer");
-            assert!(matches!(of(&u), Err(Unread::PointerShape(_))), "{bad:?}");
+            assert!(matches!(of(&pointer_dir(&u)), Err(Unread::PointerShape(_))), "{bad:?}");
         }
         let _ = std::fs::remove_dir_all(&u);
     }
@@ -147,19 +155,19 @@ mod tests {
         assert_eq!(bytes, format!("{}\n", Path::new("Data").join("machine").display()).into_bytes(), "written relative");
         assert_eq!(read_pointer(&bytes, &folder), Some(inside.clone()), "read back as written");
         std::fs::write(folder.join(POINTER), &bytes).expect("pointer");
-        assert_eq!(of(&u).expect("relative").0, inside);
+        assert_eq!(of(&pointer_dir(&u)).expect("relative").0, inside);
         let v = scratch("relative-copy");
         let vfolder = pointer_dir(&v);
         std::fs::create_dir_all(&vfolder).expect("copy's pointer dir");
         std::fs::write(vfolder.join(POINTER), &bytes).expect("copied pointer");
-        assert_eq!(of(&v).expect("copy").0, vfolder.join("Data").join("machine"), "the copy reads its own");
+        assert_eq!(of(&pointer_dir(&v)).expect("copy").0, vfolder.join("Data").join("machine"), "the copy reads its own");
         let outside = std::env::temp_dir().join(format!("zikaron-os-outside-{}", std::process::id()));
         let abs = pointer_bytes(&outside, &folder);
         assert_eq!(abs, format!("{}\n", outside.display()).into_bytes(), "written as given");
         std::fs::write(vfolder.join(POINTER), &abs).expect("outside pointer");
-        assert_eq!(of(&v).expect("outside").0, outside, "read as written in the copy too");
+        assert_eq!(of(&pointer_dir(&v)).expect("outside").0, outside, "read as written in the copy too");
         std::fs::write(folder.join(POINTER), format!("{}\n", inside.display())).expect("old pointer");
-        assert_eq!(of(&u).expect("old form").0, inside);
+        assert_eq!(of(&pointer_dir(&u)).expect("old form").0, inside);
         assert_eq!(pointer_bytes(&folder, &folder), format!("{}\n", folder.display()).into_bytes());
         let _ = std::fs::remove_dir_all(&u);
         let _ = std::fs::remove_dir_all(&v);

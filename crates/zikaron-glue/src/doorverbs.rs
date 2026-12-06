@@ -23,7 +23,7 @@ pub const HOME: [(&str, &[(&str, Flag)]); 80] = [
     ("retract", &[("subject", Value), ("note", Value)]),
     ("anchor", &[]),
     ("kit-export", &[("entry", Value), ("note", Value), ("out", Out), ("as", Value), ("to", Value), ("to-key", Value), ("originals", Value), ("since", Value), ("until", Value), ("companion", Value), ("leave-out", Value)]),
-    ("kit-verify", &[("kit", Place), ("originals-to", Place), ("work", Value)]),
+    ("kit-verify", &[("kit", Place), ("originals-to", Place), ("work", Value), ("file", Place)]),
     ("grant-package", &[("grant", Value), ("originals", Value), ("to", Value), ("out", Out)]),
     ("clean", &[("yes", Value)]),
     ("face-table", &[]),

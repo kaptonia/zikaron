@@ -60,7 +60,7 @@ impl Own {
     }
 }
 
-pub const DESK: [(&str, &str, Option<&str>); 261] = [
+pub const DESK: [(&str, &str, Option<&str>); 262] = [
     ("FONT_MISSING", "E_FONT_MISSING", None),
     ("FILE_MISSING", "E_FILE_MISSING", None),
     ("DENIED", "E_DENIED", None),
@@ -164,6 +164,7 @@ pub const DESK: [(&str, &str, Option<&str>); 261] = [
     ("CONFLICT", "E_CONFLICT", None),
     ("HANDED_OVER", "E_HANDED_OVER", None),
     ("NO_BYTES", "E_NO_BYTES", None),
+    ("NOT_A_RECORD", "E_NOT_A_RECORD", None),
     ("WORKER_PANICKED", "E_WORKER_PANICKED", None),
     ("OUTCOME_LOST", "E_OUTCOME_LOST", None),
     ("NOT_HIS_BOOK", "E_NOT_HIS_BOOK", None),

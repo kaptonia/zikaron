@@ -181,7 +181,21 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
                 None => a,
             };
             match work {
-                Some(w) => a.with(vec![(Key::WorkFound, zikaron::json::Value::Bool(w.found)), (Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect()))]),
+                Some(w) => {
+                    let mut m = Vec::new();
+                    if let Some(found) = w.found {
+                        m.push((Key::WorkFound, zikaron::json::Value::Bool(found)));
+                    }
+                    if let Some(f) = &w.file {
+                        m.push((Key::FileFound, zikaron::json::Value::Bool(f.found)));
+                        m.push((Key::FileDigest, s(&f.digest)));
+                        if let Some(e) = &f.entry {
+                            m.push((Key::FileEntryId, s(e)));
+                        }
+                    }
+                    m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
+                    a.with(m)
+                }
                 None => a,
             }
         }
@@ -242,6 +256,7 @@ mod tests {
                 ("kit-export", "out", Flag::Out),
                 ("kit-verify", "kit", Flag::Place),
                 ("kit-verify", "originals-to", Flag::Place),
+                ("kit-verify", "file", Flag::Place),
                 ("grant-package", "out", Flag::Out),
                 ("key-new", "mnemonic-out", Flag::Out),
                 ("key-import", "mnemonic-file", Flag::Place),

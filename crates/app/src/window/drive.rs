@@ -118,10 +118,15 @@ pub fn run_hooked(start: Start, hooks: Option<Hooks>) -> i32 {
             win.reads_behind = true;
             {
                 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+                use crate::platform::drops::Window as W;
                 let at = match (cc.display_handle().map(|h| h.as_raw()), cc.window_handle().map(|h| h.as_raw())) {
-                    (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => crate::platform::drops::Window::Wayland { display: d.display.as_ptr(), surface: w.surface.as_ptr() },
-                    _ => crate::platform::drops::Window::Other,
+                    (Ok(RawDisplayHandle::Wayland(d)), Ok(RawWindowHandle::Wayland(w))) => W::Wayland { display: d.display.as_ptr(), surface: w.surface.as_ptr() },
+                    (_, Ok(RawWindowHandle::AppKit(h))) => W::AppKit { view: h.ns_view.as_ptr() },
+                    (_, Ok(RawWindowHandle::Win32(h))) => W::Win32 { hwnd: h.hwnd.get() },
+                    (Ok(RawDisplayHandle::Xlib(d)), Ok(RawWindowHandle::Xlib(w))) => d.display.map_or(W::Other, |p| W::Xlib { display: p.as_ptr(), window: u64::from(w.window) }),
+                    _ => W::Other,
                 };
+                win.drop_window = at;
                 let wake = cc.egui_ctx.clone();
                 win.drops = crate::platform::drops::watch(at, std::sync::Arc::new(move || wake.request_repaint()));
             }
@@ -558,7 +563,7 @@ pub fn probe_title_swap(ctx: &egui::Context, shell: Shell, from: Place, to: Plac
     (win.shell, frames)
 }
 
-pub fn probe_drop(ctx: &egui::Context, shell: Shell, place: Place, paths: &[String], width: f32, height: f32) -> (Shell, DropReading) {
+pub fn probe_drop(ctx: &egui::Context, shell: Shell, place: Place, paths: &[String], at: Option<&str>, width: f32, height: f32) -> (Shell, DropReading) {
     let role = shell.settings.role;
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
@@ -567,27 +572,29 @@ pub fn probe_drop(ctx: &egui::Context, shell: Shell, place: Place, paths: &[Stri
     win.faults_told = usize::MAX;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
     let mut t = 0.0;
-    let mut run = |win: &mut Win, dropped: Vec<egui::DroppedFile>| {
+    let mut run = |win: &mut Win, hovered: bool, dropped: Vec<egui::DroppedFile>| -> egui::FullOutput {
         t += 0.1;
-        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), dropped_files: dropped, ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| win.draw(ui));
+        let hovered_files = if hovered { vec![egui::HoveredFile::default()] } else { Vec::new() };
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), dropped_files: dropped, hovered_files, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
     };
     for _ in 0..3 {
-        run(&mut win, Vec::new());
+        run(&mut win, false, Vec::new());
     }
-    run(&mut win, paths.iter().map(|p| egui::DroppedFile { path: Some(p.into()), ..Default::default() }).collect());
+    if let Some(words) = at {
+        let mut out = run(&mut win, true, Vec::new());
+        for _ in 0..2 {
+            out = run(&mut win, true, Vec::new());
+        }
+        win.drop_at = texts_of(&out).into_iter().find(|d| d.text == words).map(|d| d.rect.center());
+        let _ = run(&mut win, true, Vec::new());
+    }
+    run(&mut win, false, paths.iter().map(|p| egui::DroppedFile { path: Some(p.into()), ..Default::default() }).collect());
+    win.drop_at = None;
     for _ in 0..4 {
-        run(&mut win, Vec::new());
+        run(&mut win, false, Vec::new());
     }
-    let reading = DropReading {
-        route: zikaron_ui::probe::route_drawn(ctx),
-        sheet: win.ux.u3.new_anchor,
-        taken: win.shell.content.as_ref().map(|c| c.subject.clone()),
-        name: win.typed.work_note.clone(),
-        verify_path: win.typed.vf_path.clone(),
-        toast: win.toasts.showing().map(|s| s.to_string()),
-        page_drops: win.ux.page_drops,
-    };
+    let reading = drop_reading(ctx, &win);
     (win.shell, reading)
 }
 

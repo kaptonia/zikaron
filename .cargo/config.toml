@@ -3,3 +3,4 @@
 # edge between them, so the value lives where cargo reads it, instead of adding an edge for one constant.
 [env]
 ZIKARON_TRACE_CAP_BYTES = "8388608"
+ZIKARON_DATA = { value = "", force = true }

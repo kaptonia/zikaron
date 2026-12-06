@@ -132,7 +132,7 @@ fn stuck_at(base: u64, cap: u64, left: Vec<String>) -> Stuck {
 }
 
 fn eth(s: &str) -> String {
-    fill1(Key::SetGasSay, s)
+    format!("{s} ETH")
 }
 
 fn ledger_landed(shell: &mut app::shell::Shell) {
@@ -248,7 +248,7 @@ fn the_resend_sheet_names_the_nodes_left_out_of_the_price_reading() {
         let mut shell = probe_shell(&ctx);
         shell.stuck = Some(stuck_at(25, 30, left.clone()));
         let (_, _, _, open) = bump_keys(shell);
-        assert!(drawn(&open, &eth("0.0030")), "the resend's cap is shown: {open:?}");
+        assert!(drawn(&open, "0.0030") && !open.iter().any(|(t, _)| t.contains("ETH")), "the resend's cap is shown, in no unit on a chain added by hand: {open:?}");
         if want {
             let line = fill1(Key::U3FeeLeftNodes, &left.join(" · "));
             assert!(drawn(&open, &line), "the nodes left out are named: {open:?}");
@@ -332,8 +332,8 @@ fn a_held_resend_above_the_cap_shown_sends_nothing_and_shows_the_new_figures() {
     assert!(said.is_empty(), "nothing was sent: {said:?}");
     assert!(!shell.tasks.in_flight(Kind::Anchor), "no resend task started");
     assert!(drawn(&last, t(Key::U3BumpTitle)), "the card stays up: {last:?}");
-    assert!(drawn(&last, &eth("0.0040")) && drawn(&last, &eth("0.0035")), "with the new cap and price now: {last:?}");
-    assert!(!drawn(&last, &eth("0.0030")), "the cap it was pressed at is not shown: {last:?}");
+    assert!(drawn(&last, "0.0040") && drawn(&last, "0.0035"), "with the new cap and price now: {last:?}");
+    assert!(!drawn(&last, "0.0030"), "the cap it was pressed at is not shown: {last:?}");
     assert!(drawn(&last, t(Key::U3BumpKey)) && !drawn(&last, t(Key::U3BumpWaiting)), "its key takes a new press: {last:?}");
 }
 

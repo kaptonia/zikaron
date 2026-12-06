@@ -21,6 +21,8 @@ impl log::Log for Watch {
     fn flush(&self) {}
 }
 
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = false;
+
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     Ok(Box::new(move || {
         if log::set_logger(&WATCH).is_ok() {
@@ -46,14 +48,6 @@ pub(super) fn user_temp_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-pub(super) fn dialog_brings_folders() -> bool {
-    true
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    true
-}
-
 pub(super) fn window_backend() -> super::Backend {
     super::backend_of(wayland::devices_now(), std::env::var_os("DISPLAY").as_deref())
 }
@@ -63,6 +57,24 @@ pub(super) fn watch_drops(window: super::drops::Window, wake: super::drops::Wake
         super::drops::Window::Wayland { display, surface } if super::drops::taken_here(window) => wayland::watch(display, surface as usize, wake),
         _ => None,
     }
+}
+
+pub(super) fn pointer_at(window: super::drops::Window) -> Option<super::drops::At> {
+    let super::drops::Window::Xlib { display, window } = window else { return None };
+    if display.is_null() {
+        return None;
+    }
+    thread_local! {
+        static XLIB: Option<x11_dl::xlib::Xlib> = x11_dl::xlib::Xlib::open().ok();
+    }
+    XLIB.with(|x| {
+        let x = x.as_ref()?;
+        let (mut root, mut child) = (0, 0);
+        let (mut root_x, mut root_y, mut at_x, mut at_y) = (0, 0, 0, 0);
+        let mut mask = 0;
+        let on = unsafe { (x.XQueryPointer)(display.cast(), window, &mut root, &mut child, &mut root_x, &mut root_y, &mut at_x, &mut at_y, &mut mask) };
+        (on != 0).then(|| super::drops::At::Pixels(f64::from(at_x), f64::from(at_y)))
+    })
 }
 
 mod wayland {
@@ -174,7 +186,7 @@ mod wayland {
     }
 
     impl DataDeviceHandler for State {
-        fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, device: &WlDataDevice, _x: f64, _y: f64, surface: &WlSurface) {
+        fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, device: &WlDataDevice, x: f64, y: f64, surface: &WlSurface) {
             let ours = surface.id().as_ptr() as usize == self.surface;
             let offer = Self::offer_of(device);
             let files = offer.as_ref().is_some_and(|o| o.with_mime_types(|m| m.iter().any(|t| t == URI_LIST)));
@@ -186,14 +198,19 @@ mod wayland {
                     o.accept_mime_type(o.serial, None);
                 }
             }
-            self.change(|d| d.entered(ours, files));
+            self.change(|d| {
+                d.entered(ours, files);
+                d.moved(x, y);
+            });
         }
 
         fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
             self.change(|d| d.left());
         }
 
-        fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _x: f64, _y: f64) {}
+        fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+            self.change(|d| d.moved(x, y));
+        }
 
         fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
 

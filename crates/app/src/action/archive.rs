@@ -135,6 +135,7 @@ pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, cra
 
 pub(super) fn watched_changed(shell: &mut Shell, chains: &[u64]) {
     shell.chain_reads.retain(|(c, _)| !chains.contains(c));
+    shell.chain_gas.forget(chains);
 }
 
 pub(super) fn endpoints_changed(shell: &mut Shell) {

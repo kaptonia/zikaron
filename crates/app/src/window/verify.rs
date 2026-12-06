@@ -9,6 +9,42 @@ pub(super) fn mismatch_said(m: &crate::verifyx::Mismatch<'_>) -> String {
         Mismatch::Rejected(r) => format!("{} \u{b7} {}", width::file_name(&r.file), r.human()),
         Mismatch::Unanchored(id) => fill1(Key::U4MismatchUnanchored, id),
         Mismatch::WorkAbsent => t(Key::U4MismatchWorkAbsent).to_string(),
+        Mismatch::FileAbsent(path) => format!("{} \u{b7} {}", width::file_name(path), t(Key::U4MismatchWorkAbsent)),
+    }
+}
+
+fn record_named(x: &crate::verifyx::Verified, id: &str) -> String {
+    x.records.iter().find(|r| r.id.eq_ignore_ascii_case(id)).and_then(|r| r.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| card::short(id))
+}
+
+fn file_mark(x: &crate::verifyx::Verified, g: &crate::verifyx::GivenFile) -> (Mark, String) {
+    use crate::verifyx::FileSeen;
+    match &g.seen {
+        FileSeen::Reading => (Mark::Busy, t(Key::U3Hashing).to_string()),
+        FileSeen::Unread(f) => (Mark::Todo, format!("{} \u{b7} {}", t(Key::OsUnread), f.human())),
+        FileSeen::Read { entry: Some(id), .. } => (Mark::Ok, fill1(Key::VerifyFileMatch, &record_named(x, id))),
+        FileSeen::Read { entry: None, .. } => (Mark::Bad, t(Key::U4MismatchWorkAbsent).to_string()),
+    }
+}
+
+fn file_rows(x: &crate::verifyx::Verified, g: &crate::verifyx::GivenFile) -> Vec<(&'static str, Val)> {
+    use crate::anchorx::Source;
+    use crate::verifyx::FileSeen;
+    let kind = match g.source {
+        Some(Source::File) => t(Key::SourceBytes),
+        Some(Source::Dir) => t(Key::Folder),
+        Some(Source::Git) => t(Key::VerifyFileRepo),
+        None => "",
+    };
+    let name = width::file_name(&g.path);
+    match &g.seen {
+        FileSeen::Reading => vec![(t(Key::VerifyFileGiven), Val::text(name))],
+        FileSeen::Unread(f) => vec![(t(Key::VerifyFileGiven), Val::text(format!("{name} \u{b7} {}", f.human())))],
+        FileSeen::Read { digest, entry } => vec![
+            (t(Key::VerifyFileGiven), Val::text(format!("{name} \u{b7} {kind}"))),
+            (t(Key::VerifyFileDigest), Val::mono(digest.clone())),
+            (t(Key::VerifyFileRecord), Val::text(entry.as_deref().map(|id| format!("{} \u{b7} {}", record_named(x, id), card::short(id))).unwrap_or_else(|| t(Key::Nothing).to_string()))),
+        ],
     }
 }
 
@@ -36,6 +72,78 @@ impl Win {
         format!("{}\n{}", self.typed.vf_path.trim(), self.typed.vf_work.trim())
     }
 
+    pub(super) fn verify_file_set(&mut self, path: Option<String>) {
+        crate::verifyx::file_turn_next();
+        self.typed.vf_file = path.unwrap_or_default();
+        let file = self.typed.vf_file.trim().to_string();
+        let given = (!file.is_empty()).then(|| crate::verifyx::GivenFile::reading(&file));
+        if let Some(v) = self.shell.verified.as_mut() {
+            v.refile(given);
+        }
+        self.ux.u4.see_asked = !file.is_empty();
+    }
+
+    fn verify_file_follow(&mut self, now: f64) {
+        let file = self.typed.vf_file.trim().to_string();
+        let Some(v) = self.shell.verified.as_mut() else { return };
+        if file.is_empty() || v.file.as_ref().is_some_and(|f| f.path != file) {
+            if !file.is_empty() || v.file.is_some() {
+                let given = (!file.is_empty()).then(|| crate::verifyx::GivenFile::reading(&file));
+                v.refile(given);
+                self.ux.u4.see_asked = !file.is_empty();
+            }
+        } else if v.file.is_none() {
+            v.refile(Some(crate::verifyx::GivenFile::reading(&file)));
+            self.ux.u4.see_asked = true;
+        }
+        if self.ux.u4.see_asked && !self.shell.tasks.in_flight(crate::task::Kind::Fingerprint) {
+            self.ux.u4.see_asked = false;
+            let _ = self.act(Action::SeeFile { path: file }, now);
+        }
+    }
+
+    fn verify_file_row(&mut self, ui: &mut egui::Ui, f: &mut card::Form, now: f64) -> bool {
+        let held = ui.ctx().input(|i| !i.raw.dropped_files.is_empty());
+        if drop::dragging(ui.ctx()) || held {
+            let d = f.free(ui, |ui| drop::zone(ui, "verify-file", None, &[t(Key::U3DropTitle)], None, tk::INPUT_H, drop::Shape::Line, true));
+            return match self.drop_or_pick(ui.ctx(), "verify-file", &d, crate::platform::Pick::FileOrFolder, now) {
+                Some(p) => {
+                    self.verify_file_set(Some(p));
+                    true
+                }
+                None => false,
+            };
+        }
+        let path = self.typed.vf_file.clone();
+        let chosen = !path.trim().is_empty();
+        let size = if chosen { self.size_of_path(&path, now).map(size_say).unwrap_or_default() } else { String::new() };
+        let room = (ui.available_width() * 0.45).max(80.0);
+        f.quiet_next(t(Key::U3Optional));
+        let (_, (pick, remove)) = f.line(ui, None, t(Key::U3File), "", false, false, c(C::Ink), |ui| {
+            if chosen {
+                let remove = key::key(ui, t(Key::KitRemove), Role::Secondary, true).clicked();
+                let pick = key::key(ui, t(Key::U3TermsSwap), Role::Secondary, true).clicked();
+                let _ = card::file_name(ui, &width::file_name(&path), &size, &path, room);
+                (pick, remove)
+            } else {
+                let pick = key::key(ui, pick_label(crate::platform::Pick::FileOrFolder), Role::Secondary, true).clicked();
+                inform::place(ui, "", t(Key::PickNone), room);
+                (pick, false)
+            }
+        });
+        if remove {
+            self.verify_file_set(None);
+            return false;
+        }
+        match path_answer(ui.ctx(), egui::Id::new("zikaron-path-verify-file"), pick, crate::platform::Pick::FileOrFolder) {
+            Some(p) => {
+                self.verify_file_set(Some(p));
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn verify_page(&mut self, ui: &mut egui::Ui, tab: u8, now: f64) {
         use crate::nav::tab as T;
         let list = crate::nav::tabs(crate::nav::View::Verify, self.shell.settings.role);
@@ -55,6 +163,9 @@ impl Win {
 
     fn kit_verify(&mut self, ui: &mut egui::Ui, now: f64) {
         let for_this = self.ux.u4.verify_asked.as_deref().is_none_or(|p| p == self.verify_input());
+        if for_this && !self.shell.tasks.in_flight(crate::task::Kind::Verify) {
+            self.verify_file_follow(now);
+        }
         let v = self.shell.verified.clone().filter(|_| for_this);
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Verify);
         let mut go = false;
@@ -75,6 +186,9 @@ impl Win {
             let work = self.typed.vf_work.trim().to_string();
             let summary = if work.is_empty() { t(Key::Nothing).to_string() } else { head_tail(&work) };
             card::form(ui, |ui, f| {
+                if self.verify_file_row(ui, f, now) && !self.typed.vf_path.trim().is_empty() && self.shell.verified.is_none() {
+                    go = true;
+                }
                 let _ = f.fold(ui, "verify-more", t(Key::U3MoreOptions), &summary, |ui, f| {
                     f.panel(ui, |ui| {
                         fields::stack(ui, |ui, st| {
@@ -98,7 +212,8 @@ impl Win {
         let refused = for_this
             .then(|| self.ux.u4.verify_refused.clone().or_else(|| self.shell.failed.get(&crate::task::Kind::Verify).cloned()))
             .flatten();
-        if busy {
+        let partial = v.as_ref().is_some_and(|x| matches!(x.file.as_ref().map(|g| &g.seen), Some(crate::verifyx::FileSeen::Reading)));
+        if busy && !partial {
             card::card(ui, |ui| states::skeleton_lines(ui, &[0.3, 0.6, 0.5, 0.7]));
         } else if let (None, Some(f)) = (v.as_ref(), refused) {
             card::form(ui, |ui, form| form.summary(ui, Glyph::No, card::Tint::Bad, f.human(), None, &f.next(), |_| ()));
@@ -149,6 +264,10 @@ impl Win {
                         go = true;
                     } else if pressed {
                         take = true;
+                    }
+                    if let Some(g) = &x.file {
+                        let (m, said) = file_mark(x, g);
+                        let _ = f.info(ui, t(Key::U3File), card::Show::Mark(m, &said));
                     }
                     if !x.mismatches.is_empty() && kit.0 == Mark::Bad {
                         let _ = f.info(ui, t(Key::PageKit), card::Show::Mark(kit.0, &kit.1));
@@ -227,6 +346,12 @@ impl Win {
                                     Original::Mismatch => (format!("{} {}", t(Key::U4RecordOriginal), t(Key::U4OriginalMismatch)), Mark::Bad),
                                     Original::Missing => (format!("{} {}", t(Key::U4RecordOriginal), t(Key::U4OriginalMissing)), m),
                                 };
+                                let hit = matches!(x.file.as_ref().map(|g| &g.seen), Some(crate::verifyx::FileSeen::Read { entry: Some(id), .. }) if id.eq_ignore_ascii_case(&r.id));
+                                let sub = match (hit, sub.is_empty()) {
+                                    (false, _) => sub,
+                                    (true, true) => t(Key::VerifyFileHit).to_string(),
+                                    (true, false) => format!("{} \u{b7} {sub}", t(Key::VerifyFileHit)),
+                                };
                                 let name = r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t(Key::UnnamedRecord).to_string());
                                 match &r.deleted {
                                     Some(d) => {
@@ -266,7 +391,10 @@ impl Win {
             }
             let hashes = x.records.iter().map(|r| r.id.clone()).collect::<Vec<_>>().join("\n");
             if !hashes.is_empty() {
-                rows.push((t(Key::U4RecordHash), Val::mono(hashes)));
+                rows.push((t(Key::DetailPick), Val::mono(hashes)));
+            }
+            if let Some(g) = &x.file {
+                rows.extend(file_rows(x, g));
             }
             if let Some(k) = &x.kit {
                 rows.push((t(Key::KitId), Val::mono(k.kit_id.clone())));
@@ -313,7 +441,7 @@ impl Win {
                     .join("\n");
                 rows.push((t(Key::FirstAnchorWhere), Val::mono(placed)));
             }
-            let said: Vec<String> = crate::verifyx::mismatch_list(x.kit.as_ref(), &x.rejected, &x.review, x.work_found).iter().map(mismatch_said).collect();
+            let said: Vec<String> = crate::verifyx::mismatch_list(x.kit.as_ref(), &x.rejected, &x.review, x.work_found, x.file.as_ref()).iter().map(mismatch_said).collect();
             if !said.is_empty() {
                 rows.push((t(Key::DeliveryMismatch), Val::text(said.join("\n"))));
             }
@@ -328,7 +456,7 @@ impl Win {
             if busy {
                 self.ux.u4.verify_again = true;
             } else {
-                let a = Action::VerifyWork { path: self.typed.vf_path.clone(), work: self.typed.vf_work.clone(), then_to: String::new() };
+                let a = Action::VerifyWork { path: self.typed.vf_path.clone(), work: self.typed.vf_work.clone(), file: String::new(), then_to: String::new() };
                 self.ux.u4.verify_asked = Some(self.verify_input());
                 self.ux.u4.verify_refused = match self.act(a, now) {
                     Applied::Trouble(f) => Some(f),

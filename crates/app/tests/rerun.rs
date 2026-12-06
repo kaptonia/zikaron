@@ -152,7 +152,7 @@ fn anchor_where(n: &Node, set: impl FnOnce(&mut Command)) -> Ran {
 fn record(home: &Path) -> PathBuf {
     let key = zikaron::hexfmt::scalar32(KEY).expect("a key");
     let from = zikaron::cryptox::address_of_privkey(&key).expect("an address");
-    let (machine, _) = zikaron_os::machine::of(home).expect("the machine folder");
+    let (machine, _) = zikaron_os::machine::of(&zikaron_os::machine::pointer_dir(home)).expect("the machine folder");
     let registry = zikaron::hexfmt::decode("0x5fbdb2315678afecb367f032d93f642f64180aa3").and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).expect("a registry");
     let (to, data) = zikaron_anchor::send::target(zikaron_anchor::send::Form::Registry, Some(registry), &[HASH], None, from).expect("the calldata");
     zikaron_cli::sent::place(&machine, 31337, &from, &to, &data)
@@ -418,6 +418,122 @@ fn no_home_sends_nothing() {
         assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{form}: {}", r.err);
     }
     assert_eq!(n.broadcasts(), 0, "nothing broadcast");
+}
+
+fn entries(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p.clone());
+            }
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn record_in(folder: &Path) -> Result<Vec<(u64, [u8; 32])>, String> {
+    let key = zikaron::hexfmt::scalar32(KEY).expect("a key");
+    let from = zikaron::cryptox::address_of_privkey(&key).expect("an address");
+    let (machine, _) = zikaron_os::machine::of(folder).expect("the machine folder");
+    let registry = zikaron::hexfmt::decode("0x5fbdb2315678afecb367f032d93f642f64180aa3").and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).expect("a registry");
+    let (to, data) = zikaron_anchor::send::target(zikaron_anchor::send::Form::Registry, Some(registry), &[HASH], None, from).expect("the calldata");
+    let at = zikaron_cli::sent::place(&machine, 31337, &from, &to, &data);
+    zikaron_cli::sent::read(&at, &seal_of(&at))
+}
+
+#[test]
+fn a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone() {
+    let h = home("data-home");
+    let d = home("data-named").join("not-there-yet");
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let r = anchor_where(&n, |c| {
+        c.env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, &d);
+    });
+    assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
+    assert_eq!(n.broadcasts(), 1, "sent");
+    assert_eq!(record_in(&d).expect("the record in the named folder").len(), 1, "landed in the named folder, made where it was not");
+    assert_eq!(entries(&h), Vec::<PathBuf>::new(), "the system's place for this home: not a byte");
+    let _ = std::fs::remove_dir_all(&h);
+    let _ = std::fs::remove_dir_all(d.parent().expect("a parent"));
+}
+
+#[test]
+fn a_data_folder_not_named_in_full_is_refused_by_name_and_nothing_is_written() {
+    let h = home("data-rel-home");
+    let cwd = home("data-rel-cwd");
+    let n = node();
+    for rel in ["data", "./data", "../data"] {
+        let r = anchor_where(&n, |c| {
+            c.current_dir(&cwd).env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, rel);
+        });
+        assert_eq!(r.code, 2, "{rel}: misuse: {}", r.err);
+        assert_eq!(r.err.lines().next().unwrap_or_default(), format!("E_ARGS {}", zikaron_os::DATA_VAR), "{rel}: the variable named");
+        assert_eq!(entries(&cwd), Vec::<PathBuf>::new(), "{rel}: not joined to the current folder");
+        assert_eq!(entries(&h), Vec::<PathBuf>::new(), "{rel}: not the system's place either");
+    }
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+    let _ = std::fs::remove_dir_all(&h);
+    let _ = std::fs::remove_dir_all(&cwd);
+}
+
+#[test]
+fn a_data_folder_named_as_a_file_is_refused_where_it_is_read() {
+    let h = home("data-file-home");
+    let f = home("data-file").join("a-file");
+    std::fs::write(&f, b"not a folder").expect("a file");
+    let n = node();
+    let r = anchor_where(&n, |c| {
+        c.env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, &f);
+    });
+    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{}", r.err);
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+    assert_eq!(std::fs::read(&f).expect("the file"), b"not a folder", "the file left as it was");
+    assert_eq!(entries(&h), Vec::<PathBuf>::new(), "not the system's place instead");
+    let _ = std::fs::remove_dir_all(&h);
+    let _ = std::fs::remove_dir_all(f.parent().expect("a parent"));
+}
+
+#[cfg(unix)]
+#[allow(clippy::permissions_set_readonly_false)]
+#[test]
+fn a_data_folder_without_write_permission_is_refused_where_it_is_written() {
+    let h = home("data-ro-home");
+    let d = home("data-ro");
+    let n = node();
+    let mut p = std::fs::metadata(&d).expect("meta").permissions();
+    p.set_readonly(true);
+    std::fs::set_permissions(&d, p.clone()).expect("read-only");
+    let r = anchor_where(&n, |c| {
+        c.env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, &d);
+    });
+    p.set_readonly(false);
+    std::fs::set_permissions(&d, p).expect("back");
+    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{}", r.err);
+    assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
+    assert_eq!(entries(&d), Vec::<PathBuf>::new(), "nothing written there");
+    assert_eq!(entries(&h), Vec::<PathBuf>::new(), "not the system's place instead");
+    let _ = std::fs::remove_dir_all(&h);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_home_with_a_data_folder_named_sends_and_keeps_its_record_there() {
+    let d = home("data-no-home");
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let r = anchor_where(&n, |c| {
+        c.env_remove(zikaron_os::HOME_VAR).env(zikaron_os::DATA_VAR, &d);
+    });
+    assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
+    assert_eq!(n.broadcasts(), 1, "sent: the home is not asked");
+    assert_eq!(record_in(&d).expect("the record").len(), 1, "kept in the named folder");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]

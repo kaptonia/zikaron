@@ -206,8 +206,16 @@ where
 
 pub const GRACE_LEAST: std::time::Duration = std::time::Duration::from_secs(3);
 
+thread_local! {
+    static GRACE_SET: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_grace(d: Option<std::time::Duration>) {
+    GRACE_SET.with(|g| g.set(d));
+}
+
 pub fn grace_after(first: std::time::Duration) -> std::time::Duration {
-    (first * 2).max(GRACE_LEAST)
+    GRACE_SET.with(std::cell::Cell::get).unwrap_or_else(|| (first * 2).max(GRACE_LEAST))
 }
 
 pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>

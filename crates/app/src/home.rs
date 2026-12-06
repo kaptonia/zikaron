@@ -269,13 +269,33 @@ pub fn user_home() -> Result<Option<PathBuf>, Fault> {
     if p.machine_dir.is_some() {
         return Ok(None);
     }
-    crate::platform::home_dir()
-        .map(Some)
-        .ok_or_else(|| Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string())))
+    crate::platform::home_dir().map(Some).ok_or_else(no_home)
 }
 
 pub fn pointer_path() -> Result<Option<PathBuf>, Fault> {
-    Ok(user_home()?.map(|u| pointer_dir(&u).join(POINTER)))
+    Ok(data_folder()?.map(|d| d.join(POINTER)))
+}
+
+fn data_folder() -> Result<Option<PathBuf>, Fault> {
+    let p = crate::places::get();
+    if let Some(u) = p.user_home.clone() {
+        return Ok(Some(pointer_dir(&u)));
+    }
+    if p.machine_dir.is_some() {
+        return Ok(None);
+    }
+    crate::platform::data_dir().map(Some).map_err(|n| match n {
+        zikaron_os::NoData::NoHome => no_home(),
+        zikaron_os::NoData::NotAbsolute(p) => not_absolute(&p),
+    })
+}
+
+fn not_absolute(p: &Path) -> Fault {
+    Fault::known(Known::MachineShape, format!("{}={}", zikaron_os::DATA_VAR, p.display()))
+}
+
+fn no_home() -> Fault {
+    Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string()))
 }
 
 pub fn pointer_dir(user_home: &Path) -> PathBuf {
@@ -324,16 +344,17 @@ fn machine_fresh() -> Result<(PathBuf, Layer), Fault> {
     if let Some(p) = crate::places::get().machine_dir.clone() {
         return Ok((p, Layer::Placed));
     }
-    let Some(u) = user_home()? else {
-        return Err(Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string())));
+    let Some(folder) = data_folder()? else {
+        return Err(no_home());
     };
     use zikaron_os::machine::{self, Unread};
-    match machine::of(&u) {
+    match machine::of(&folder) {
         Ok((p, machine::Layer::Pointer)) => Ok((p, Layer::Pointer)),
         Ok((p, machine::Layer::Default)) => Ok((p, Layer::Default)),
         Err(Unread::PointerShape(ptr)) => Err(Fault::known(Known::MachineShape, ptr.display().to_string())),
         Err(Unread::Pointer(ptr, e)) => Err(classify(&e, &ptr.display().to_string())),
-        Err(Unread::NoHome) => Err(Fault::known(Known::NoHomeDir, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail161).to_string()))),
+        Err(Unread::NoHome) => Err(no_home()),
+        Err(Unread::NotAbsolute(p)) => Err(not_absolute(&p)),
     }
 }
 
@@ -413,15 +434,14 @@ fn read_machine_pointer(bytes: &[u8], folder: &Path) -> Option<PathBuf> {
 }
 
 pub fn machine_pointer_bytes(machine: &Path) -> Vec<u8> {
-    match user_home() {
-        Ok(Some(u)) => zikaron_os::machine::pointer_bytes(machine, &pointer_dir(&u)),
+    match data_folder() {
+        Ok(Some(d)) => zikaron_os::machine::pointer_bytes(machine, &d),
         _ => format!("{}\n", machine.display()).into_bytes(),
     }
 }
 
 pub fn write_machine_pointer(machine: &Path) -> Result<bool, Fault> {
-    let Some(u) = user_home()? else { return Ok(false) };
-    let dir = pointer_dir(&u);
+    let Some(dir) = data_folder()? else { return Ok(false) };
     let want = zikaron_os::machine::pointer_bytes(machine, &dir);
     if read_machine_pointer(&want, &dir).as_deref() != Some(machine) {
         return Err(Fault::known(Known::MachineShape, machine.display().to_string()));

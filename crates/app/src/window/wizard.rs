@@ -352,7 +352,7 @@ impl Win {
     pub(super) fn gas_step_card(&mut self, ui: &mut egui::Ui) {
         let gas = match self.chain_read() {
             Err(f) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, f.human()))),
-            Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => (if *w > 0 { Mark::Ok } else { Mark::Bad }, held_amount(*w, |x| fill1(Key::SetGasSay, x))),
+            Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => (if *w > 0 { Mark::Ok } else { Mark::Bad }, held_amount(*w, |x| self.write_gas_words(x))),
             _ => (Mark::Todo, no_amount(t(Key::SetNotRead))),
         };
         let addr = self.shell.anchor.map(|a| a.hex());

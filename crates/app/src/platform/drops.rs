@@ -9,11 +9,20 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Drops {
     over: bool,
     dropped: Vec<PathBuf>,
+    at: Option<(f64, f64)>,
 }
 
 impl Drops {
     pub fn entered(&mut self, ours: bool, offers_files: bool) {
         self.over = ours && offers_files;
+    }
+
+    pub fn moved(&mut self, x: f64, y: f64) {
+        self.at = Some((x, y));
+    }
+
+    pub fn at(&self) -> Option<(f64, f64)> {
+        self.at
     }
 
     pub fn left(&mut self) {
@@ -64,16 +73,35 @@ impl Watcher {
     pub fn take(&self) -> Vec<PathBuf> {
         self.shared.lock().map(|mut d| d.take()).unwrap_or_default()
     }
+
+    pub fn at(&self) -> Option<(f64, f64)> {
+        self.shared.lock().ok().and_then(|d| d.at())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Window {
     Wayland { display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void },
+    AppKit { view: *mut std::ffi::c_void },
+    Win32 { hwnd: isize },
+    Xlib { display: *mut std::ffi::c_void, window: u64 },
     Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    Points(f64, f64),
+    Pixels(f64, f64),
 }
 
 pub fn watch(window: Window, wake: Wake) -> Option<Watcher> {
     super::imp::watch_drops(window, wake)
+}
+
+pub fn pointer(window: Window) -> Option<At> {
+    super::imp::pointer_at(window).filter(|a| match a {
+        At::Points(x, y) | At::Pixels(x, y) => x.is_finite() && y.is_finite(),
+    })
 }
 
 pub fn taken_here(window: Window) -> bool {

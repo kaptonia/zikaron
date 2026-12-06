@@ -1,4 +1,4 @@
-Zikaron 0.2.1 — third-party licenses
+Zikaron 0.2.2 — third-party licenses
 
 The Zikaron application and the zikaron command line include the Rust crates listed below (as
 linked on macOS) and the fonts whose licences follow them. Each is used under the license shown. Every

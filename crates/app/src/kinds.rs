@@ -23,11 +23,13 @@ pub enum Kind {
     Publish,
     Fetch,
     Vet,
+    Fingerprint,
     Peek,
     Backup,
     Gate,
     ChainCheck,
     ChainReads,
+    ChainGas,
     Gas,
     Take,
     Record,
@@ -71,10 +73,12 @@ impl Kind {
             | Kind::Delivery
             | Kind::Held
             | Kind::Vet
+            | Kind::Fingerprint
             | Kind::Peek
             | Kind::Gate
             | Kind::ChainCheck
             | Kind::ChainReads
+            | Kind::ChainGas
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -111,11 +115,13 @@ impl Kind {
             | Kind::Vault
             | Kind::Publish
             | Kind::Vet
+            | Kind::Fingerprint
             | Kind::Peek
             | Kind::Backup
             | Kind::Gate
             | Kind::ChainCheck
             | Kind::ChainReads
+            | Kind::ChainGas
             | Kind::Gas
             | Kind::Take
             | Kind::Extract
@@ -158,11 +164,13 @@ impl Kind {
             | Kind::Publish
             | Kind::Fetch
             | Kind::Vet
+            | Kind::Fingerprint
             | Kind::Peek
             | Kind::Backup
             | Kind::Gate
             | Kind::ChainCheck
             | Kind::ChainReads
+            | Kind::ChainGas
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -186,7 +194,7 @@ impl Kind {
         }
     }
 
-    pub const ALL: [Kind; 47] = [
+    pub const ALL: [Kind; 49] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -209,11 +217,13 @@ impl Kind {
         Kind::Publish,
         Kind::Fetch,
         Kind::Vet,
+        Kind::Fingerprint,
         Kind::Peek,
         Kind::Backup,
         Kind::Gate,
         Kind::ChainCheck,
         Kind::ChainReads,
+        Kind::ChainGas,
         Kind::Gas,
         Kind::Take,
         Kind::Record,
@@ -253,6 +263,7 @@ impl Kind {
             | Kind::Gate
             | Kind::ChainCheck
             | Kind::ChainReads
+            | Kind::ChainGas
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -262,7 +273,7 @@ impl Kind {
             | Kind::FaceBooks
             | Kind::Look => true,
             Kind::Regain | Kind::Keep => false,
-            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Peek | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::RerootFee | Kind::CleanList | Kind::Clean | Kind::Behind => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::RerootFee | Kind::CleanList | Kind::Clean | Kind::Behind => false,
         }
     }
 
@@ -290,11 +301,13 @@ impl Kind {
             Kind::Publish => "publish",
             Kind::Fetch => "fetch",
             Kind::Vet => "vet",
+            Kind::Fingerprint => "fingerprint",
             Kind::Peek => "peek",
             Kind::Backup => "backup",
             Kind::Gate => "gate",
             Kind::ChainCheck => "chaincheck",
             Kind::ChainReads => "chain-reads",
+            Kind::ChainGas => "chain-gas",
             Kind::Gas => "gas",
             Kind::Take => "take",
             Kind::Record => "record",

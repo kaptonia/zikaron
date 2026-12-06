@@ -139,7 +139,8 @@ pub enum Action {
     Diligence { address: String, dir: String, work: String, from: String, to: String },
     SaveSnapshot { to: String },
     ReadOther { address: String, dir: String, diligence: bool, work: String, from: String, to: String, snapshot: String },
-    VerifyWork { path: String, work: String, then_to: String },
+    VerifyWork { path: String, work: String, file: String, then_to: String },
+    SeeFile { path: String },
     ExtractOriginals { kit: String, to: String },
     CleanExports { yes: String },
     CheckDelivery { path: String, expect: String },
@@ -172,6 +173,7 @@ pub enum Action {
     CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
     RemoveChain { chain: String },
     ReadChains,
+    ReadChainGas,
     ListChains,
     ListKits,
     ReadCliPath,
@@ -390,6 +392,7 @@ impl Action {
             | Action::ChooseChain { .. }
             | Action::RemoveChain { .. }
             | Action::ReadChains
+            | Action::ReadChainGas
             | Action::ListChains
             | Action::ListKits
             | Action::Adopt { .. }
@@ -429,6 +432,7 @@ impl Action {
             | Action::ReviewVault
             | Action::ListHeld
             | Action::VerifyWork { .. }
+            | Action::SeeFile { .. }
             | Action::ExtractOriginals { .. }
             | Action::CleanExports { .. }
             | Action::CheckDelivery { .. }
@@ -512,6 +516,7 @@ impl Action {
             | Action::ChooseChain { .. }
             | Action::RemoveChain { .. }
             | Action::ReadChains
+            | Action::ReadChainGas
             | Action::ListChains
             | Action::SetProxy { .. } => Feature::H4,
             Action::Genesis { .. } | Action::Adopt { .. } => Feature::H5,
@@ -557,6 +562,7 @@ impl Action {
             Action::Diligence { .. } | Action::SaveSnapshot { .. } | Action::AuditOthers | Action::ReadOther { diligence: true, .. } => Feature::D1,
             Action::ReadOther { diligence: false, .. } => Feature::W14,
             Action::VerifyWork { .. } => Feature::D2,
+            Action::SeeFile { .. } => Feature::D2,
             Action::ExtractOriginals { .. } => Feature::D2,
             Action::CleanExports { .. } => Feature::W5,
             Action::CheckDelivery { .. } => Feature::D4,
@@ -632,6 +638,7 @@ impl Action {
             Action::ChooseChain { .. } => None,
             Action::RemoveChain { .. } => None,
             Action::ReadChains => None,
+            Action::ReadChainGas => None,
             Action::Genesis { .. } => None,
             Action::Adopt { .. } => None,
             Action::ReadLedger => None,
@@ -684,6 +691,7 @@ impl Action {
             Action::SaveSnapshot { .. } => None,
             Action::ReadOther { .. } => None,
             Action::VerifyWork { .. } => None,
+            Action::SeeFile { .. } => None,
             Action::ExtractOriginals { .. } => None,
             Action::CleanExports { .. } => None,
             Action::CheckDelivery { .. } => None,
@@ -808,6 +816,7 @@ impl Action {
             Action::MigrateGrants => Some("grants-migrate"),
             Action::ExportKit { .. } => Some("kit-export"),
             Action::VerifyWork { .. } => Some("kit-verify"),
+            Action::SeeFile { .. } => None,
             Action::Revoke { .. } => Some("revoke"),
             Action::Upgrade | Action::UpgradeCost => Some("migrate"),
             Action::ReadBook { .. } | Action::ReadOther { diligence: false, .. } => Some("book-read"),
@@ -2018,13 +2027,20 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(bytes) => Applied::Snapshot { path: to.trim().to_string(), bytes },
             Err(f) => shell.trouble(f),
         },
-        Action::VerifyWork { path, work, .. } => match verify_work(shell, &path, &work) {
+        Action::VerifyWork { path, work, file, .. } => match verify_work(shell, &path, &work, &file) {
             Ok(s) => match s {
                 Spawned::Started => Applied::Started(Kind::Verify),
                 Spawned::InFlight => Applied::Refused(Kind::Verify),
             },
             Err(f) => shell.trouble(f),
         },
+        Action::SeeFile { path } => {
+            let turn = crate::verifyx::file_turn();
+            match shell.tasks.spawn(Kind::Fingerprint, move || Ok(crate::verifyx::seen_digests(path, turn))) {
+                Spawned::Started => Applied::Started(Kind::Fingerprint),
+                Spawned::InFlight => Applied::Refused(Kind::Fingerprint),
+            }
+        }
         Action::ExtractOriginals { kit, to } => extract_originals(shell, &kit, &to),
         Action::CleanExports { yes } => match yes.trim() {
             "" => clean_exports(shell, false),
@@ -2116,7 +2132,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
         Action::ReadCliPath => {
             let s = cli_path_now();
             shell.cli_path = Some(s.clone());
-            shell.ai_config = cli_beside().filter(|_| !matches!(s, zikaron_os::cli_path::State::Unsupported(_))).map(|cli| ai_config(&cli));
+            shell.ai_config = cli_beside().filter(|_| !matches!(s, zikaron_os::cli_path::State::Unsupported(_))).map(|cli| ai_config(&cli, crate::platform::data_named().as_deref()));
             Applied::CliPathRead(s)
         }
         Action::SetCliPath { on } => match crate::action::cli_beside() {
@@ -2201,6 +2217,17 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(chain) => Applied::ChainRemoved { chain },
             Err(f) => shell.trouble(f),
         },
+        Action::ReadChainGas => {
+            let Some(who) = shell.anchor else {
+                return shell.trouble(crate::fault::Fault::known(crate::fault::Known::KeychainMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail002).to_string())));
+            };
+            let write = shell.settings.chain_id();
+            let chains: Vec<(u64, Vec<String>)> = shell.settings.chains.iter().filter(|c| Some(c.chain_id) != write).map(|c| (c.chain_id, chain::check_nodes(shell, c))).collect();
+            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who))) {
+                Spawned::Started => Applied::Started(Kind::ChainGas),
+                Spawned::InFlight => Applied::Refused(Kind::ChainGas),
+            }
+        }
         Action::ReadChains => match chain::read_chains(shell) {
             Ok(Spawned::Started) => Applied::Started(Kind::ChainReads),
             Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainReads),
@@ -2387,10 +2414,14 @@ pub fn cli_beside() -> Option<std::path::PathBuf> {
     zikaron_os::cli_path::beside_this_program()
 }
 
-pub fn ai_config(cli: &std::path::Path) -> String {
+pub fn ai_config(cli: &std::path::Path, data: Option<&std::path::Path>) -> String {
     use zikaron::json::Value;
     let o = |k: &str, v: Value| Value::Obj(vec![(k.to_string(), v)]);
-    let server = Value::Obj(vec![("command".to_string(), Value::Str(cli.display().to_string())), ("args".to_string(), Value::Arr(vec![Value::Str("mcp".to_string())]))]);
+    let mut server = vec![("command".to_string(), Value::Str(cli.display().to_string())), ("args".to_string(), Value::Arr(vec![Value::Str("mcp".to_string())]))];
+    if let Some(d) = data {
+        server.push(("env".to_string(), o(zikaron_os::DATA_VAR, Value::Str(d.display().to_string()))));
+    }
+    let server = Value::Obj(server);
     String::from_utf8_lossy(&zikaron::json::canon_bytes(&o("mcpServers", o("zikaron", server)))).into_owned()
 }
 
@@ -2400,8 +2431,14 @@ pub fn ai_config_with_pass(config: &str, pass: &str) -> Option<String> {
     let Value::Obj(top) = &mut v else { return None };
     let Value::Obj(servers) = &mut top.iter_mut().find(|(k, _)| k == "mcpServers")?.1 else { return None };
     let Value::Obj(server) = &mut servers.iter_mut().find(|(k, _)| k == "zikaron")?.1 else { return None };
+    let mut env = match server.iter().find(|(k, _)| k == "env") {
+        Some((_, Value::Obj(e))) => e.clone(),
+        _ => Vec::new(),
+    };
+    env.retain(|(k, _)| k != zikaron_seal::credential::PASS_ENV);
+    env.push((zikaron_seal::credential::PASS_ENV.to_string(), Value::Str(pass.to_string())));
     server.retain(|(k, _)| k != "env");
-    server.push(("env".to_string(), Value::Obj(vec![(zikaron_seal::credential::PASS_ENV.to_string(), Value::Str(pass.to_string()))])));
+    server.push(("env".to_string(), Value::Obj(env)));
     Some(String::from_utf8_lossy(&zikaron::json::canon_bytes(&v)).into_owned())
 }
 
@@ -2516,7 +2553,7 @@ mod ai_config_tests {
     #[test]
     fn the_config_copied_carries_the_key_just_made() {
         use zikaron::json::Value;
-        let base = super::ai_config(std::path::Path::new("/opt/zikaron/bin/zikaron"));
+        let base = super::ai_config(std::path::Path::new("/opt/zikaron/bin/zikaron"), None);
         let with = super::ai_config_with_pass(&base, "zkp_test").expect("in shape");
         let v = zikaron::json::parse(with.as_bytes()).expect("json");
         let server = v.member("mcpServers").and_then(|m| m.member("zikaron")).expect("the server");
@@ -2534,5 +2571,30 @@ mod ai_config_tests {
         assert_eq!(String::from_utf8_lossy(&zikaron::json::canon_bytes(&back)), base, "nothing else changed");
         assert!(super::ai_config_with_pass("not json", "zkp_test").is_none());
         assert!(super::ai_config_with_pass(r#"{"mcpServers":{}}"#, "zkp_test").is_none());
+    }
+
+    #[test]
+    fn the_config_copied_carries_the_data_folder_this_window_was_given() {
+        use zikaron::json::Value;
+        let cli = std::path::Path::new("/opt/zikaron/bin/zikaron");
+        let data = std::env::temp_dir().join("zk-data-copied");
+        let bare = super::ai_config(cli, None);
+        let v = zikaron::json::parse(bare.as_bytes()).expect("json");
+        assert_eq!(v.member("mcpServers").and_then(|m| m.member("zikaron")).and_then(|s| s.member("env")), None, "not given: no env, the config as before");
+        let given = super::ai_config(cli, Some(&data));
+        let v = zikaron::json::parse(given.as_bytes()).expect("json");
+        let server = v.member("mcpServers").and_then(|m| m.member("zikaron")).expect("the server");
+        assert_eq!(server.member("env").and_then(|e| e.member(zikaron_os::DATA_VAR)), Some(&Value::Str(data.display().to_string())), "given: the same folder for the AI app's command line");
+        assert_eq!(server.member("command"), Some(&Value::Str(cli.display().to_string())));
+        let keyed = super::ai_config_with_pass(&given, "zkp_test").expect("in shape");
+        let v = zikaron::json::parse(keyed.as_bytes()).expect("json");
+        let env = v.member("mcpServers").and_then(|m| m.member("zikaron")).and_then(|s| s.member("env")).expect("env");
+        assert_eq!(env.member(zikaron_os::DATA_VAR), Some(&Value::Str(data.display().to_string())), "a program key added keeps the data folder");
+        assert_eq!(env.member(zikaron_seal::credential::PASS_ENV), Some(&Value::Str("zkp_test".into())));
+        let again = super::ai_config_with_pass(&keyed, "zkp_other").expect("in shape");
+        let v = zikaron::json::parse(again.as_bytes()).expect("json");
+        let env = v.member("mcpServers").and_then(|m| m.member("zikaron")).and_then(|s| s.member("env")).expect("env");
+        assert_eq!(env.member(zikaron_seal::credential::PASS_ENV), Some(&Value::Str("zkp_other".into())), "a new key replaces the old one");
+        assert_eq!(env.member(zikaron_os::DATA_VAR), Some(&Value::Str(data.display().to_string())));
     }
 }

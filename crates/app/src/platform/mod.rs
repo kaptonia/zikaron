@@ -37,12 +37,10 @@ pub fn ask_path(kind: Pick) -> Result<Wait, crate::fault::Fault> {
     imp::ask_path(kind)
 }
 
-pub fn dialog_brings_folders() -> bool {
-    imp::dialog_brings_folders()
-}
+pub const ONE_DIALOG_TAKES_BOTH: bool = imp::ONE_DIALOG_TAKES_BOTH;
 
 pub fn asks_file_or_folder() -> bool {
-    imp::asks_file_or_folder()
+    !ONE_DIALOG_TAKES_BOTH
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +74,14 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 
 pub fn app_data_dir(user_home: &std::path::Path) -> std::path::PathBuf {
     zikaron_os::app_data_dir(user_home)
+}
+
+pub fn data_dir() -> Result<std::path::PathBuf, zikaron_os::NoData> {
+    zikaron_os::data_dir()
+}
+
+pub fn data_named() -> Option<std::path::PathBuf> {
+    zikaron_os::data_named().ok().flatten()
 }
 
 pub fn zone_rules() -> Option<Zone> {

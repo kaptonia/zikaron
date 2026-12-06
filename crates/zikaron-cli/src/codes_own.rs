@@ -18,6 +18,7 @@ pub enum Reason {
     TxNotYet,
     TxVoid,
     Kit,
+    NotARecord,
     Badge,
     Fragment,
     AlreadyRooted,
@@ -80,6 +81,7 @@ impl Reason {
             Reason::TxNotYet => "E_TX_NOT_YET",
             Reason::TxVoid => "E_TX_VOID",
             Reason::Kit => "E_KIT",
+            Reason::NotARecord => "E_NOT_A_RECORD",
             Reason::Badge => "E_BADGE",
             Reason::Fragment => "E_FRAGMENT",
             Reason::AlreadyRooted => "E_ALREADY_ROOTED",
@@ -122,7 +124,7 @@ impl Reason {
         }
     }
 
-    pub const ALL: [Reason; 56] = [
+    pub const ALL: [Reason; 57] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -141,6 +143,7 @@ impl Reason {
         Reason::TxNotYet,
         Reason::TxVoid,
         Reason::Kit,
+        Reason::NotARecord,
         Reason::Badge,
         Reason::Fragment,
         Reason::AlreadyRooted,
@@ -268,6 +271,9 @@ pub enum Key {
     Companion,
     WorkFound,
     Mismatches,
+    FileFound,
+    FileDigest,
+    FileEntryId,
 }
 
 impl Key {
@@ -330,6 +336,9 @@ impl Key {
             Key::Companion => "companion",
             Key::WorkFound => "workFound",
             Key::Mismatches => "mismatches",
+            Key::FileFound => "fileFound",
+            Key::FileDigest => "fileDigest",
+            Key::FileEntryId => "fileEntryId",
             Key::Handoff => "handoff",
             Key::Taken => "taken",
             Key::Closing => "closing",
@@ -344,7 +353,7 @@ impl Key {
             Key::Sealed => "sealed",
         }
     }
-    pub const ALL: [Key; 69] = [
+    pub const ALL: [Key; 72] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -396,6 +405,9 @@ impl Key {
         Key::Companion,
         Key::WorkFound,
         Key::Mismatches,
+        Key::FileFound,
+        Key::FileDigest,
+        Key::FileEntryId,
         Key::Handoff,
         Key::Taken,
         Key::Closing,

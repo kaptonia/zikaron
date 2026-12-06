@@ -888,8 +888,45 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
     assert!(shell.vault.gate_up() && !shell.unlocked(), "库坏了:门在、钥不可得");
 }
 
+fn shipped_crate_files() -> Vec<(PathBuf, String)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                out.push((p.clone(), std::fs::read_to_string(&p).expect("a source file reads")));
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&crates).expect("crates/ reads").flatten() {
+        walk(&e.path().join("src"), &mut out);
+    }
+    out
+}
+
 #[test]
-fn the_shipped_binary_cannot_move_where_the_anchor_key_lives() {
+fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable() {
+    let (mut named, mut read) = (Vec::new(), Vec::new());
+    for (path, text) in shipped_crate_files() {
+        let code = code_only(&text);
+        for line in code.lines() {
+            if line.contains(zikaron_os::DATA_VAR) {
+                named.push((path.clone(), line.trim().to_string()));
+            }
+            if line.contains("env::var") && line.contains("DATA_VAR") {
+                read.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    let os_lib = Path::new("zikaron-os").join("src").join("lib.rs");
+    assert_eq!(named.len(), 1, "the data variable's name is spelled once, where it is declared: {named:?}");
+    assert!(named[0].0.ends_with(&os_lib) && named[0].1.starts_with("pub const DATA_VAR"), "{named:?}");
+    assert_eq!(read.len(), 1, "the data variable is read from the environment in one place: {read:?}");
+    assert!(read[0].0.ends_with(&os_lib), "{read:?}");
     for (name, text) in shipped() {
         let code = code_only(&text);
         let allowed = if name == "cli_port.rs" { 1 } else { 0 };
@@ -3429,7 +3466,7 @@ fn the_solid_red_key_is_only_on_a_confirm_card() {
         }
     }
     let sheets = [
-        "fn new_anchor_sheet(",
+        "fn new_anchor_confirm_sheet(",
         "fn send_sheet(",
         "fn bump_sheet(",
         "fn grant_confirm_sheet(",
@@ -4556,6 +4593,8 @@ mod wiring_points;
 mod network_page;
 #[path = "checks_more/chain_pages.rs"]
 mod chain_pages;
+#[path = "checks_more/r39b2.rs"]
+mod r39b2;
 #[path = "checks_more/mirror_adopt.rs"]
 mod mirror_adopt;
 #[path = "checks_more/wizard_way_out.rs"]

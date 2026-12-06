@@ -321,3 +321,41 @@ fn an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_a
     assert!(!live.raws().is_empty(), "something went to the chain written to");
     tidy();
 }
+
+fn r39_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("zk-r39-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).expect("a scratch folder");
+    super::vault_open();
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    super::seated(&mut shell, &at.join("author"));
+    assert!(matches!(app::action::apply(&mut shell, app::action::Action::OpenHome { root: at.join("author").display().to_string() }), app::action::Applied::Homed { .. }));
+    let _ = app::action::apply_settled(&mut shell, app::action::Action::Genesis { statement: "an author's ledger".into() });
+    (shell, at)
+}
+
+#[test]
+fn the_new_record_card_writes_only_from_its_confirmation() {
+    if super::alone_in(module_path!(), "the_new_record_card_writes_only_from_its_confirmation") {
+        return;
+    }
+    let (shell, at) = r39_author("confirm");
+    let w = at.join("w.txt");
+    std::fs::write(&w, b"to be recorded").expect("a file");
+    let queued = shell.queue.len();
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let add = app::lang::t(app::lang::Key::AddToLedgerKey);
+    let (shell, said) = app::window::probe_new_record(&ctx, shell, &[w.display().to_string()], &[add, app::lang::t(app::lang::Key::OldDataBack), add, add], 1180.0, 760.0);
+    let step = |i: usize| said[i].0;
+    let shows = |i: usize, k: app::lang::Key| said[i].1.iter().any(|x| x == app::lang::t(k));
+    assert_eq!(step(0), Some(0), "the card opens at its filling step");
+    assert_eq!(step(1), Some(1), "the filling step's key opens the confirmation");
+    assert!(shows(1, app::lang::Key::U3RecordStays), "the confirmation says the entry stays: {:?}", said[1].1);
+    assert_eq!(step(2), Some(0), "back to the filling step");
+    assert!(said[2].1.iter().any(|x| x == "w.txt"), "what was chosen is kept: {:?}", said[2].1);
+    assert_eq!(step(3), Some(1));
+    assert_eq!(step(4), None, "the confirmation's red key writes and the card closes");
+    assert_eq!(shell.queue.len(), queued + 1, "one entry written, and only by the confirmation");
+}

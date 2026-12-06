@@ -29,7 +29,7 @@ pub fn source_of(path: &str) -> Result<Source, Fault> {
     if zikaron_glue::doorverbs::is_address(path) {
         return Ok(Source::Remote(crate::fetchx::base_of(path)?));
     }
-    let md = std::fs::symlink_metadata(p).map_err(|e| crate::fault::classify(&e, &p.display().to_string()).at_place(path.trim()))?;
+    let md = std::fs::metadata(p).map_err(|e| crate::fault::classify(&e, &p.display().to_string()).at_place(path.trim()))?;
     if md.is_dir() {
         if p.join(zikaron_glue::names::MANIFEST).is_file() {
             Ok(Source::Kit(p.to_path_buf()))
@@ -491,6 +491,8 @@ pub struct Verified {
     pub review: Result<AnchorReview, String>,
     pub work: String,
     pub work_found: Option<bool>,
+    pub file: Option<GivenFile>,
+    pub works: Vec<(String, String)>,
     pub mismatches: Vec<String>,
     pub records: Vec<RecordRow>,
     pub takes: Option<Result<zikaron_glue::extract::Plan, zikaron_glue::extract::Refused>>,
@@ -501,6 +503,13 @@ pub struct Verified {
     pub basis: Vec<BasisRead>,
     pub grant: Option<GrantRead>,
     pub filed: Option<Result<String, String>>,
+}
+
+impl Verified {
+    pub fn refile(&mut self, file: Option<GivenFile>) {
+        self.file = file;
+        self.mismatches = mismatches(self.kit.as_ref(), &self.rejected, &self.review, self.work_found, self.file.as_ref());
+    }
 }
 
 pub fn chains_of(fragment: &Value) -> Vec<u64> {
@@ -548,9 +557,110 @@ pub fn mismatches(
     rejected: &[Rejected],
     review: &Result<AnchorReview, String>,
     work_found: Option<bool>,
+    file: Option<&GivenFile>,
 ) -> Vec<String> {
     crate::trace::mark(crate::feature::Feature::D2);
-    mismatch_list(kit, rejected, review, work_found).iter().map(Mismatch::machine).collect()
+    mismatch_list(kit, rejected, review, work_found, file).iter().map(Mismatch::machine).collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct GivenFile {
+    pub path: String,
+    pub source: Option<crate::anchorx::Source>,
+    pub seen: FileSeen,
+}
+
+#[derive(Clone, Debug)]
+pub enum FileSeen {
+    Reading,
+    Unread(Fault),
+    Read { digest: String, entry: Option<String> },
+}
+
+impl GivenFile {
+    pub fn reading(path: &str) -> GivenFile {
+        GivenFile { path: path.trim().to_string(), source: None, seen: FileSeen::Reading }
+    }
+
+    pub fn absent(&self) -> bool {
+        matches!(self.seen, FileSeen::Read { entry: None, .. })
+    }
+}
+
+static FILE_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn file_turn() -> u64 {
+    FILE_TURN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn file_turn_next() -> u64 {
+    FILE_TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+type BetweenReads = fn(&dyn Fn() -> bool);
+
+static BETWEEN_READS: std::sync::Mutex<Option<BetweenReads>> = std::sync::Mutex::new(None);
+
+pub fn set_between_reads(hook: Option<BetweenReads>) {
+    *BETWEEN_READS.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+}
+
+pub fn between_reads(keep: &dyn Fn() -> bool) {
+    let hook = *BETWEEN_READS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = hook {
+        h(keep);
+    }
+}
+
+pub fn digests_given(path: &str) -> Result<(crate::anchorx::Source, Vec<String>), Fault> {
+    digests_given_until(path, &|| true).map(|x| x.unwrap_or((crate::anchorx::Source::File, Vec::new())))
+}
+
+pub fn digests_given_until(path: &str, keep: &dyn Fn() -> bool) -> Result<Option<(crate::anchorx::Source, Vec<String>)>, Fault> {
+    use crate::anchorx::Source;
+    let (source, p) = crate::action::dropped_source(path)?;
+    let got = match source {
+        Source::File => crate::anchorx::file_digest_until(&p, keep).map(|d| vec![zikaron::hexfmt::encode(&d)]).map_err(|e| crate::fault::classify(&e, &p.display().to_string())),
+        Source::Dir => crate::anchorx::dir_digests_until(&p, keep).map(|ds| ds.iter().map(|d| zikaron::hexfmt::encode(d)).collect()),
+        Source::Git => crate::anchorx::of_git(&p).map(|c| vec![c.hex()]),
+    };
+    match got {
+        _ if !keep() => Ok(None),
+        Ok(digests) => Ok(Some((source, digests))),
+        Err(f) => Err(f),
+    }
+}
+
+pub fn seen_digests(path: String, turn: u64) -> crate::task::Done {
+    let keep = || file_turn() == turn;
+    let got = match digests_given_until(&path, &keep) {
+        Ok(Some(x)) => Some(Ok(x)),
+        Ok(None) => None,
+        Err(_) if !keep() => None,
+        Err(f) => Some(Err(f)),
+    };
+    crate::task::Done::FileDigests { path, turn, got }
+}
+
+pub fn works_of(bytes: &[Vec<u8>]) -> Vec<(String, String)> {
+    bytes.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).filter_map(|e| zikaron_glue::recordcheck::work_of(e.kind, &e.body).map(|c| (e.id_hex(), c))).collect()
+}
+
+pub fn file_found(path: &str, works: &[(String, String)], got: Result<(crate::anchorx::Source, Vec<String>), Fault>) -> GivenFile {
+    let (source, digests) = match got {
+        Ok(x) => x,
+        Err(f) => return GivenFile { path: path.trim().to_string(), source: None, seen: FileSeen::Unread(f) },
+    };
+    let hit = works.iter().find_map(|(id, c)| digests.iter().find(|d| d.eq_ignore_ascii_case(c)).map(|d| (id.clone(), d.clone())));
+    let seen = match hit {
+        Some((id, digest)) => FileSeen::Read { digest, entry: Some(id) },
+        None => FileSeen::Read { digest: digests.first().cloned().unwrap_or_default(), entry: None },
+    };
+    GivenFile { path: path.trim().to_string(), source: Some(source), seen }
+}
+
+pub fn see_file(path: &str, bytes: &[Vec<u8>]) -> GivenFile {
+    file_found(path, &works_of(bytes), digests_given(path))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -560,6 +670,7 @@ pub enum Mismatch<'a> {
     Rejected(&'a Rejected),
     Unanchored(&'a str),
     WorkAbsent,
+    FileAbsent(&'a str),
 }
 
 impl Mismatch<'_> {
@@ -570,11 +681,12 @@ impl Mismatch<'_> {
             Mismatch::Rejected(r) => format!("rejected {} {}", r.file, r.why),
             Mismatch::Unanchored(id) => format!("unanchored {id}"),
             Mismatch::WorkAbsent => "work absent".to_string(),
+            Mismatch::FileAbsent(_) => "file absent".to_string(),
         }
     }
 }
 
-pub fn mismatch_list<'a>(kit: Option<&'a KitFacts>, rejected: &'a [Rejected], review: &'a Result<AnchorReview, String>, work_found: Option<bool>) -> Vec<Mismatch<'a>> {
+pub fn mismatch_list<'a>(kit: Option<&'a KitFacts>, rejected: &'a [Rejected], review: &'a Result<AnchorReview, String>, work_found: Option<bool>, file: Option<&'a GivenFile>) -> Vec<Mismatch<'a>> {
     let mut out = Vec::new();
     if let Some(k) = kit {
         if !k.ok {
@@ -591,6 +703,9 @@ pub fn mismatch_list<'a>(kit: Option<&'a KitFacts>, rejected: &'a [Rejected], re
     if work_found == Some(false) {
         out.push(Mismatch::WorkAbsent);
     }
+    if let Some(f) = file.filter(|f| f.absent()) {
+        out.push(Mismatch::FileAbsent(&f.path));
+    }
     out
 }
 
@@ -605,10 +720,10 @@ mod tests {
     #[test]
     fn the_chain_not_read_is_no_mismatch_and_a_real_one_still_is() {
         let good = KitFacts { ok: true, entries: 2, files: 1, proofs: 0, kit_id: "k".into(), verdict: String::new(), subject: String::new(), invalid: Vec::new() };
-        assert!(mismatches(Some(&good), &[], &Err("NO_ENDPOINT".into()), None).is_empty(), "no node answered");
-        assert!(mismatches(Some(&good), &[], &review(&[], &["0x01"]), None).is_empty(), "a record's chain not read");
+        assert!(mismatches(Some(&good), &[], &Err("NO_ENDPOINT".into()), None, None).is_empty(), "no node answered");
+        assert!(mismatches(Some(&good), &[], &review(&[], &["0x01"]), None, None).is_empty(), "a record's chain not read");
         let bad = KitFacts { ok: false, verdict: "E_FILE".into(), subject: "files/a.txt".into(), ..good.clone() };
-        assert_eq!(mismatches(Some(&bad), &[], &Err("NO_ENDPOINT".into()), None), vec!["kit E_FILE files/a.txt".to_string()], "a damaged package, the chain not read: the damage alone");
-        assert_eq!(mismatches(Some(&good), &[], &review(&["0x02"], &["0x01"]), None), vec!["unanchored 0x02".to_string()], "unanchored stays a mismatch, not read does not");
+        assert_eq!(mismatches(Some(&bad), &[], &Err("NO_ENDPOINT".into()), None, None), vec!["kit E_FILE files/a.txt".to_string()], "a damaged package, the chain not read: the damage alone");
+        assert_eq!(mismatches(Some(&good), &[], &review(&["0x02"], &["0x01"]), None, None), vec!["unanchored 0x02".to_string()], "unanchored stays a mismatch, not read does not");
     }
 }

@@ -181,6 +181,7 @@ pub fn address_said(url: &str) -> Said {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
     Program,
+    Variable(&'static str),
     Flags(Vec<&'static str>),
     Placed { at: usize, bytes: usize },
     Endpoint { at: usize, chain: u64, bytes: usize },
@@ -195,6 +196,7 @@ impl Subject {
     pub fn spelled(&self) -> String {
         match self {
             Subject::Program => "zikaron".to_string(),
+            Subject::Variable(name) => (*name).to_string(),
             Subject::Flags(names) => names.iter().map(|n| format!("--{n}")).collect::<Vec<_>>().join(" "),
             Subject::Placed { at, bytes } => format!("#{at} ({bytes} bytes)"),
             Subject::Endpoint { at, chain, bytes } => format!("#{at} ({chain}= + {bytes} bytes)"),
@@ -288,6 +290,7 @@ pub enum Said {
     DoorNotYou,
     DoorBroken,
     NoMachine,
+    DataNotAbsolute,
     OnDesktop,
     Queued,
     SealedNoKey,
@@ -309,6 +312,7 @@ pub enum Said {
     HandoffAhead,
     HandoffNotOneLine,
     RecordsNotAll,
+    NotARecord,
     OnChain,
     ProxyCredentialsMissing,
     ProxyCredentialsRefused,
@@ -366,7 +370,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 123] = [
+    pub const ALL: [Said; 125] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -415,6 +419,7 @@ impl Said {
         Said::DoorNotYou,
         Said::DoorBroken,
         Said::NoMachine,
+        Said::DataNotAbsolute,
         Said::OnDesktop,
         Said::Queued,
         Said::SealedNoKey,
@@ -436,6 +441,7 @@ impl Said {
         Said::HandoffAhead,
         Said::HandoffNotOneLine,
         Said::RecordsNotAll,
+        Said::NotARecord,
         Said::OnChain,
         Said::ProxyCredentialsMissing,
         Said::ProxyCredentialsRefused,
@@ -542,6 +548,7 @@ impl Said {
             Said::DoorNotYou => ("桌面那一端不是本机这位用户", "The desktop at the other end is another user's"),
             Said::DoorBroken => ("桌面答到一半断了,或答的形这一版读不出", "The desktop broke off, or answered in a form this version cannot read"),
             Said::NoMachine => ("找不到本机数据所在的文件夹", "This machine's data folder cannot be found"),
+            Said::DataNotAbsolute => ("这个环境变量要写成完整的文件夹路径,这一次什么也没做", "this environment variable must be a full folder path; nothing was done"),
             Said::OnDesktop => ("此动作须在桌面上做", "This action must be done on the desktop"),
             Said::Queued => ("已在队列,待用户在桌面上发", "Queued; waiting for the user to send it from the desktop"),
             Said::SealedNoKey => ("封存数据不收 --key 或 --key-file", "sealed data does not take --key or --key-file"),
@@ -575,6 +582,7 @@ impl Said {
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
             Said::OnChain => ("链上已有这一条(别处已上链),没有再发", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
             Said::RecordsNotAll => ("不是每一条记录都成立:看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::NotARecord => ("这不是记录包或记录文件", "This is not a record kit or a record file"),
             Said::AnchorFolderSays => ("明文账本文件夹发什么、经哪本合约,由它的条目与已知部署表定,不收这一旗", "a plain ledger folder's entries and the known deployments table say what it sends and through which contract; this flag is not taken"),
             Said::HomeSettingsSay => ("这处数据的链、合约、节点与代理由设置给,不收这一旗", "this home's chain, registry, nodes and proxy come from its settings; this flag is not taken"),
             Said::SendRefused => ("什么也没发出:看 token 与 detail", "Nothing was sent: see token and detail"),

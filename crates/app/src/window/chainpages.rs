@@ -19,6 +19,13 @@ pub(super) struct CellsOut {
     pub tab: Option<usize>,
 }
 
+pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
+    match unit {
+        Some(unit) => format!("{amount} {unit}"),
+        None => amount.to_string(),
+    }
+}
+
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
         let fixed = self.own_chain_fixed();
@@ -58,6 +65,48 @@ impl Win {
             if open {
                 self.chain_sheet_open(None);
             }
+        }
+    }
+
+    pub(super) fn write_gas_words(&self, amount: &str) -> String {
+        self.gas_words(self.shell.settings.chain_id(), amount)
+    }
+
+    pub(super) fn gas_words(&self, chain: Option<u64>, amount: &str) -> String {
+        with_unit(amount, self.own_gas_unit(chain))
+    }
+
+    pub(super) fn fee_words(&self, chain: Option<u64>, wei: u128) -> String {
+        self.gas_words(chain, &eth_cap(wei))
+    }
+
+    pub(super) fn basis_fee_words(&self, wei: u128) -> String {
+        self.basis_gas_words(&eth_cap(wei))
+    }
+
+    pub(super) fn basis_gas_words(&self, amount: &str) -> String {
+        let units: Vec<Option<&str>> = self.shell.settings.ground().chains().into_iter().map(|c| self.own_gas_unit(Some(c))).collect();
+        let unit = match units.split_first() {
+            None => self.own_gas_unit(None),
+            Some((first, rest)) if rest.iter().all(|u| u == first) => *first,
+            Some(_) => None,
+        };
+        with_unit(amount, unit)
+    }
+
+    fn chain_gas_said(&self, chain: u64, payer: &crate::key::Address) -> (Mark, zikaron_ui::layer::Amount) {
+        let held = |w: u128| (if w > 0 { Mark::Ok } else { Mark::Warn }, held_amount(w, |x| self.gas_words(Some(chain), x)));
+        if Some(chain) == self.shell.settings.chain_id() {
+            return match self.chain_read() {
+                Err(f) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, f.human()))),
+                Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => held(*w),
+                _ => (Mark::Todo, no_amount(t(Key::SetNotRead))),
+            };
+        }
+        match self.shell.chain_gas.of(chain, payer) {
+            Some(crate::chainpages::Gas::Held(w)) => held(*w),
+            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why))),
+            None => (Mark::Todo, no_amount(t(Key::SetNotRead))),
         }
     }
 
@@ -116,6 +165,11 @@ impl Win {
                 if let Some(c) = f.info(ui, label, card::Show::Short(at)) {
                     copied = Some(c);
                 }
+            }
+            if let Some(payer) = self.own_gas_payer() {
+                f.key(("chain-gas", chain));
+                let (m, said) = self.chain_gas_said(chain, &payer);
+                let _ = f.info(ui, t(Key::IdGas), card::Show::MarkAmount(m, &said));
             }
             more = self.own_chain_more(ui, f, chain);
         });

@@ -200,6 +200,9 @@ pub enum Done {
     ChainChecked { cells: Vec<String>, record: zikaron_seal::ground::Chain, verdicts: crate::own::Verdicts, then: crate::action::Then },
     ChainRead { chain: u64, verdicts: crate::own::Verdicts },
     ChainsRead(Vec<(u64, crate::own::Verdicts)>),
+    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas },
+    FileDigests { path: String, turn: u64, got: Option<Result<(crate::anchorx::Source, Vec<String>), Fault>> },
+    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)> },
     Submitted {
         tx: String,
         chain: u64,

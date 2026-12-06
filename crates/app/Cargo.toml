@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 
@@ -47,6 +47,7 @@ log = "0.4"
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 smithay-client-toolkit = { version = "0.19.2", default-features = false }
 wayland-client = { version = "0.31", features = ["system"] }
+x11-dl = "2.21"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { version = "0.17", default-features = false }

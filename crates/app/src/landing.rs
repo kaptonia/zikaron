@@ -51,7 +51,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 47] = [
+pub const TABLE: [Landing; 49] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     Landing { kept: Kept::Failed, ..row(Kind::Chain, TOAST, SAID) },
@@ -74,11 +74,13 @@ pub const TABLE: [Landing; 47] = [
     row(Kind::Publish, TOAST, SAID),
     row(Kind::Fetch, TOAST, SAID),
     row(Kind::Vet, QUIET, SAID),
+    row(Kind::Fingerprint, QUIET, SAID),
     row(Kind::Peek, QUIET, SAID),
     row(Kind::Backup, TOAST, SAID),
     row(Kind::Gate, OnOk::Back(Back::Gate), OnErr::Back(Back::Gate)),
     row(Kind::ChainCheck, TOAST, SAID),
     row(Kind::ChainReads, QUIET, SAID),
+    row(Kind::ChainGas, QUIET, SAID),
     row(Kind::Gas, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Take, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Record, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),

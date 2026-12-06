@@ -40,7 +40,7 @@ differ, the answer holds.
 
 Each line: reason, exit, when.
 
-- `E_ARGS` 2: malformed arguments.
+- `E_ARGS` 2: malformed arguments; also `ZIKARON_DATA` set to a path that is not a full path (stderr `E_ARGS ZIKARON_DATA`), before any verb.
 - `E_UNREADABLE` 2: a path does not read, or a ledger is sealed local data outside a home; 1 when the sealed layer refuses a home's file or this machine's lists.
 - `E_KEY` 2: a private key not a scalar in [1, n−1]; 1 when a key gives no address.
 - `E_RANDOM` 4: no randomness.
@@ -58,6 +58,7 @@ Each line: reason, exit, when.
 - `E_TX_NOT_YET` 4: the wait ran out before inclusion (`tx`, `count`).
 - `E_TX_VOID` 1: what was sent will never be included; its nonce went to another transaction.
 - `E_KIT` 1: the kit law judged the package invalid (`state`).
+- `E_NOT_A_RECORD` 1: `kit-verify --kit` given something that is neither a record package nor a record file, such as an original (`detail` the path).
 - `E_KIT_PATH` 1: `kit-export --file` path breaks the package naming rule (`path`, `token`).
 - `E_BADGE` 1: badge encode or decode refused.
 - `E_FRAGMENT` 1: a fragment lacks anchors or basis.
@@ -119,7 +120,7 @@ Ledger verbs:
 - `chain-check`: check a chain of grants (`--hop`, repeatable); base answer, `gaps?`.
 - `badge`: encode or decode a badge; needs one of `--encode`, `--decode`; `payload` or `count`, `entries`; `state`.
 - `kit-export`: export a record package; needs `--ledger`, `--out`; `dropped`, `entries`, `files`, `kitId`, `path`, `state`, `originals?`, `leftOut?`, `companion?`.
-- `kit-verify`: verify a record package (a path, or an address through a home); needs `--kit`; `entries`, `kitId`, `records` (each `entryId`, `content`, `original`, `anchored`, `firstAt?`, `deleted?`), `taken?`, `path?`, `workFound?`, `mismatches?`.
+- `kit-verify`: verify a record package (a path, or an address through a home); needs `--kit`; `entries`, `kitId`, `records` (each `entryId`, `content`, `original`, `anchored`, `firstAt?`, `deleted?`), `taken?`, `path?`, `workFound?`, `fileFound?`, `fileDigest?`, `fileEntryId?`, `mismatches?`.
 - `grant-package`: export (`--out`) or verify (`--package`) a grant package; needs one of them; with `--out` `files`, `kitId`, `leftOut`, `originals`, `path`, `sealed`; with `--package` `check` (base answer), `package`, `gaps?`, `path?`, `taken?`.
 - `clean`: list (`planned`) or, with `--yes yes`, remove (`removed`) this machine's plain exports; needs one of `--home`, `--ledger`; `kept`, `unlisted`; rows `kind`, `path`, `link?`, `why?`.
 - `hand-over`: hand a plain ledger to another place; needs `--ledger`, `--out`; `entries`, `handoff`, `path`.
@@ -237,6 +238,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `content`, `original`, `anchored`, `firstAt`, `deleted`: a record's content, original match, anchoring, first anchor time, deleting entry.
 - `originals`, `leftOut`, `companion`: originals taken into a package, places not taken, the package for 0.1.x written beside it.
 - `workFound`, `mismatches`: whether the work given was found, and what did not match.
+- `fileFound`, `fileDigest`, `fileEntryId`: `kit-verify --file`: whether the file given matches a record, its fingerprint computed as when signed, the matching record; `mismatches` holds `file absent` when it does not.
 - `handoff`: a handoff's id.
 - `taken`: originals taken out.
 - `closing`, `continuing`: `migrate`'s closing succession and continuing genesis.
@@ -301,7 +303,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--entry`: an entry id, repeatable for `kit-export`.
 - `--path`: a file `show` reads.
 - `--out`: the file or folder written (`mirror-export`: the folder the mirror goes into).
-- `--file`: `history` a file recorded (repeatable on a home); `kit-export` `<path in kit>=<path on disk>`, repeatable; `vault-backup-peek`, `ledger-fetch` a machine backup; `held-import` a grant package.
+- `--file`: `history` a file recorded (repeatable on a home); `kit-export` `<path in kit>=<path on disk>`, repeatable; `vault-backup-peek`, `ledger-fetch` a machine backup; `held-import` a grant package; `kit-verify` (through a home) a file, folder or Git repository to find in the package.
 - `--dir`: a folder (`history` recorded, `key-export` and `vault-backup` written into, `adopt`, `home-change`, `home-move`, `repo-add`, `held-import`, `held-upstream`, `book-read`, `diligence`).
 - `--repo`: `history` a git repository.
 - `--for-app`, `--for-identity`, `--for-ref`, `--for-seat`: `history`'s four "For" cells.
@@ -352,6 +354,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `ZKA_TIMEOUT_SECS`: one node exchange's deadline, seconds (default 30; 0 none).
 - `ZKA_TIMEOUT_MS`: the same in milliseconds; overrides the seconds.
 - `ZKA_MAX_ANSWER_BYTES`: largest node answer (default 67108864; 0 none).
+- `ZIKARON_DATA`: a full folder path holding this machine's data (pointer and machine folder); unset or empty, the platform's default; any other path `E_ARGS` 2.
 - `ZIKARON_TRACE`: a file to append trace marks to.
 - `ZIKARON_CLI_PASS`: a program key (`zkp_` + 64 hex digits), read only when a sealed home is opened.
 - `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`: followed under `--proxy system`; a home's road uses the machine's proxy setting.
@@ -389,8 +392,8 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; others `-32601`; malformed `-32600`, not JSON `-32700`; unknown tool `-32602`.
 - Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`.
 - Each call runs the verb as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
-- Tools: every verb but `mcp`, `keygen` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home`.
+- Tools: every verb but `mcp`, `keygen` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home` (so `kit-verify` takes `file`).
 - `home`: with the credential a ledger verb gets `--ledger <home>/ledger` and a local verb `--data <this machine's folder> --ledger <home>/ledger`; else `--home <home>`; on the key road a plain folder with `--key-file`.
 - No tool takes a private key; a secret is a file path; a path parameter is an absolute path on this machine.
 - Cancelling stops a read; a write runs to its end and is answered.
-- Configuration from "Connect an AI app": `{"mcpServers":{"zikaron":{"args":["mcp"],"command":"<full path of zikaron>"}}}`, with `env` `ZIKARON_CLI_PASS` while the credential is on.
+- Configuration from "Connect an AI app": `{"mcpServers":{"zikaron":{"args":["mcp"],"command":"<full path of zikaron>"}}}`, with `env` `ZIKARON_CLI_PASS` while the credential is on and `ZIKARON_DATA` when the window was started with it.
