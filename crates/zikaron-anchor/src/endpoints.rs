@@ -218,7 +218,20 @@ pub fn grace_after(first: std::time::Duration) -> std::time::Duration {
     GRACE_SET.with(std::cell::Cell::get).unwrap_or_else(|| (first * 2).max(GRACE_LEAST))
 }
 
-pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
+pub enum Where<T, H> {
+    Away(T),
+    Here(H),
+}
+
+pub fn until_enough<T, R>(items: Vec<T>, work: impl Fn(T) -> R + Send + Sync + 'static, lost: impl Fn() -> R, enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+{
+    until_enough_here(items.into_iter().map(Where::Away).collect(), work, |h: std::convert::Infallible| match h {}, lost, enough, answered)
+}
+
+pub fn until_enough_here<T, H, R>(items: Vec<Where<T, H>>, work: impl Fn(T) -> R + Send + Sync + 'static, mut here: impl FnMut(H) -> R, lost: impl Fn() -> R, mut enough: impl FnMut(&[Option<R>]) -> bool, answered: impl Fn(&R) -> bool) -> Vec<Option<R>>
 where
     T: Send + 'static,
     R: Send + 'static,
@@ -227,7 +240,10 @@ where
     let n = items.len();
     let mut slots: Vec<Option<R>> = (0..n).map(|_| None).collect();
     if n == 1 {
-        slots[0] = items.into_iter().next().map(work);
+        slots[0] = items.into_iter().next().map(|item| match item {
+            Where::Away(t) => work(t),
+            Where::Here(h) => here(h),
+        });
         return slots;
     }
     if n == 0 {
@@ -240,10 +256,18 @@ where
     let work = Arc::new(work);
     let action = crate::action::current().map(|a| a.worker());
     let (tx, rx) = mpsc::channel::<(usize, Option<R>)>();
-    let mut here: Vec<Arc<Mutex<Option<T>>>> = Vec::new();
-    let mut here_at: Vec<usize> = Vec::new();
+    let mut failed: Vec<Arc<Mutex<Option<T>>>> = Vec::new();
+    let mut failed_at: Vec<usize> = Vec::new();
+    let mut locals: Vec<(usize, H)> = Vec::new();
     let mut started = 0usize;
-    for (i, t) in items.into_iter().enumerate() {
+    for (i, item) in items.into_iter().enumerate() {
+        let t = match item {
+            Where::Away(t) => t,
+            Where::Here(h) => {
+                locals.push((i, h));
+                continue;
+            }
+        };
         let slot = Arc::new(Mutex::new(Some(t)));
         let (work, action, marks, tx, taken) = (work.clone(), action.clone(), marks.clone(), tx.clone(), slot.clone());
         let thread = std::thread::Builder::new().name(format!("zikaron-ask-{i}")).spawn(move || {
@@ -254,8 +278,8 @@ where
         match thread {
             Ok(_) => started += 1,
             Err(_) => {
-                here.push(slot);
-                here_at.push(i);
+                failed.push(slot);
+                failed_at.push(i);
             }
         }
     }
@@ -264,7 +288,15 @@ where
         mark.store(true, std::sync::atomic::Ordering::SeqCst);
         slots
     };
-    for (slot, i) in here.into_iter().zip(here_at) {
+    let asked_here = !locals.is_empty();
+    for (i, h) in locals {
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| under(marks.clone(), || here(h))));
+        slots[i] = Some(got.unwrap_or_else(|_| lost()));
+    }
+    if asked_here && enough(&slots) {
+        return stop(slots);
+    }
+    for (slot, i) in failed.into_iter().zip(failed_at) {
         let item = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| under(marks.clone(), || item.map(|t| work(t)))));
         slots[i] = Some(got.ok().flatten().unwrap_or_else(&lost));

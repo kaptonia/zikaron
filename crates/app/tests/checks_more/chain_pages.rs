@@ -218,3 +218,148 @@ fn a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on() {
         assert!(!texts.iter().any(|x| x.contains("ETH")), "writing {write}, earlier {earlier}: an upgrade summed over chains of two coins names none: {texts:?}");
     }
 }
+
+fn gas_author(tag: &str) -> (app::shell::Shell, app::key::Address) {
+    use zikaron_seal::ground::{Chain, Standing};
+    let (mut s, _) = r39_author(tag);
+    super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
+    s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
+    s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
+    let who = s.anchor.expect("a signing key");
+    s.chain_gas.landed(who, 10, app::chainpages::Gas::Held(5));
+    s.chain_gas.landed(who, 777_777, app::chainpages::Gas::Held(9));
+    (s, who)
+}
+
+fn fee_paid_on(chain: u64) -> app::task::Done {
+    app::task::Done::RerootFee(app::action::FeeReading { chain, to: app::key::Address([0x44; 20]), has: 1, need: 1, give: 1, office_has: 1, cost: 1, sent: Some(format!("0x{}", "ab".repeat(32))) })
+}
+
+fn finished(s: &app::shell::Shell, kind: app::task::Kind) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !s.tasks.finished_in_flight(kind) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_transaction_landed_on_a_chain_voids_that_chains_gas_reading_and_no_other() {
+    if super::alone_in(module_path!(), "a_transaction_landed_on_a_chain_voids_that_chains_gas_reading_and_no_other") {
+        return;
+    }
+    let (mut s, who) = gas_author("void");
+    assert_eq!(s.tasks.spawn(app::task::Kind::RerootFee, || Ok(fee_paid_on(10))), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::RerootFee);
+    let _ = s.drain();
+    assert_eq!(s.chain_gas.of(10, &who), None, "the chain the fee was paid on has no reading");
+    assert_eq!(s.chain_gas.of(777_777, &who), Some(&app::chainpages::Gas::Held(9)), "another chain keeps its reading");
+}
+
+#[test]
+fn the_window_reads_gas_again_once_a_transaction_lands_on_another_chain() {
+    if super::alone_in(module_path!(), "the_window_reads_gas_again_once_a_transaction_lands_on_another_chain") {
+        return;
+    }
+    let (mut s, _) = gas_author("reread");
+    assert_eq!(s.tasks.spawn(app::task::Kind::RerootFee, || Ok(fee_paid_on(10))), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::RerootFee);
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let (s, _) = app::window::probe_frames(&ctx, s, app::nav::Place::Settings(app::nav::Section::Network), None, 1180.0, 1600.0, 3);
+    assert_eq!(s.tasks.starts(app::task::Kind::ChainGas), 1, "one read of each chain's gas, started on the landing");
+}
+
+#[test]
+fn the_balances_a_key_change_reads_after_it_lands_are_that_keys_gas_readings() {
+    if super::alone_in(module_path!(), "the_balances_a_key_change_reads_after_it_lands_are_that_keys_gas_readings") {
+        return;
+    }
+    let (mut s, who) = gas_author("fresh");
+    let rotation = |fresh: Vec<(u64, u128)>, went_on: Option<u64>, fund: app::key::Address| app::task::Done::Rotation { chains: Vec::new(), said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh, withdrawn: false, went_on, fund: Some(fund) };
+    let done = rotation(vec![(10, 42), (777_777, 43)], Some(10), who);
+    assert_eq!(s.tasks.spawn(app::task::Kind::Rotate, move || Ok(done)), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::Rotate);
+    let _ = s.drain();
+    assert_eq!(s.chain_gas.of(10, &who), Some(&app::chainpages::Gas::Held(42)), "read after the landing, for the key that pays");
+    assert_eq!(s.chain_gas.of(777_777, &who), Some(&app::chainpages::Gas::Held(43)));
+    let other = rotation(vec![(777_777, 1)], None, app::key::Address([0x77; 20]));
+    assert_eq!(s.tasks.spawn(app::task::Kind::Rotate, move || Ok(other)), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::Rotate);
+    let _ = s.drain();
+    assert_eq!(s.chain_gas.of(777_777, &who), Some(&app::chainpages::Gas::Held(43)), "another key's balances are not this key's gas");
+}
+
+#[test]
+fn a_gas_read_begun_before_a_chain_was_voided_does_not_write_that_chain_back() {
+    let who = app::key::Address([0x99; 20]);
+    let mut g = app::chainpages::GasReads::default();
+    let before = g.begin();
+    g.void(10);
+    g.landed_in(who, 10, app::chainpages::Gas::Held(1), before);
+    g.landed_in(who, 777_777, app::chainpages::Gas::Held(2), before);
+    assert_eq!(g.of(10, &who), None, "begun before the void: not written back");
+    assert_eq!(g.of(777_777, &who), Some(&app::chainpages::Gas::Held(2)), "another chain's cell from the same read lands");
+    assert!(g.owed_since(before, None), "that read owes another");
+    assert!(!g.owed_since(before, Some(10)), "a void of the writing chain owes no gas read");
+    let after = g.begin();
+    assert!(!g.owed_since(after, None), "a read begun after the void owes none");
+    g.landed_in(who, 10, app::chainpages::Gas::Held(3), after);
+    assert_eq!(g.of(10, &who), Some(&app::chainpages::Gas::Held(3)), "begun after the void: lands");
+    g.clear();
+    assert_eq!(g.begin(), after + 1, "the turns keep counting across a clear");
+}
+
+#[test]
+fn the_writing_chain_is_read_again_once_a_withdrawal_notice_lands_on_it() {
+    if super::alone_in(module_path!(), "the_writing_chain_is_read_again_once_a_withdrawal_notice_lands_on_it") {
+        return;
+    }
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let mut started = Vec::new();
+    for chain in [11_155_111u64, 10] {
+        let (mut s, _) = gas_author(&format!("withdrew-{chain}"));
+        s.endpoints = vec![app::chainx::Endpoint::at(11_155_111, "http://127.0.0.1:1")];
+        let done = app::task::Done::Withdrew {
+            root: None,
+            entry: format!("0x{}", "aa".repeat(32)),
+            grant: format!("0x{}", "bb".repeat(32)),
+            chain,
+            noticed: zikaron_send::withdraw::Noticed { fell: zikaron_send::one::Fell { tx: format!("0x{}", "cc".repeat(32)), block: 9, status: 1, gas_used: Some(21_000) }, back: zikaron_send::withdraw::Back::Counted },
+        };
+        assert_eq!(s.tasks.spawn(app::task::Kind::Gate, move || Ok(done)), app::task::Spawned::Started);
+        finished(&s, app::task::Kind::Gate);
+        let (s, _) = app::window::probe_frames(&ctx, s, app::nav::Place::Settings(app::nav::Section::Network), None, 1180.0, 1600.0, 3);
+        started.push((s.tasks.starts(app::task::Kind::Chain), s.tasks.starts(app::task::Kind::ChainGas)));
+    }
+    assert_eq!(started, vec![(1, 0), (0, 1)], "landed on the writing chain: its reading again; on another chain: each chain's gas");
+}
+
+#[test]
+fn installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_opens_nothing() {
+    if super::alone_in(module_path!(), "installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_opens_nothing") {
+        return;
+    }
+    use app::lang::{fill1, t, Key};
+    let (mut s, at) = r39_author("open-changed");
+    for (form, swap) in [("changed", true), ("gone", false)] {
+        let dir = at.join(format!("update-{form}"));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("p.dmg");
+        std::fs::write(&path, b"package").expect("package");
+        let digest = app::update::digest_of_file(&path).expect("digest");
+        if swap {
+            std::fs::write(&path, b"packagf").expect("changed");
+        } else {
+            std::fs::remove_file(&path).expect("gone");
+        }
+        s.update.phase = app::update::Phase::Ready(app::update::Ready { version: (0, 2, 3), path: path.clone(), digest, block: 12 });
+        let ctx = zikaron_ui::egui::Context::default();
+        let _ = zikaron_ui::skin::dress(&ctx);
+        let (back, said) = app::window::probe_update_open(&ctx, s, 900.0, 700.0);
+        s = back;
+        assert_eq!(said, Some((fill1(Key::UpdateSumsFailed, "0.2.3"), t(Key::UpdateDeletedSmall).to_string())), "{form}: the press is answered by name");
+        assert!(!path.exists(), "{form}: no package is left to open");
+        assert_eq!(s.update.phase, app::update::Phase::Unknown, "{form}: the row asks for a check again");
+    }
+}

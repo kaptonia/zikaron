@@ -49,6 +49,8 @@ pub enum Kind {
     Look,
     Regain,
     Keep,
+    UpdateCheck,
+    UpdateFetch,
 }
 
 impl Kind {
@@ -92,7 +94,9 @@ impl Kind {
             | Kind::FaceBooks
             | Kind::Behind
             | Kind::Look
-            | Kind::Regain => false,
+            | Kind::Regain
+            | Kind::UpdateCheck
+            | Kind::UpdateFetch => false,
         }
     }
 
@@ -136,13 +140,15 @@ impl Kind {
             | Kind::FaceBooks
             | Kind::Behind
             | Kind::Look
-            | Kind::Regain => false,
+            | Kind::Regain
+            | Kind::UpdateCheck
+            | Kind::UpdateFetch => false,
         }
     }
 
     pub fn keeps_reads(self) -> bool {
         match self {
-            Kind::Check => false,
+            Kind::Check | Kind::UpdateCheck | Kind::UpdateFetch => false,
             Kind::SelfCheck
             | Kind::Archive
             | Kind::Chain
@@ -194,7 +200,7 @@ impl Kind {
         }
     }
 
-    pub const ALL: [Kind; 49] = [
+    pub const ALL: [Kind; 51] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -244,6 +250,8 @@ impl Kind {
         Kind::Look,
         Kind::Regain,
         Kind::Keep,
+        Kind::UpdateCheck,
+        Kind::UpdateFetch,
     ];
 
     pub fn reads_nodes(self) -> bool {
@@ -272,7 +280,7 @@ impl Kind {
             | Kind::FaceJoined
             | Kind::FaceBooks
             | Kind::Look => true,
-            Kind::Regain | Kind::Keep => false,
+            Kind::Regain | Kind::Keep | Kind::UpdateCheck | Kind::UpdateFetch => false,
             Kind::SelfCheck | Kind::Anchor | Kind::Kit | Kind::Book | Kind::Diligence | Kind::Verify | Kind::Delivery | Kind::Badge | Kind::Check | Kind::Keystore | Kind::Vault | Kind::Publish | Kind::Fetch | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Extract | Kind::ChainTime | Kind::Rotate | Kind::RerootFee | Kind::CleanList | Kind::Clean | Kind::Behind => false,
         }
     }
@@ -328,6 +336,8 @@ impl Kind {
             Kind::Look => "look",
             Kind::Regain => "regain",
             Kind::Keep => "keep",
+            Kind::UpdateCheck => "update-check",
+            Kind::UpdateFetch => "update-fetch",
         }
     }
 }

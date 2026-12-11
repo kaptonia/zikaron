@@ -146,6 +146,7 @@ fn an_estimate_is_refused_by_the_one_table_and_a_broadcast_goes_once() {
             "eth_getBlockByNumber" => Reply::Say(200, "{\"id\":{id},\"result\":{\"baseFeePerGas\":\"0x1\"}}".into()),
             "eth_feeHistory" => Reply::Say(200, "{\"id\":{id},\"result\":{\"reward\":[[\"0x1\"]]}}".into()),
             "eth_estimateGas" => reply(),
+            "eth_getCode" => Reply::Say(200, "{\"id\":{id},\"result\":\"0x\"}".into()),
             "eth_getTransactionCount" => Reply::Say(200, "{\"id\":{id},\"result\":\"0x0\"}".into()),
             _ => Reply::Drop,
         });
@@ -201,12 +202,12 @@ fn a_receipt_wait_is_one_deadline_over_every_question() {
     let mut a = Http::new(&silent).expect("endpoint").with_limits(rpc::Limits { deadline: Duration::from_secs(8), max_answer: 0 });
     let mut b = Http::new(&other).expect("endpoint").with_limits(rpc::Limits { deadline: Duration::from_secs(8), max_answer: 0 });
     let began = Instant::now();
-    let got = send::confirm_each(&mut [&mut a, &mut b], &[1u8; 32], Duration::from_millis(500), &[]);
+    let got = send::confirm_each(&mut [&mut a, &mut b], &[1u8; 32], Duration::from_millis(500), &[Duration::from_millis(50)]);
     let took = began.elapsed();
     assert!(took < Duration::from_millis(500) + Duration::from_millis(1500), "took {took:?}");
-    assert!(matches!(got, send::Confirm::Unreachable(_)), "{got:?}");
-    assert_eq!(held.load(Ordering::SeqCst), 1);
-    assert!(asked.lock().expect("asked").is_empty(), "the wait was spent on the first node: the second is not asked");
+    assert!(matches!(got, send::Confirm::NotYet), "the first node silent, the second said not yet: {got:?}");
+    assert!(held.load(Ordering::SeqCst) >= 1);
+    assert!(!asked.lock().expect("asked").is_empty(), "the second node is asked while the first is silent");
 }
 
 #[test]

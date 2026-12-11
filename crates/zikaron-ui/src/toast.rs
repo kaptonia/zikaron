@@ -31,6 +31,7 @@ struct Slip {
     open: bool,
     keys: Vec<(String, Act)>,
     said: f64,
+    stays: bool,
 }
 
 pub const LIFE_NOTE: f64 = 3.2;
@@ -44,6 +45,9 @@ const LEAVE_TO: f32 = 0.85;
 
 impl Slip {
     fn life(&self) -> f64 {
+        if self.stays {
+            return f64::INFINITY;
+        }
         match self.tone {
             Tone::Note => LIFE_NOTE,
             Tone::Bad | Tone::Alert => LIFE_BAD,
@@ -89,7 +93,15 @@ impl Toasts {
     }
 
     pub fn say_keys(&mut self, text: impl Into<String>, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>) {
-        let text = text.into();
+        self.say_slip(text.into(), next, raw, tone, now, keys, false);
+    }
+
+    pub fn say_staying(&mut self, text: impl Into<String>, tone: Tone, now: f64, keys: Vec<(String, Act)>) {
+        self.say_slip(text.into(), "", "", tone, now, keys, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn say_slip(&mut self, text: String, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>, stays: bool) {
         if let Some(cur) = self.cur.as_mut() {
             if cur.text == text {
                 cur.born = now;
@@ -99,18 +111,20 @@ impl Toasts {
             if cur.said == now {
                 if !self.queued.iter().any(|q| q.text == text) {
                     self.minted += 1;
-                    self.queued.push_back(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: now, entered: now, bumped: f64::NEG_INFINITY, open: false, keys, said: now });
+                    self.queued.push_back(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: now, entered: now, bumped: f64::NEG_INFINITY, open: false, keys, said: now, stays });
                 }
                 return;
             }
         }
-        self.queued.clear();
-        if let Some(old) = self.cur.take() {
-            self.leaving.push((old, now));
+        self.queued.retain(|q| q.stays);
+        match self.cur.take() {
+            Some(old) if old.stays && !stays => self.queued.push_front(old),
+            Some(old) => self.leaving.push((old, now)),
+            None => {}
         }
         let enter = self.leaving.iter().map(|(_, at)| at + OUT as f64).fold(now, f64::max);
         self.minted += 1;
-        self.cur = Some(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: enter, entered: enter, bumped: f64::NEG_INFINITY, open: false, keys, said: now });
+        self.cur = Some(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: enter, entered: enter, bumped: f64::NEG_INFINITY, open: false, keys, said: now, stays });
     }
 
     fn next_in(&mut self, now: f64) {
@@ -142,6 +156,10 @@ impl Toasts {
         self.cur.as_ref().map(|s| s.keys.clone()).unwrap_or_default()
     }
 
+    pub fn showing_stays(&self) -> bool {
+        self.cur.as_ref().is_some_and(|s| s.stays)
+    }
+
     pub fn showing_tone(&self) -> Option<Tone> {
         self.cur.as_ref().map(|s| s.tone)
     }
@@ -157,7 +175,7 @@ impl Toasts {
             }
         }
         self.leaving.retain(|(_, at)| now - at < OUT as f64);
-        if let Some(cur) = &self.cur {
+        if let Some(cur) = self.cur.as_ref().filter(|c| !c.stays) {
             if !cur.open {
                 let left_s = cur.life() - (now - cur.born);
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left_s.max(0.02)));
@@ -259,7 +277,7 @@ fn paint_slip(ctx: &egui::Context, s: &Slip, center_x: f32, screen: Rect, labels
     if !s.raw.is_empty() {
         keys.push((if s.open { labels[1].clone() } else { labels[0].clone() }, 200));
     }
-    if bad || s.tone == Tone::Alert {
+    if bad || s.tone == Tone::Alert || s.stays {
         keys.push((labels[2].clone(), 201));
     }
     let key_font = crate::button::key_font();

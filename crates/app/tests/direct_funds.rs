@@ -45,6 +45,7 @@ fn node(balance: Option<String>) -> (String, Arc<Mutex<Vec<String>>>) {
                         "eth_getBlockByNumber" => ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}"),
                         "eth_feeHistory" => ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}"),
                         "eth_estimateGas" => ok("\"0x5208\""),
+                        "eth_getCode" => ok("\"0x\""),
                         "eth_getLogs" => ok("[]"),
                         "eth_getTransactionCount" => ok("\"0x0\""),
                         "eth_getBalance" => match &balance {

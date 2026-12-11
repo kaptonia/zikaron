@@ -185,6 +185,10 @@ impl Reason {
     ];
 }
 
+pub fn down_names() -> &'static [&'static str] {
+    &[]
+}
+
 pub fn desk_names() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for (_, name, _) in zikaron_glue::door::DESK {

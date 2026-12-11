@@ -666,7 +666,7 @@ pub(crate) fn anchor(a: &Args) -> Answer {
         match zikaron_send::batch::on_chain(&urls, chain_id, &reg, zikaron_anchor::revoke::Sites::table(chain_id), &from, &hashes, zikaron_anchor::deploy::start_of(chain_id, &reg), &[]) {
             Ok(l) => latest = l,
             Err(t) => match &t.why {
-                zikaron_send::Why::OnChain { names, tx, block } => return on_chain(names, tx, *block),
+                zikaron_send::Why::OnChain { names, tx, block, .. } => return on_chain(names, tx, *block),
                 _ => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&crate::sealedsend::said(&t.why)))]),
             },
         }
@@ -2125,7 +2125,7 @@ pub(crate) fn contract(_a: &Args) -> Answer {
         .iter()
         .map(|e| Value::Obj(vec![m(Contract::Code, Value::Int(e.code() as u64)), m(Contract::Name, s(e.name()))]))
         .collect();
-    let reasons = Reason::ALL.iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).map(s).collect();
+    let reasons = Reason::ALL.iter().map(|r| r.as_str()).chain(crate::codes_own::desk_names()).chain(crate::codes_own::down_names().iter().copied()).map(s).collect();
     let stands = args::STANDS_FOR
         .iter()
         .map(|(flag, of)| Value::Obj(vec![m(Contract::Flag, s(flag)), m(Contract::For, s(of))]))

@@ -109,6 +109,7 @@ pub(super) fn chain(method: &str, body: &str, balance: &str) -> Reply {
         "eth_getBlockByNumber" => "{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into(),
         "eth_feeHistory" => "{\"oldestBlock\":\"0x3e\",\"gasUsedRatio\":[0.5,0.25,0.125],\"reward\":[[\"0x5f5e100\"],[\"0x5f5e100\"],[\"0x5f5e100\"]]}".into(),
         "eth_estimateGas" => "\"0xc350\"".into(),
+        "eth_getCode" if first_param(body).eq_ignore_ascii_case("0x420000000000000000000000000000000000000f") => "\"0x\"".into(),
         "eth_getBalance" => balance.into(),
         "eth_getLogs" => "[]".into(),
         "eth_getTransactionCount" => "\"0x5\"".into(),

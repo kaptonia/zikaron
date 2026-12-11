@@ -38,8 +38,15 @@ impl Win {
         }
         self.paths_landed(ctx, &landed);
         let then = |w: Then| landed.iter().any(|o| o.result.is_ok() && landing::of(o.kind).then == w);
-        if landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) && self.gas_readable() {
+        let write = self.shell.settings.chain_id();
+        let paid: Vec<u64> = landed.iter().filter_map(|o| o.result.as_ref().ok().and_then(landing::paid_on)).collect();
+        if (landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) || paid.iter().any(|c| Some(*c) == write)) && self.gas_readable() {
             self.auto(Action::ReadChain, now);
+        }
+        let unread = |c: &u64| Some(*c) != write && self.shell.anchor.is_some_and(|a| self.shell.chain_gas.of(*c, &a).is_none());
+        let owed = landed.iter().any(|o| !o.stale && matches!(&o.result, Ok(Done::ChainsGas { turn, .. }) if self.shell.chain_gas.owed_since(*turn, write)));
+        if (paid.iter().any(unread) || owed) && self.shell.anchor.is_some() {
+            self.auto(Action::ReadChainGas, now);
         }
         let changing = matches!(crate::action::rotation_stage(&self.shell), Some(crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. } | crate::rotatex::Stage::Unread { written: true, .. }));
         if changing && landed.iter().any(|o| matches!(o.result, Ok(Done::Anchored { .. }))) {
@@ -121,7 +128,7 @@ impl Win {
                 Ok(Done::Cleaned { done: false, .. }) => continue,
                 Ok(Done::Cleaned { plan, .. }) => (crate::lang::filln(Key::SaidCleaned, &[&plan.remove.len().to_string(), &plan.keep.len().to_string()]), Tone::Note),
                 Ok(Done::GatePassed { .. }) | Ok(Done::Issued { .. }) | Ok(Done::Withdrew { .. }) | Ok(Done::FaceCleared { .. }) => continue,
-                Ok(Done::Vetted(_)) | Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) => continue,
+                Ok(Done::Vetted(_)) | Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) | Ok(Done::Updated(_)) => continue,
                 Ok(Done::Rotation { .. }) | Ok(Done::RotateVetted { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
                 Ok(Done::ChainTime(_)) => continue,
                 Ok(Done::Persona(..)) | Ok(Done::FaceBooks(_)) | Ok(Done::RerootFee(_)) | Ok(Done::FaceJoined(_)) | Ok(Done::Behind { .. }) => continue,

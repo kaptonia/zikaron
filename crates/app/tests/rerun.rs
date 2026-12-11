@@ -80,6 +80,7 @@ fn node() -> Node {
                     "eth_getBlockByNumber" => Ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into()),
                     "eth_feeHistory" => Ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".into()),
                     "eth_estimateGas" => Ok("\"0x7530\"".into()),
+                    "eth_getCode" => Ok("\"0x\"".into()),
                     "eth_getBalance" => Ok("\"0xde0b6b3a7640000\"".into()),
                     "eth_getLogs" => Ok("[]".into()),
                     "eth_getTransactionCount" => {

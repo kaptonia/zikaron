@@ -180,6 +180,12 @@ pub enum Action {
     SetCliPath { on: bool },
     SetCliAnchor { to: crate::machine::CliAnchor },
     SetCliDesktop { on: bool },
+    CheckUpdate,
+    FetchUpdate,
+    CancelUpdate,
+    OpenUpdate,
+    SetUpdateCheck { on: bool },
+    SetUpdateFetch { on: bool },
     SetCliAlone { lasts: crate::machine::Lasts, pin: crate::secret::Secret },
     CliAloneOff,
     SendAsked { count: usize },
@@ -327,6 +333,8 @@ impl Action {
             | Action::DeleteIdentity { .. }
             | Action::BackupKey { .. }
             | Action::SetCliDesktop { .. }
+            | Action::SetUpdateCheck { .. }
+            | Action::SetUpdateFetch { .. }
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::AddRest { .. }
@@ -344,6 +352,7 @@ impl Action {
             | Action::CliPassAdd { .. }
             | Action::CliPassDrop { .. } => true,
             Action::RevealWords { .. } => false,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate => false,
             Action::Rotate { step: RotateStep::Look | RotateStep::Vet { .. } | RotateStep::SweepTo { .. } } | Action::UpgradeCost => false,
             Action::NameIdentity { .. } => false,
             Action::Show(_)
@@ -570,6 +579,7 @@ impl Action {
             Action::ListHeld => Feature::D6,
             Action::SetReviewEvery { .. } => Feature::D7,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H6,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => Feature::H1,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H6,
             Action::SetAppearance { .. } => Feature::H0,
             Action::ExportBadge { .. } | Action::CopyGrantCode { .. } => Feature::D9,
@@ -713,6 +723,7 @@ impl Action {
             Action::ReadCliPath => None,
             Action::SetCliPath { .. } => None,
             Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => None,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => None,
             Action::SendAsked { .. } => None,
             Action::ExportBadge { .. } => Some(Exit::Badge),
             Action::CopyGrantCode { .. } => None,
@@ -984,6 +995,7 @@ pub enum Applied {
     ProxySet(String),
     CliAnchorSet(crate::machine::CliAnchor),
     CliDesktopSet(bool),
+    Update(crate::update::Did),
     CliAloneSet(Option<Option<u64>>),
     CliPathRead(zikaron_os::cli_path::State),
     SendAsked { count: usize },
@@ -1364,6 +1376,85 @@ pub fn gas_landed(shell: &mut Shell, got: Result<Done, crate::fault::Fault>) -> 
             shell.trouble(f)
         }
     }
+}
+
+fn update_dir() -> Result<std::path::PathBuf, crate::fault::Fault> {
+    Ok(crate::update::dir_in(&crate::home::machine_dir()?))
+}
+
+fn update_check(shell: &mut Shell) -> Applied {
+    if !crate::update::may_go(shell.update.auto) {
+        return Applied::Update(crate::update::Did::Nothing);
+    }
+    if shell.tasks.in_flight(Kind::UpdateFetch) {
+        return Applied::Refused(Kind::UpdateCheck);
+    }
+    let dir = match update_dir() {
+        Ok(d) => d,
+        Err(f) => return shell.trouble(f),
+    };
+    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.stop.clone());
+    match shell.tasks.spawn(Kind::UpdateCheck, move || {
+        let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
+        let at = crate::when::wall_secs();
+        crate::update::note_checked(&dir, at);
+        Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
+    }) {
+        Spawned::Started => {
+            if !matches!(shell.update.phase, crate::update::Phase::Ready(_)) {
+                shell.update.phase = crate::update::Phase::Checking;
+            }
+            Applied::Started(Kind::UpdateCheck)
+        }
+        Spawned::InFlight => Applied::Refused(Kind::UpdateCheck),
+    }
+}
+
+pub fn update_fetch_of(shell: &mut Shell, release: crate::update::Release) -> Applied {
+    if !crate::update::may_go(shell.update.auto) {
+        return Applied::Update(crate::update::Did::Nothing);
+    }
+    let dir = match update_dir() {
+        Ok(d) => d,
+        Err(f) => return shell.trouble(f),
+    };
+    shell.update.stop.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (src, stop, rel) = (crate::update::source(), shell.update.stop.clone(), release.clone());
+    match shell.tasks.spawn(Kind::UpdateFetch, move || {
+        let count = |done: u64, total: u64| crate::task::count(Kind::UpdateFetch, done >> 10, total >> 10);
+        let stage = |at: u8| crate::task::stage_at(Kind::UpdateFetch, at);
+        let got = crate::update::fetch(&src, &rel, &dir, &stop, &count, &stage);
+        Ok(Done::Updated(Box::new(crate::update::Landed::Fetched { release: rel, got })))
+    }) {
+        Spawned::Started => {
+            shell.update.phase = crate::update::Phase::Fetching(release);
+            Applied::Started(Kind::UpdateFetch)
+        }
+        Spawned::InFlight => Applied::Refused(Kind::UpdateFetch),
+    }
+}
+
+fn update_fetch(shell: &mut Shell) -> Applied {
+    match shell.update.release().cloned() {
+        Some(r) if !matches!(shell.update.phase, crate::update::Phase::Fetching(_)) => update_fetch_of(shell, r),
+        _ => Applied::Update(crate::update::Did::Nothing),
+    }
+}
+
+fn update_open(shell: &mut Shell) -> Applied {
+    let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
+    let did = crate::update::open_checked(&r, &crate::update::opener());
+    match &did {
+        crate::update::Did::Unmatched(_) => {
+            if let Some(dir) = r.path.parent() {
+                crate::update::clear(dir);
+            }
+            shell.update.phase = crate::update::Phase::Unknown;
+        }
+        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(r.path.display().to_string())),
+        _ => {}
+    }
+    Applied::Update(did)
 }
 
 pub fn behind(shell: &mut Shell, kind: Kind, work: impl FnOnce() -> Result<Done, crate::fault::Fault> + Send + 'static) -> Spawned {
@@ -2154,6 +2245,27 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Err(f) => shell.trouble(f),
             }
         }
+        Action::CheckUpdate => update_check(shell),
+        Action::FetchUpdate => update_fetch(shell),
+        Action::CancelUpdate => {
+            shell.update.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            Applied::Update(crate::update::Did::Cancelled)
+        }
+        Action::OpenUpdate => update_open(shell),
+        Action::SetUpdateCheck { on } => match crate::machine::update(|m| m.update_check = on) {
+            Ok(m) => {
+                shell.machine = m;
+                Applied::Update(crate::update::Did::CheckSet(on))
+            }
+            Err(f) => shell.trouble(f),
+        },
+        Action::SetUpdateFetch { on } => match crate::machine::update(|m| m.update_fetch = on) {
+            Ok(m) => {
+                shell.machine = m;
+                Applied::Update(crate::update::Did::FetchSet(on))
+            }
+            Err(f) => shell.trouble(f),
+        },
         Action::SetCliAlone { lasts, .. } => match cli_alone_on(shell, lasts) {
             Ok(expires) => Applied::CliAloneSet(Some(expires)),
             Err(f) => shell.trouble(f),
@@ -2223,7 +2335,8 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             };
             let write = shell.settings.chain_id();
             let chains: Vec<(u64, Vec<String>)> = shell.settings.chains.iter().filter(|c| Some(c.chain_id) != write).map(|c| (c.chain_id, chain::check_nodes(shell, c))).collect();
-            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who))) {
+            let turn = shell.chain_gas.begin();
+            match shell.tasks.spawn(Kind::ChainGas, move || Ok(crate::chainpages::read_gas(chains, who, turn))) {
                 Spawned::Started => Applied::Started(Kind::ChainGas),
                 Spawned::InFlight => Applied::Refused(Kind::ChainGas),
             }
@@ -2324,7 +2437,7 @@ mod rest;
 mod delivery;
 mod diligence;
 mod face;
-pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_row, unseated, unseated_of, FeeReading};
+pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_reading, reroot_row, unseated, unseated_of, FeeReading};
 pub(crate) use self::face::{barred as face_barred, said_of as face_said};
 mod genesis;
 mod grant;
@@ -2348,6 +2461,7 @@ mod revoke;
 mod sentinel;
 mod chain;
 mod rotate;
+pub use self::rotate::declare_funds;
 mod upgrade;
 pub use self::upgrade::{upgrade_now, upgrade_seen, upgrade_turn, UpTurn, Walked};
 mod vault;

@@ -95,6 +95,7 @@ impl Win {
             State::Off => (false, true, String::new()),
             State::Taken(what) => (false, true, fill1(Key::CliPathTakenSay, what)),
             State::Provided => (true, false, t(Key::CliPathProvidedSay).to_string()),
+            State::InstalledWithoutPath => (false, false, t(Key::CliPathWithoutPathSay).to_string()),
             State::Unsupported(_) => (false, false, t(Key::CliPathUnsupportedSay).to_string()),
         };
         let config = self.shell.ai_config.clone();
@@ -906,6 +907,7 @@ impl Win {
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
+        self.update_card(ui, now);
         let points = self.checklist();
         let goes: Vec<Point> = match self.shell.settings.role {
             crate::roles::Role::Author => Author::ALL

@@ -27,6 +27,7 @@ pub mod notices;
 pub mod onefile;
 pub mod pack;
 pub mod read;
+pub mod recordanchor;
 pub mod recordcheck;
 pub mod recording;
 pub mod retraction;

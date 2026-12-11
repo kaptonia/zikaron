@@ -3804,3 +3804,20 @@ pub fn probe_file_turn(ctx: &egui::Context, shell: Shell, kit: &str, first: &str
     said.push(snap(&win, &out));
     (win.shell, said)
 }
+
+pub fn probe_update_open(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Option<(String, String)>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    win.faults_told = win.shell.faults.len();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let mut run = |win: &mut Win| {
+        t += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| win.draw(ui));
+    };
+    run(&mut win);
+    win.own_update_go(super::update::Press::Open, 0.15, false);
+    run(&mut win);
+    let said = win.toasts.showing().map(|text| (text.to_string(), win.toasts.showing_next().unwrap_or_default().to_string()));
+    (win.shell, said)
+}

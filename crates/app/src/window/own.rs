@@ -52,17 +52,36 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::Look => Key::TaskLook,
         Kind::Regain => Key::TaskRegain,
         Kind::Keep => Key::TaskKeep,
+        Kind::UpdateCheck => Key::TaskUpdateCheck,
+        Kind::UpdateFetch => Key::TaskUpdateFetch,
     }
 }
 
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
-    !matches!(k, Kind::Ledger | Kind::Grants | Kind::Held | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep)
+    !matches!(k, Kind::Ledger | Kind::Grants | Kind::Held | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep | Kind::UpdateCheck)
 }
 
 impl Win {
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
-        let _ = (ctx, now);
+        self.update_turn(ctx, now);
+    }
+
+    pub(super) fn own_update_go(&mut self, p: super::update::Press, now: f64, quiet: bool) {
+        use super::update::Press as P;
+        let a = match p {
+            P::Check => Action::CheckUpdate,
+            P::Fetch => Action::FetchUpdate,
+            P::Open => Action::OpenUpdate,
+            P::Cancel => Action::CancelUpdate,
+            P::AutoCheck(on) => Action::SetUpdateCheck { on },
+            P::AutoFetch(on) => Action::SetUpdateFetch { on },
+        };
+        if quiet {
+            let _ = apply(&mut self.shell, a);
+        } else {
+            let _ = self.act(a, now);
+        }
     }
 
     pub(super) fn own_rang(&mut self) -> Vec<String> {
@@ -118,6 +137,10 @@ pub(super) fn own_stage(win: &mut Win, start: &Start) {
 }
 
 impl Win {
+    pub(super) fn own_working(&self) -> Vec<(String, Option<crate::task::Kind>)> {
+        Vec::new()
+    }
+
     pub(super) fn own_net_task(&self) -> crate::task::Kind {
         crate::task::Kind::ChainReads
     }
@@ -610,6 +633,9 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
     use crate::action::RotateStep as R;
     Some(match a {
         Action::SelfCheck => Key::DoSelfCheck,
+        Action::CheckUpdate => Key::UpdateCheckGo,
+        Action::FetchUpdate => Key::UpdateFetchGo,
+        Action::OpenUpdate => Key::UpdateInstall,
         Action::Measure => Key::TaskArchive,
         Action::SwitchRole { to: crate::roles::Role::Author } => Key::ActToAuthor,
         Action::SwitchRole { to: crate::roles::Role::Grantee } => Key::ActToGrantee,
@@ -755,6 +781,9 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::ReadCliPath
         | Action::SetCliAnchor { .. }
         | Action::SetCliDesktop { .. }
+        | Action::SetUpdateCheck { .. }
+        | Action::SetUpdateFetch { .. }
+        | Action::CancelUpdate
         | Action::CliAloneOff
         | Action::SendAsked { .. }
         | Action::SetProxy { .. }

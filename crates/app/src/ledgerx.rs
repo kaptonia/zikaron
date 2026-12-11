@@ -121,12 +121,12 @@ pub struct Facts {
 
 impl Facts {
     pub fn record_name(&self) -> Option<String> {
-        self.note.clone().filter(|n| !n.trim().is_empty()).or_else(|| self.file.clone().filter(|n| !n.trim().is_empty())).or_else(|| self.content.as_deref().and_then(content_short))
+        zikaron_glue::recordanchor::record_name(self.note.as_deref(), self.file.as_deref(), self.content.as_deref())
     }
 }
 
 pub fn facts(kind: EntryType, body: &Value) -> Facts {
-    let note = |k: &str| text(body, k).map(|s| one_line(s, 48)).filter(|s| !s.is_empty());
+    let note = |k: &str| text(body, k).map(|s| one_line(s, zikaron_glue::recordanchor::NAME_CAP)).filter(|s| !s.is_empty());
     let mut f = Facts::default();
     match kind {
         EntryType::Genesis => f.note = note("statement_md"),
@@ -205,10 +205,6 @@ pub fn short(h: &str) -> String {
     format!("{}…", h.chars().take(12).collect::<String>())
 }
 
-fn content_short(digest: &str) -> Option<String> {
-    let hex = digest.strip_prefix("0x")?;
-    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("0x{}", &hex[..8].to_ascii_lowercase()))
-}
 
 pub fn work_of(kind: EntryType, body: &Value) -> Option<String> {
     zikaron_glue::recordcheck::work_of(kind, body)
@@ -272,12 +268,7 @@ pub fn summarize(kind: EntryType, body: &Value) -> String {
 }
 
 fn one_line(s: &str, cap: usize) -> String {
-    let one: String = s.lines().next().unwrap_or("").trim().to_string();
-    if one.chars().count() <= cap {
-        return one;
-    }
-    let cut: String = one.chars().take(cap).collect();
-    format!("{cut}…")
+    zikaron_glue::recordanchor::line_of(s, cap)
 }
 
 pub fn anchored_of(report: &Value) -> Vec<(String, (u64, String))> {

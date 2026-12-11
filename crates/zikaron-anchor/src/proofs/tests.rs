@@ -27,7 +27,7 @@ fn w(json: &str) -> W {
 }
 
 fn fees() -> crate::send::Fees {
-    crate::send::Fees { max_fee: 2_000_000_000, priority: 1_000_000_000, gas_limit: 60_000, from_chain: true }
+    crate::send::Fees { max_fee: 2_000_000_000, priority: 1_000_000_000, gas_limit: 60_000, from_chain: true, data: 0 }
 }
 
 fn tx_object(raw: &[u8], block: &[u8; 32], index: u64) -> String {

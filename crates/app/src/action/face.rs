@@ -320,6 +320,19 @@ impl FeeReading {
     }
 }
 
+pub fn reroot_reading(eps: &[crate::chainx::Endpoint], chain: u64, registry: Address, entry: &[u8], calls: usize, to: Address, office: Address) -> Result<FeeReading, Fault> {
+    let call = zikaron_send::one::Call { chain, to: registry.0, value: 0, data: zikaron_anchor::send::carried_calldata(entry), again: zikaron_send::one::Again::Same };
+    let (_, fees) = zikaron_send::one::estimate(eps, &to.0, &call)?;
+    let need = fees.cap_wei().saturating_mul(2).saturating_mul(calls as u128);
+    let (has, _) = crate::chainx::balance(eps, chain, &to)?;
+    let (office_has, _) = crate::chainx::balance(eps, chain, &office)?;
+    let give = need.saturating_add(need / 4).saturating_sub(has);
+    let transfer = zikaron_send::one::Call::transfer(chain, to.0, give.max(1));
+    let (_, tf) = zikaron_send::one::estimate(eps, &office.0, &transfer)?;
+    let cost = tf.cap_wei();
+    Ok(FeeReading { chain, to, has, need, give, office_has, cost, sent: None })
+}
+
 pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> {
     let pair = shell.face_pair.clone().filter(|p| p.side == crate::facex::Side::Old).ok_or_else(|| barred(Barred::Unread("pair".to_string())))?;
     let chain = pair.other_chain.ok_or_else(|| barred(Barred::Unread("chain".to_string())))?;
@@ -334,18 +347,7 @@ pub(super) fn reroot_fee(shell: &mut Shell, go: bool) -> Result<Spawned, Fault> 
     let (current, ask) = if go { (Some(signing_key(shell, crate::sign::Use::Anchor)?), Some(crate::exitgate::ask_of(shell)?)) } else { (None, None) };
     Ok(shell.tasks.spawn(Kind::RerootFee, move || {
         crate::chainx::speak();
-        let read = || -> Result<FeeReading, Fault> {
-            let call = zikaron_send::one::Call { chain, to: registry.0, value: 0, data: zikaron_anchor::send::carried_calldata(&entry), again: zikaron_send::one::Again::Same };
-            let (_, fees) = zikaron_send::one::estimate(&eps, &to.0, &call)?;
-            let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2).saturating_mul(calls as u128);
-            let (has, _) = crate::chainx::balance(&eps, chain, &to)?;
-            let (office_has, _) = crate::chainx::balance(&eps, chain, &office)?;
-            let give = need.saturating_add(need / 4).saturating_sub(has);
-            let transfer = zikaron_send::one::Call::transfer(chain, to.0, give.max(1));
-            let (_, tf) = zikaron_send::one::estimate(&eps, &office.0, &transfer)?;
-            let cost = u128::from(tf.gas_limit).saturating_mul(u128::from(tf.max_fee));
-            Ok(FeeReading { chain, to, has, need, give, office_has, cost, sent: None })
-        };
+        let read = || reroot_reading(&eps, chain, registry, &entry, calls, to, office);
         let now = read()?;
         let (Some(current), Some(ask)) = (current, ask) else { return Ok(Done::RerootFee(now)) };
         if now.met() || now.give == 0 {

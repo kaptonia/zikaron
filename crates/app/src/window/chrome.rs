@@ -250,11 +250,18 @@ impl Win {
         } else {
             rail::Sync::Idle
         };
-        if let Some(a) = self.running_task() {
-            let others = self.ux.asked.iter().filter(|x| x.rail && x.kind != a.kind && self.shell.tasks.in_flight(x.kind)).count();
-            let name = t(a.word);
-            let words = if others > 0 { fill2(Key::NavDoingMore, name, &(others + 1).to_string()) } else { fill1(Key::NavDoing, name) };
-            return (words, rail::Voice::Task, Some(crate::task::stage(a.kind).and_then(|s| s.frac())), sync);
+        let head = self.running_task();
+        let others: Vec<crate::task::Kind> = head.map(|a| self.ux.asked.iter().filter(|x| x.rail && x.kind != a.kind && self.shell.tasks.in_flight(x.kind)).map(|x| x.kind).collect()).unwrap_or_default();
+        let own = self.own_working();
+        let own_kinds: Vec<Option<crate::task::Kind>> = own.iter().map(|(_, k)| *k).collect();
+        let said = match (doing_now(head.map(|a| a.kind), &others, &own_kinds), head) {
+            (Some((Doing::Family, n)), Some(a)) => Some((t(a.word).to_string(), Some(a.kind), n)),
+            (Some((Doing::Own(i), n)), _) => own.get(i).map(|(word, k)| (word.clone(), *k, n)),
+            _ => None,
+        };
+        if let Some((name, kind, n)) = said {
+            let words = if n > 1 { fill2(Key::NavDoingMore, &name, &n.to_string()) } else { fill1(Key::NavDoing, &name) };
+            return (words, rail::Voice::Task, Some(kind.and_then(crate::task::stage).and_then(|s| s.frac())), sync);
         }
         if !self.ux.syncing.is_empty() {
             return (t(Key::NavReading).to_string(), rail::Voice::Quiet, None, sync);
@@ -500,4 +507,29 @@ fn elide_in(ctx: &egui::Context, s: &str, font: egui::FontId, max_w: f32) -> Str
         }
     }
     cut(lo)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Family,
+    Own(usize),
+}
+
+pub fn doing_now(family: Option<crate::task::Kind>, family_others: &[crate::task::Kind], own: &[Option<crate::task::Kind>]) -> Option<(Doing, usize)> {
+    if family.is_none() {
+        return (!own.is_empty()).then_some((Doing::Own(0), own.len()));
+    }
+    let mut seen: Vec<crate::task::Kind> = family.into_iter().chain(family_others.iter().copied()).collect();
+    let mut n = seen.len();
+    for k in own {
+        match k {
+            Some(k) if seen.contains(k) => {}
+            Some(k) => {
+                seen.push(*k);
+                n += 1;
+            }
+            None => n += 1,
+        }
+    }
+    Some((Doing::Family, n))
 }

@@ -154,3 +154,52 @@ fn the_words_beside_a_setting_box_stand_off_it() {
     let gap = field.left() - words.right();
     assert!(gap >= 7.0, "the words stand off the box: gap {gap}");
 }
+
+fn text_rect(out: &egui::FullOutput, said: &str) -> Rect {
+    out.shapes
+        .iter()
+        .find_map(|cs| match &cs.shape {
+            egui::Shape::Text(t) if t.galley.text() == said => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{said:?} is drawn"))
+}
+
+#[test]
+fn a_status_with_a_small_line_keeps_both_lines_inside_its_row_and_a_one_line_row_keeps_its_height() {
+    use zikaron_ui::{button, mark, tokens};
+    let (line, small) = ("0.2.3 已下载,已经链上 Zikaron 核验", "发布者已在以太坊主网上链 · 块 26,912,440");
+    let ctx = dressed();
+    let mut out = None;
+    for _ in 0..2 {
+        out = Some(frame(&ctx, Vec::new(), |ui| {
+            card::card(ui, |ui| {
+                card::form(ui, |ui, f| {
+                    let h = card::status_size(ui, Some(mark::Mark::Ok), line, small).y.max(tokens::KEY_H);
+                    f.trail_height(h);
+                    f.with(ui, "更新", "", |ui| {
+                        let _ = button::show(ui, button::Key::new("安装", button::Role::Primary));
+                        let _ = card::status(ui, Some(mark::Mark::Ok), line, small);
+                    });
+                    f.trail_height(tokens::KEY_H);
+                    f.with(ui, "检查", "", |ui| {
+                        let _ = button::show(ui, button::Key::new("检查更新", button::Role::Secondary));
+                    });
+                    let _ = f.switch(ui, "自动检查更新", "", true, true);
+                });
+            });
+        }));
+    }
+    let out = out.expect("drawn");
+    let mut rows: Vec<Rect> = probe::parts(&ctx).into_iter().map(|(_, r)| r).collect();
+    rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    rows.dedup_by(|a, b| (a.top() - b.top()).abs() < 0.5);
+    assert!(rows.len() >= 3, "{rows:?}");
+    let (first, second, third) = (rows[0], rows[1], rows[2]);
+    let (l, s) = (text_rect(&out, line), text_rect(&out, small));
+    assert!(s.top() >= l.bottom() - 0.5, "the small line {s:?} sits under the status line {l:?}");
+    assert!(l.top() >= first.top() && s.bottom() <= first.bottom(), "both lines {l:?} {s:?} inside their row {first:?}");
+    assert!(second.top() >= s.bottom(), "the next row {second:?} starts below the small line {s:?}");
+    assert!((s.right() - l.right()).abs() < 1.0, "the small line's right edge {s:?} meets the status line's {l:?}");
+    assert!((second.height() - 56.0).abs() < 0.5 && (third.height() - 56.0).abs() < 0.5, "one-line rows keep their height: {second:?} {third:?}");
+}

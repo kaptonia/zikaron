@@ -479,8 +479,8 @@ pub fn shorts(basis: &[u64], left: &[Left], settled: &[(u64, Settled)]) -> Vec<(
         .collect()
 }
 
-pub fn fit(held: u128, value: u128, data: u128, now: zikaron_anchor::send::Fees) -> Option<zikaron_anchor::send::Fees> {
-    let room = held.checked_sub(value)?.checked_sub(data)?;
+pub fn fit(held: u128, value: u128, now: zikaron_anchor::send::Fees) -> Option<zikaron_anchor::send::Fees> {
+    let room = held.checked_sub(value)?.checked_sub(now.data)?;
     let gas = u128::from(now.gas_limit.max(1));
     let cap = (room / gas).min(u128::from(now.max_fee));
     let base = if now.from_chain { u128::from(now.max_fee.saturating_sub(now.priority) / 2) } else { u128::from(now.max_fee) };
@@ -500,10 +500,10 @@ pub enum Amount {
     Unsettled,
 }
 
-pub fn sweep_amount<E>(held: u128, fee: u64, data: u128, opening: (u128, u64), mut limit_at: impl FnMut(u128) -> Result<u64, E>) -> Result<Amount, E> {
+pub fn sweep_amount<E>(held: u128, fees: zikaron_anchor::send::Fees, opening: (u128, u64), mut limit_at: impl FnMut(u128) -> Result<u64, E>) -> Result<Amount, E> {
     let (mut asked, mut limit) = opening;
     for n in 1..=SWEEP_ASKS {
-        let cost = u128::from(limit).saturating_mul(u128::from(fee)).saturating_add(data);
+        let cost = fees.at_gas(limit);
         if cost >= held {
             return Ok(Amount::Short { cost });
         }
@@ -646,22 +646,22 @@ mod tests {
     #[test]
     fn the_amount_shown_goes_its_fee_fitted_to_what_is_left() {
         use zikaron_anchor::send::Fees;
-        let at = |base: u64, tip: u64| Fees { max_fee: base * 2 + tip, priority: tip, gas_limit: 21_000, from_chain: true };
+        let at = |base: u64, tip: u64| Fees { max_fee: base * 2 + tip, priority: tip, gas_limit: 21_000, from_chain: true, data: 7 };
         let shown = at(8, 50);
-        let (value, data) = (1_000_000u128, 7u128);
-        let held = value + 21_000 * 66 + data;
-        assert_eq!(fit(held, value, data, shown), Some(shown), "as read: as shown");
-        assert_eq!(fit(held, value, data, at(8, 1_000_000_000)), Some(Fees { max_fee: 66, priority: 66, ..at(8, 1_000_000_000) }), "the tip jumped: the fee takes what is left");
-        assert_eq!(fit(held, value, data, at(33, 50)), Some(Fees { max_fee: 66, priority: 50, ..at(33, 50) }), "a base fee up to what is left still goes");
-        assert_eq!(fit(held, value, data, at(80_000, 50)), None, "the base fee past what is left: nothing goes");
-        assert_eq!(fit(held, 0, data, shown), None, "nothing to send");
-        assert_eq!(fit(held, held + 1, 0, shown), None, "more than is held");
-        assert_eq!(fit(held, value, held - value + 1, shown), None, "the data charge eats the rest");
+        let value = 1_000_000u128;
+        let held = value + 21_000 * 66 + shown.data;
+        assert_eq!(fit(held, value, shown), Some(shown), "as read: as shown");
+        assert_eq!(fit(held, value, at(8, 1_000_000_000)), Some(Fees { max_fee: 66, priority: 66, ..at(8, 1_000_000_000) }), "the tip jumped: the fee takes what is left");
+        assert_eq!(fit(held, value, at(33, 50)), Some(Fees { max_fee: 66, priority: 50, ..at(33, 50) }), "a base fee up to what is left still goes");
+        assert_eq!(fit(held, value, at(80_000, 50)), None, "the base fee past what is left: nothing goes");
+        assert_eq!(fit(held, 0, shown), None, "nothing to send");
+        assert_eq!(fit(held, held + 1, shown), None, "more than is held");
+        assert_eq!(fit(held, value, shown.with_data(held - value + 1)), None, "the data charge eats the rest");
         let fallback = Fees::fallback();
         let exact = value + u128::from(fallback.gas_limit) * u128::from(fallback.max_fee);
-        assert_eq!(fit(exact, value, 0, fallback), Some(fallback), "a price not read, met: as it is");
-        assert_eq!(fit(exact - 1, value, 0, fallback), None, "a price not read is never lowered");
-        assert_eq!(fit(u128::MAX, u128::MAX - 21_000 * 66, 0, shown), Some(shown), "any balance");
+        assert_eq!(fit(exact, value, fallback), Some(fallback), "a price not read, met: as it is");
+        assert_eq!(fit(exact - 1, value, fallback), None, "a price not read is never lowered");
+        assert_eq!(fit(u128::MAX, u128::MAX - 21_000 * 66 - shown.data, shown), Some(shown), "any balance");
     }
 
     #[test]
@@ -864,9 +864,10 @@ mod tests {
         let limit = |v: u128| -> Result<u64, ()> { Ok(if v == 0 { 31_500 } else { 306_900 }) };
         let held = 20_000_000_000_000_000u128;
         let fee = 1_000_000u64;
+        let priced = |data: u128| zikaron_anchor::send::Fees { max_fee: fee, data, ..zikaron_anchor::send::Fees::fallback() };
         let mut asked = Vec::new();
         let opening = sweep_opening(held);
-        let got = sweep_amount(held, fee, 7, (opening, limit(opening).unwrap()), |v| {
+        let got = sweep_amount(held, priced(7), (opening, limit(opening).unwrap()), |v| {
             asked.push(v);
             limit(v)
         });
@@ -875,10 +876,10 @@ mod tests {
         assert_eq!(asked, vec![value], "the amount sent is the amount asked");
         assert!(opening < held && opening > 0, "the first ask is never everything held");
         let flat = |_: u128| -> Result<u64, ()> { Ok(31_500) };
-        assert_eq!(sweep_amount(held, fee, 0, (opening, 31_500), flat), Ok(Amount::Send { value: held - 31_500 * u128::from(fee), limit: 31_500 }));
+        assert_eq!(sweep_amount(held, priced(0), (opening, 31_500), flat), Ok(Amount::Send { value: held - 31_500 * u128::from(fee), limit: 31_500 }));
         let less = |v: u128| -> Result<u64, ()> { Ok(if v == opening { 40_000 } else { 31_500 }) };
-        assert_eq!(sweep_amount(held, fee, 0, (opening, 40_000), less), Ok(Amount::Send { value: held - 40_000 * u128::from(fee), limit: 31_500 }));
-        assert_eq!(sweep_amount(1_000, fee, 0, (500, 31_500), flat), Ok(Amount::Short { cost: 31_500 * u128::from(fee) }));
+        assert_eq!(sweep_amount(held, priced(0), (opening, 40_000), less), Ok(Amount::Send { value: held - 40_000 * u128::from(fee), limit: 31_500 }));
+        assert_eq!(sweep_amount(1_000, priced(0), (500, 31_500), flat), Ok(Amount::Short { cost: 31_500 * u128::from(fee) }));
         assert_eq!(sweep_opening(1), 1);
         assert_eq!(sweep_opening(0), 1);
         let mut n = 0;
@@ -886,9 +887,9 @@ mod tests {
             n += 1;
             Ok(31_500 + 1_000 * n)
         };
-        assert_eq!(sweep_amount(held, fee, 0, (opening, 31_500), grows), Ok(Amount::Unsettled));
+        assert_eq!(sweep_amount(held, priced(0), (opening, 31_500), grows), Ok(Amount::Unsettled));
         assert_eq!(n as usize, SWEEP_ASKS - 1, "asked SWEEP_ASKS times with the opening");
-        assert_eq!(sweep_amount(held, fee, 0, (opening, 31_500), |_| Err::<u64, &str>("refused")), Err("refused"));
+        assert_eq!(sweep_amount(held, priced(0), (opening, 31_500), |_| Err::<u64, &str>("refused")), Err("refused"));
         let gone = Reverted { chain: 7, step: "sweep", tx: "0x01".into(), used: Some(31_500), limit: 31_500 };
         assert!(gone.out_of_gas());
         assert!(!Reverted { used: Some(21_000), ..gone.clone() }.out_of_gas());

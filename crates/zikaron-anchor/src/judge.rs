@@ -36,6 +36,8 @@ pub const BLOCK_FACTS: [&str; 1] = ["baseFeePerGas"];
 pub const FEE_HISTORY_FACTS: [&str; 1] = ["reward"];
 pub const TX_FACTS: [&str; 3] = ["blockNumber", "from", "input"];
 pub const RECEIPT_FACTS: [&str; 2] = ["blockNumber", "status"];
+pub const RECEIPT_MAYBE: [&str; 1] = ["l1Fee"];
+pub const RECEIPT_READ: [&str; 3] = ["blockNumber", "l1Fee", "status"];
 
 pub const NOT_YET_METHODS: [&str; 2] = ["eth_getTransactionByHash", "eth_getTransactionReceipt"];
 
@@ -60,8 +62,16 @@ pub fn reached<T: AsRef<str>, H: Ord + Copy>(heights: &[(T, H)]) -> Option<(usiz
     None
 }
 
+pub fn maybe_of(method: &str) -> &'static [&'static str] {
+    match method {
+        "eth_getTransactionReceipt" => &RECEIPT_MAYBE,
+        _ => &[],
+    }
+}
+
 pub fn facts_of(method: &str, params: &Value) -> Option<&'static [&'static str]> {
     match rule_of(method, params) {
+        Rule::Facts(_) if !maybe_of(method).is_empty() => Some(&RECEIPT_READ),
         Rule::Facts(facts) => Some(facts),
         Rule::Middle(s) => Some(s.facts()),
         _ => None,
@@ -233,6 +243,7 @@ fn judged(method: &str, params: &Value, answers: Vec<(String, Result<W, Missing>
             Err(d) => Err(NoReading::Differ(d)),
         };
     }
+    let whole: Vec<Named> = if maybe_of(method).is_empty() { Vec::new() } else { has.clone() };
     let mut runs: Vec<(String, Value)> = match rule {
         Rule::Facts(facts) => has.into_iter().map(|(n, v)| (n, endpoints::project(&v, facts))).collect(),
         _ => has,
@@ -254,11 +265,25 @@ fn judged(method: &str, params: &Value, answers: Vec<(String, Result<W, Missing>
         Ok(r) if waits(&r.sources) => Err(NoReading::NotYet { has: r.sources, not_yet: later.into_iter().map(|(n, _)| n).collect() }),
         Ok(r) => {
             let differed = endpoints::left_out(&names, &r);
-            Ok(stood(Judged { value: r.fragment, single_source: r.single_source, sources: r.sources, missing, differed }))
+            let value = with_maybe(method, r.fragment, &whole, &r.sources);
+            Ok(stood(Judged { value, single_source: r.single_source, sources: r.sources, missing, differed }))
         }
         Err(_) if NOT_YET_METHODS.contains(&method) && !later.is_empty() => Err(NoReading::NotYet { has: names, not_yet: later.into_iter().map(|(n, _)| n).collect() }),
         Err(d) => Err(NoReading::Differ(d)),
     }
+}
+
+fn with_maybe(method: &str, fragment: Value, whole: &[Named], sources: &[String]) -> Value {
+    let Value::Obj(mut kept) = fragment else { return fragment };
+    for f in maybe_of(method) {
+        let carried: Vec<(&str, &Value)> = whole.iter().filter(|(n, _)| sources.contains(n)).filter_map(|(n, v)| v.member(f).map(|x| (n.as_str(), x))).collect();
+        let Some((_, first)) = carried.first() else { continue };
+        if carried.iter().all(|(_, v)| v == first) && distinct_places(carried.iter().map(|(n, _)| *n)) >= 2 {
+            kept.push((f.to_string(), (*first).clone()));
+        }
+    }
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Obj(kept)
 }
 
 fn stood(j: Judged) -> Judged {
@@ -303,14 +328,18 @@ pub fn enough(method: &str, params: &Value, arrived: &[(String, Result<W, Missin
             distinct_places(numbered) >= 2
         }
         _ => {
-            let facts: Vec<(&str, Vec<u8>)> = read
-                .iter()
-                .filter(|(_, v)| !not_yet(method, v))
-                .map(|(n, v)| (*n, zikaron::json::canon_bytes(&match rule { Rule::Facts(f) => endpoints::project(v, f), _ => v.clone() })))
-                .collect();
-            two_places_alike(&facts)
+            let answered: Vec<&(&str, Value)> = read.iter().filter(|(_, v)| !not_yet(method, v)).collect();
+            let facts: Vec<(&str, Vec<u8>)> = answered.iter().map(|(n, v)| (*n, zikaron::json::canon_bytes(&match rule { Rule::Facts(f) => endpoints::project(v, f), _ => v.clone() }))).collect();
+            let Some(at) = alike_among(&facts) else { return false };
+            let alike: Vec<(&str, &Value)> = answered.iter().zip(&facts).filter(|(_, (_, b))| *b == facts[at].1).map(|((n, v), _)| (*n, v)).collect();
+            maybe_of(method).iter().all(|f| maybe_settled(f, &alike))
         }
     }
+}
+
+fn maybe_settled(field: &str, alike: &[(&str, &Value)]) -> bool {
+    let carried: Vec<(&str, &Value)> = alike.iter().filter_map(|(n, v)| v.member(field).map(|x| (*n, x))).collect();
+    carried.is_empty() || carried.len() == alike.len() || carried.iter().any(|(_, x)| distinct_places(carried.iter().filter(|(_, y)| y == x).map(|(n, _)| *n)) >= 2)
 }
 
 pub fn two_places_alike<N: AsRef<str>>(answers: &[(N, Vec<u8>)]) -> bool {

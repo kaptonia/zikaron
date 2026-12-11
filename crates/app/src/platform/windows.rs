@@ -237,3 +237,41 @@ pub(super) fn menu_takes_key(_chars: &str) -> bool {
 pub(super) fn menu_bar_read() -> Vec<(String, Vec<(String, String, bool)>)> {
     Vec::new()
 }
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ILCreateFromPathW(path: *const u16) -> *mut c_void;
+    fn ILFree(pidl: *mut c_void);
+    fn SHOpenFolderAndSelectItems(folder: *const c_void, count: u32, items: *const *const c_void, flags: u32) -> i32;
+    fn ShellExecuteW(window: *mut c_void, verb: *const u16, file: *const u16, args: *const u16, dir: *const u16, show: i32) -> isize;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+}
+
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+
+const SW_SHOWNORMAL: i32 = 1;
+
+pub(super) fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -> bool {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    if form == Some(crate::update::Form::Msi) {
+        let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `verb` and `wide` are NUL-terminated UTF-16 strings that outlive the call; the other pointers are null as the call allows.
+        let said = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), wide.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+        return said > 32;
+    }
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the calls; the item list is freed once, after the shell has read it.
+    unsafe {
+        let _ = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        let pidl = ILCreateFromPathW(wide.as_ptr());
+        if pidl.is_null() {
+            return false;
+        }
+        let said = SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0);
+        ILFree(pidl);
+        said >= 0
+    }
+}

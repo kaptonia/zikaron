@@ -36,7 +36,7 @@ fn the_senders_evidence_is_said_in_the_command_lines_words() {
     assert_eq!(said(&Why::NonceUnread { node: "http://n:1".into() }), "http://n:1: nonce unreadable");
     assert_eq!(said(&Why::Funds { need: 10, have: 9 }), "need 10 wei, have 9 wei");
     assert_eq!(said(&Why::Each(vec![Why::Text("a".into()), Why::NoNodes])), "a; no nodes");
-    assert_eq!(said(&Why::OnChain { names: vec!["h1".into(), "h2".into()], tx: "t".into(), block: 7 }), "h1 h2 t 7");
+    assert_eq!(said(&Why::OnChain { names: vec!["h1".into(), "h2".into()], agreed: Vec::new(), tx: "t".into(), block: 7 }), "h1 h2 t 7");
 }
 
 fn landed(receipt: zikaron_send::batch::Receipt, offer: Option<zikaron_send::batch::Offer>, voided: bool) -> zikaron_send::batch::Landed {
@@ -75,7 +75,7 @@ fn a_batch_no_node_holds_is_signed_again_only_unused_and_only_on_send() {
     use zikaron_anchor::send::Fees;
     use zikaron_seal::machine::CliAnchor;
     use zikaron_send::batch::{Offer, Receipt};
-    let fees = Fees { max_fee: 9, priority: 1, gas_limit: 50_000, from_chain: true };
+    let fees = Fees { max_fee: 9, priority: 1, gas_limit: 50_000, from_chain: true, data: 0 };
     let unheld = || Some(Offer::Unheld { fees, base_now: 4 });
     let at = zikaron_send::batch::again_at;
     let got = at(&landed(Receipt::Unused, unheld(), false), CliAnchor::Send).expect("signed again");
@@ -109,4 +109,35 @@ fn entries_an_agreed_reading_holds_leave_unless_a_transaction_of_theirs_is_out()
     let reading = vec![bare(0xa1), bare(0xb2), bare(0xc3)];
     assert_eq!(zikaron_cli::sealedsend::leaving(&q, &reading, 31337), vec![(id(0xa1), 31337), (id(0xb2), 31337)], "the chain read, and no other chain's row");
     assert_eq!(zikaron_cli::sealedsend::leaving(&q, &[], 31337), Vec::<(String, u64)>::new(), "a reading that holds none takes none");
+}
+
+#[test]
+fn names_the_refusal_gives_with_0x_match_the_queue_either_way() {
+    use zikaron_seal::queue::{Queue, Queued, Step};
+    let hex = |n: u8| format!("{n:02x}").repeat(32);
+    let q = Queue {
+        items: vec![
+            Queued { id: format!("0x{}", hex(0xa1)), at: 1, step: Step::Queued, chain: 31337 },
+            Queued { id: hex(0xb2).to_ascii_uppercase(), at: 2, step: Step::Queued, chain: 31337 },
+        ],
+        chain: 31337,
+        anchored: Vec::new(),
+        blocks: Vec::new(),
+        passed: Vec::new(),
+    };
+    let named = vec![format!("0x{}", hex(0xa1)), format!("0x{}", hex(0xb2).to_ascii_uppercase())];
+    assert_eq!(zikaron_cli::sealedsend::leaving(&q, &named, 31337), vec![(format!("0x{}", hex(0xa1)), 31337), (hex(0xb2).to_ascii_uppercase(), 31337)], "a name with 0x, as the refusal gives it, matches the queue's row with or without 0x");
+}
+
+#[test]
+fn an_entry_leaves_only_when_every_node_that_answered_says_the_chain_holds_it() {
+    use zikaron_send::batch::held_by_the_answered;
+    let (h, other) = ([0x11u8; 32], [0x22u8; 32]);
+    let at = |p: &str, found: &[[u8; 32]]| (p.to_string(), found.to_vec());
+    assert!(held_by_the_answered(&[at("a", &[h]), at("b", &[h])], &h), "both places say so");
+    assert!(held_by_the_answered(&[at("a", &[h])], &h), "the one place that answered: its word");
+    assert!(!held_by_the_answered(&[at("a", &[h]), at("b", &[other])], &h), "one says so, one does not: not agreed");
+    assert!(!held_by_the_answered(&[at("a", &[h]), at("a", &[])], &h), "two nodes of one place split: not agreed");
+    assert!(held_by_the_answered(&[at("a", &[h]), at("b", &[h]), at("c", &[])], &h), "two places of three alike: theirs");
+    assert!(!held_by_the_answered(&[], &h), "no node answered: none");
 }

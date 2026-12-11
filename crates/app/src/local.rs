@@ -64,16 +64,15 @@ fn label_stamp(root: &Path) -> Option<Vec<u8>> {
 }
 
 fn known_label(root: &Path) -> Option<String> {
-    let at = std::fs::canonicalize(root).ok()?;
     let stamp = label_stamp(root)?;
-    LABELS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, s, _)| *p == at && *s == stamp).map(|(_, _, n)| n.clone())
+    LABELS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, s, _)| p == root && *s == stamp).map(|(_, _, n)| n.clone())
 }
 
 fn remember_label(root: &Path, n: &str) {
-    if let (Ok(at), Some(stamp)) = (std::fs::canonicalize(root), label_stamp(root)) {
+    if let Some(stamp) = label_stamp(root) {
         let mut l = LABELS.lock().unwrap_or_else(|e| e.into_inner());
-        l.retain(|(p, _, _)| *p != at);
-        l.push((at, stamp, n.to_string()));
+        l.retain(|(p, _, _)| p != root);
+        l.push((root.to_path_buf(), stamp, n.to_string()));
     }
 }
 

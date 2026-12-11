@@ -15,6 +15,7 @@ impl Endpoint for WordyNonce {
             "eth_getBlockByNumber" => "{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}",
             "eth_feeHistory" => "{\"oldestBlock\":\"0x3d\",\"baseFeePerGas\":[\"0x3b9aca00\",\"0x3b9aca00\"],\"reward\":[[\"0x5f5e100\"]]}",
             "eth_estimateGas" => "\"0x186a0\"",
+            "eth_getCode" => "\"0x\"",
             "eth_getTransactionCount" => "\"not a number\"",
             "eth_sendRawTransaction" => {
                 self.broadcast = true;

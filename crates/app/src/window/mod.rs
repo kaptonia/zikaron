@@ -132,6 +132,10 @@ const OLD_DATA_TAG: u64 = u64::MAX;
 
 const CLI_SWITCHES_TAG: u64 = u64::MAX - 1;
 
+const UPDATE_FETCH_TAG: u64 = u64::MAX - 2;
+
+const UPDATE_OPEN_TAG: u64 = u64::MAX - 3;
+
 pub const ROT_READ_EVERY: f64 = 15.0;
 
 impl Win {
@@ -274,6 +278,10 @@ impl Win {
             }
         } else if tag == CLI_SWITCHES_TAG {
             self.go_cli_switches(now);
+        } else if tag == UPDATE_FETCH_TAG {
+            self.own_update_go(update::Press::Fetch, now, false);
+        } else if tag == UPDATE_OPEN_TAG {
+            self.own_update_go(update::Press::Open, now, false);
         } else {
             self.view_task(tag, now);
         }
@@ -732,6 +740,12 @@ impl Win {
             Applied::ProxySet(c) => (fill1(Key::SaidProxy, &proxy_label(&c)), Tone::Note),
             Applied::CliPathRead(_) => (String::new(), Tone::Note),
             Applied::CliAnchorSet(to) => (fill1(Key::SaidCliAnchor, t(cli_anchor_label(to))), Tone::Note),
+            Applied::Update(crate::update::Did::Shown(at)) => (fill1(Key::UpdatePackageAt, &at), Tone::Note),
+            Applied::Update(crate::update::Did::Unmatched(v)) => {
+                self.toasts.say_full(fill1(Key::UpdateSumsFailed, &crate::update::shown(v)), t(Key::UpdateDeletedSmall), "", Tone::Bad, now);
+                (String::new(), Tone::Bad)
+            }
+            Applied::Update(_) => (String::new(), Tone::Note),
             Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
             Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
             Applied::CliAloneSet(None) => (t(Key::SaidCliAloneOff).to_string(), Tone::Note),
@@ -1582,10 +1596,12 @@ mod verify;
 mod watch;
 mod wizard;
 mod wizard_own;
+mod update;
 mod works;
 pub use self::faces::*;
 pub use self::drive::*;
 pub use self::probes::*;
+pub use self::chrome::{doing_now, Doing};
 pub use self::persona::{model as persona_model, other_block, probe_persona_run, Block as PersonaBlock, Does as PersonaDoes, Line as PersonaLine, Model as PersonaModel, PersonaOut, PersonaStep, Press as PersonaPress, Sheet as PersonaSheet, Value as PersonaValue};
 use self::pages::*;
 use self::chrome::{stagger, tab_body};

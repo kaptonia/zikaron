@@ -11,6 +11,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("window/identity.rs", "self.own_details(", "window/own.rs", "fn own_details("),
     ("window/identity.rs", "own_delete_effect(", "window/own.rs", "fn own_delete_effect("),
     ("window/identity.rs", "self.own_hold(", "window/own.rs", "fn own_hold("),
+    ("window/chrome.rs", "self.own_working()", "window/own.rs", "fn own_working("),
     ("window/backup.rs", "self.own_bk_sheet(", "window/own.rs", "fn own_bk_sheet("),
     ("window/backup.rs", "self.own_bk_done(", "window/own.rs", "fn own_bk_done("),
     ("window/backup.rs", "self.own_backup_rows(", "window/own.rs", "fn own_backup_rows("),
@@ -69,6 +70,12 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("deploy.rs", "crate::own::DEPLOY_DEFAULT", "own.rs", "pub const DEPLOY_DEFAULT"),
     ("deploy.rs", "crate::own::DEPLOY_CODE_HASH", "own.rs", "pub const DEPLOY_CODE_HASH"),
     ("deploy.rs", "crate::own::DeployOwn", "own.rs", "pub type DeployOwn"),
+    ("update.rs", "crate::own::UPDATE_PAGE", "own.rs", "pub const UPDATE_PAGE"),
+    ("update.rs", "crate::own::UPDATE_REPO", "own.rs", "pub const UPDATE_REPO"),
+    ("update.rs", "crate::own::UPDATE_PUBLISHER", "own.rs", "pub const UPDATE_PUBLISHER"),
+    ("update.rs", "crate::own::UPDATE_DEPLOY", "own.rs", "pub const UPDATE_DEPLOY"),
+    ("update.rs", "crate::own::UPDATE_PACKAGES", "own.rs", "pub const UPDATE_PACKAGES"),
+    ("window/update.rs", "self.own_update_go(", "window/own.rs", "fn own_update_go("),
 ];
 
 #[test]

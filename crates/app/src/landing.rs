@@ -51,7 +51,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 49] = [
+pub const TABLE: [Landing; 51] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     Landing { kept: Kept::Failed, ..row(Kind::Chain, TOAST, SAID) },
@@ -101,6 +101,8 @@ pub const TABLE: [Landing; 49] = [
     row(Kind::Look, QUIET, SAID),
     row(Kind::Regain, QUIET, SAID),
     row(Kind::Keep, QUIET, SAID),
+    row(Kind::UpdateCheck, QUIET, SAID),
+    row(Kind::UpdateFetch, QUIET, SAID),
 ];
 
 pub fn of(k: Kind) -> &'static Landing {
@@ -121,6 +123,16 @@ pub fn chain_answered(d: &Done) -> bool {
         Done::Reviewed { now, .. } => now.is_some(),
         Done::Checked(c) => c.basis.is_ok() || c.now_from == crate::checkx::NowFrom::Chain,
         _ => false,
+    }
+}
+
+pub fn paid_on(d: &Done) -> Option<u64> {
+    match d {
+        Done::Anchored { chain, state, .. } => crate::action::receipt_of(state).map(|_| *chain),
+        Done::RerootFee(f) => f.sent.as_ref().map(|_| f.chain),
+        Done::Withdrew { chain, .. } => Some(*chain),
+        Done::Rotation { went_on, .. } => *went_on,
+        _ => None,
     }
 }
 

@@ -16,6 +16,8 @@ struct Inner {
     read_out: std::sync::Condvar,
     floors: Mutex<BTreeMap<String, u64>>,
     broadcast_heads: Mutex<BTreeMap<[u8; 32], u64>>,
+    heads: Mutex<BTreeMap<String, u64>>,
+    out: Mutex<std::collections::BTreeSet<[u8; 32]>>,
     ahead: Mutex<crate::ahead::Held>,
     ahead_moved: std::sync::Condvar,
     ahead_turn: Mutex<()>,
@@ -438,6 +440,9 @@ pub fn note(at: &str, method: &str, params: &Value, answer: &W) {
     if method == "eth_getTransactionReceipt" {
         if let Some(block) = crate::tx::qty_u64(answer, "blockNumber") {
             landed(at, block);
+            if let Some(tx) = asked_hash(params) {
+                a.0.out.lock().unwrap_or_else(|e| e.into_inner()).remove(&tx);
+            }
         }
     }
     let moving = match stands(method, params, answer) {
@@ -445,6 +450,16 @@ pub fn note(at: &str, method: &str, params: &Value, answer: &W) {
         Stands::Pinned => false,
         Stands::Moving => true,
     };
+    if method == "eth_blockNumber" {
+        if let Some(h) = height(answer) {
+            let mut heads = a.0.heads.lock().unwrap_or_else(|e| e.into_inner());
+            let was = heads.entry(at.to_string()).or_insert(h);
+            *was = (*was).max(h);
+        }
+        if !a.0.out.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return;
+        }
+    }
     a.0.answers.lock().unwrap_or_else(|e| e.into_inner()).insert(question(at, method, params), (answer.clone(), moving));
 }
 
@@ -453,16 +468,22 @@ pub fn sent(at: &str, tx: Option<&[u8; 32]>) {
 }
 
 pub fn head_of(at: &str) -> Option<u64> {
-    let a = current()?;
-    let held = a.0.answers.lock().unwrap_or_else(|e| e.into_inner());
-    held.iter().filter(|((node, m, _), (_, moving))| *moving && node == at && m == "eth_blockNumber").filter_map(|(_, (w, _))| height(w)).max()
+    current()?.0.heads.lock().unwrap_or_else(|e| e.into_inner()).get(at).copied()
+}
+
+fn asked_hash(params: &Value) -> Option<[u8; 32]> {
+    let Value::Arr(ps) = params else { return None };
+    ps.first().and_then(Value::as_str).and_then(zikaron::hexfmt::decode).and_then(|h| <[u8; 32]>::try_from(h).ok())
 }
 
 pub fn sent_on(tx: Option<&[u8; 32]>, head: Option<u64>) {
-    if let (Some(a), Some(tx), Some(head)) = (current(), tx, head) {
-        let mut on = a.0.broadcast_heads.lock().unwrap_or_else(|e| e.into_inner());
-        let was = on.entry(*tx).or_insert(head);
-        *was = (*was).max(head);
+    if let (Some(a), Some(tx)) = (current(), tx) {
+        a.0.out.lock().unwrap_or_else(|e| e.into_inner()).insert(*tx);
+        if let Some(head) = head {
+            let mut on = a.0.broadcast_heads.lock().unwrap_or_else(|e| e.into_inner());
+            let was = on.entry(*tx).or_insert(head);
+            *was = (*was).max(head);
+        }
     }
     new_head();
 }
@@ -478,6 +499,7 @@ pub(crate) fn height(w: &W) -> Option<u64> {
 pub fn new_head() {
     if let Some(a) = current() {
         a.0.answers.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, moving)| !*moving);
+        a.0.heads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         a.0.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
@@ -501,6 +523,7 @@ pub fn landed(at: &str, block: u64) {
         *was = (*was).max(block);
     }
     a.0.answers.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, m, _), (w, moving)| !*moving || m != "eth_blockNumber" || height(w).is_some_and(|h| h >= block));
+    a.0.heads.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, h| *h >= block);
 }
 
 pub fn floor_among<'a>(nodes: impl IntoIterator<Item = &'a str>) -> Option<u64> {
@@ -1003,11 +1026,88 @@ mod tests {
         let (a, b) = (head_of("a"), head_of("b"));
         sent_on(Some(&[3; 32]), a);
         sent("b", Some(&[3; 32]));
-        assert_eq!(head_of("b"), None, "the first broadcast let the heads go");
+        assert!(answered("b", "eth_blockNumber", &none).is_none(), "the first broadcast let the heads go");
         sent_on(Some(&[3; 32]), b);
         sent("c", Some(&[3; 32]));
         assert_eq!(head_at_broadcast(&[3; 32]), Some(0x21), "the highest of the nodes that took it; a node holding none changes nothing");
         sent("high", None);
         assert_eq!(head_at_broadcast(&[4; 32]), None, "no broadcast of it: no base");
+    }
+
+    fn receipt_of(tx: &[u8; 32], block: u64) -> (Value, W) {
+        (Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(tx))]), crate::wire::parse(format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x{block:x}\",\"status\":\"0x1\"}}", "ab".repeat(32)).as_bytes()).expect("a receipt"))
+    }
+
+    #[test]
+    fn a_head_heard_after_a_broadcast_is_not_kept_until_its_receipt() {
+        let w = |t: &str| crate::wire::parse(t.as_bytes()).expect("an answer");
+        let none = Value::Arr(Vec::new());
+        let _action = open(None);
+        note("n", "eth_blockNumber", &none, &w("\"0x10\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_some(), "no broadcast yet: the head is the action's");
+        sent("n", Some(&[1; 32]));
+        note("n", "eth_blockNumber", &none, &w("\"0x10\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_none(), "a reader after a send judging whether it landed: the head is asked again, never pinned on the block before it");
+        let (q, r) = receipt_of(&[9; 32], 0x11);
+        note("n", "eth_getTransactionReceipt", &q, &r);
+        note("n", "eth_blockNumber", &none, &w("\"0x11\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_none(), "another transaction's receipt: still asked again");
+        let (q, r) = receipt_of(&[1; 32], 0x11);
+        note("n", "eth_getTransactionReceipt", &q, &r);
+        note("n", "eth_blockNumber", &none, &w("\"0x12\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_some(), "its receipt seen: the head is the action's again");
+        sent("n", Some(&[2; 32]));
+        assert_eq!(head_at_broadcast(&[2; 32]), Some(0x12), "the next send's head");
+    }
+
+    #[test]
+    fn two_sends_out_keep_the_head_asked_again_until_both_receipts() {
+        let w = |t: &str| crate::wire::parse(t.as_bytes()).expect("an answer");
+        let none = Value::Arr(Vec::new());
+        let _action = open(None);
+        note("n", "eth_blockNumber", &none, &w("\"0x10\""));
+        sent("n", Some(&[1; 32]));
+        note("m", "eth_blockNumber", &none, &w("\"0x11\""));
+        sent("m", Some(&[2; 32]));
+        assert_eq!((head_at_broadcast(&[1; 32]), head_at_broadcast(&[2; 32])), (Some(0x10), Some(0x11)), "the second send has its head though the first is still out");
+        let (q, r) = receipt_of(&[1; 32], 0x12);
+        note("n", "eth_getTransactionReceipt", &q, &r);
+        note("n", "eth_blockNumber", &none, &w("\"0x12\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_none(), "one of two receipts: still asked again");
+        let (q, r) = receipt_of(&[2; 32], 0x12);
+        note("m", "eth_getTransactionReceipt", &q, &r);
+        note("n", "eth_blockNumber", &none, &w("\"0x12\""));
+        assert!(answered("n", "eth_blockNumber", &none).is_some(), "both receipts seen");
+    }
+
+    #[test]
+    fn a_broadcast_answered_with_another_hash_leaves_every_later_read_asking_the_head() {
+        struct Rising(std::sync::Arc<std::sync::atomic::AtomicU64>);
+        impl crate::rpc::Endpoint for Rising {
+            fn call(&mut self, method: &str, _: &Value) -> Result<W, crate::rpc::Trouble> {
+                match method {
+                    "eth_blockNumber" => Ok(W::of(crate::wire::Body::Str(format!("0x{:x}", 0x10 + self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst))))),
+                    m if m == crate::rpc::BROADCAST => Ok(W::of(crate::wire::Body::Str(format!("0x{}", "ee".repeat(32))))),
+                    _ => Ok(W::of(crate::wire::Body::Null)),
+                }
+            }
+            fn name(&self) -> String {
+                "rising".into()
+            }
+            fn place(&self) -> String {
+                "rising".into()
+            }
+        }
+        let heads = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let none = Value::Arr(Vec::new());
+        let _action = open(None);
+        let mut ep = crate::endpoints::remembering("rising", Box::new(Rising(heads.clone())));
+        let head = |ep: &mut Box<dyn crate::rpc::Endpoint + Send>| ep.call("eth_blockNumber", &none).ok().as_ref().and_then(height);
+        assert_eq!((head(&mut ep), head(&mut ep)), (Some(0x10), Some(0x10)), "before any send: the head once");
+        let raw = [0x02u8, 0xf8, 0x01];
+        let sent = crate::send::submit(ep.as_mut(), &raw, &zikaron::cryptox::keccak256(&raw));
+        assert!(sent.is_err(), "the node echoed another transaction");
+        assert_eq!((head(&mut ep), head(&mut ep)), (Some(0x11), Some(0x12)), "a buyer whose payment came back wrong: each read after it asks the head, never the block before the send");
+        assert_eq!(heads.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

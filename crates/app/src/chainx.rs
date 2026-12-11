@@ -215,7 +215,7 @@ pub fn said_of(w: &Why) -> String {
         Why::GasNotQty(s) => filln(Key::Tail034, &[s]),
         Why::NoAddress => t(Key::Tail013).to_string(),
         Why::Funds { need, have } => crate::action::funds_tail(*need, *have),
-        Why::OnChain { names, tx, block } => format!("{} · {tx} · {block}", names.join(" ")),
+        Why::OnChain { names, tx, block, .. } => format!("{} · {tx} · {block}", names.join(" ")),
         Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::NonceUnread { node } => filln(Key::TailNonceUnread, &[node]),

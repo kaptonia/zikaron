@@ -290,3 +290,52 @@ fn a_part_read_under_a_key_since_replaced_is_dropped_and_said_by_nobody() {
     assert_eq!(keep.load("notes"), None, "nor read back under the new key");
     assert!(zikaron_anchor::settled::unkept().is_empty(), "said by nobody");
 }
+
+#[test]
+fn a_read_whose_source_moved_on_keeps_its_part_in_the_machines_room_and_writes_nothing_home() {
+    if super::alone_in(module_path!(), "a_read_whose_source_moved_on_keeps_its_part_in_the_machines_room_and_writes_nothing_home") {
+        return;
+    }
+    vault_open();
+    let machine = app::home::machine_dir().expect("the machine directory");
+    let home = std::env::temp_dir().join(format!("zk-aside-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let part = format!("aside{}", std::process::id());
+    let mut t = app::task::Tasks::new();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    type Said = (Result<(), zikaron_anchor::settled::Unkept>, Option<app::fault::Known>, Result<(), zikaron_anchor::settled::Unkept>, bool);
+    let (said_tx, said_rx) = std::sync::mpsc::channel::<Said>();
+    let (p, h, room) = (part.clone(), home.clone(), machine.join(checked::DIR));
+    let _ = t.spawn(app::task::Kind::Record, move || {
+        let _ = go_rx.recv();
+        let kept = app::checkedx::settled_keeper().save(&p, b"{\"kept\":1}");
+        let home_write = app::home::put_at(&h, "moved-on", b"x").err().and_then(|f| f.which());
+        let was = std::fs::metadata(&room).map(|m| m.permissions());
+        if let Ok(w) = &was {
+            let mut ro = w.clone();
+            ro.set_readonly(true);
+            let _ = std::fs::set_permissions(&room, ro);
+        }
+        let unwritable = app::checkedx::settled_keeper().save(&format!("{p}x"), b"{}");
+        if let Ok(w) = was {
+            let _ = std::fs::set_permissions(&room, w);
+        }
+        let held_again = std::panic::catch_unwind(|| app::task::aside(|| -> () { panic!("inside") })).is_err() && app::task::ticket_void();
+        let _ = said_tx.send((kept, home_write, unwritable, held_again));
+        Ok(app::task::Done::Reconciled { label: String::new(), complete: true, entries: 0 })
+    });
+    t.new_epoch();
+    let _ = go_tx.send(());
+    let (kept, home_write, unwritable, held_again) = said_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the task ran");
+    assert!(matches!(unwritable, Err(zikaron_anchor::settled::Unkept::Said(_))), "a machine's room it cannot write is still said: {unwritable:?}");
+    assert!(held_again, "the ticket is back after a panic inside");
+    assert_eq!(kept, Ok(()), "the part read lands in the machine's room though the source moved on");
+    assert_eq!(home_write, Some(app::fault::Known::HomeUnreachable), "a write into the home it left is still refused");
+    assert!(machine.join(checked::DIR).join(checked::logs_file(&part)).exists(), "the machine's copy is there");
+    assert_eq!(app::checkedx::settled_keeper().load(&part).as_deref(), Some(&b"{\"kept\":1}"[..]), "the next read takes up from it");
+    assert!(!home.join("moved-on").exists(), "nothing written home");
+    assert!(zikaron_anchor::settled::unkept().is_empty(), "nothing said unkept");
+    let _ = std::fs::remove_file(machine.join(checked::DIR).join(checked::logs_file(&part)));
+    let _ = std::fs::remove_dir_all(&home);
+}

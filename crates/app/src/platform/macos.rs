@@ -435,3 +435,20 @@ pub(super) fn menu_bar_read() -> Vec<(String, Vec<(String, String, bool)>)> {
     }
     out
 }
+
+pub(super) fn open_package(path: &std::path::Path, _form: Option<crate::update::Form>) -> bool {
+    let Some(text) = path.to_str() else { return false };
+    // SAFETY: the classes and selectors are AppKit's and Foundation's own; every object is checked for nil before it is sent a message, and the string is copied by Foundation before `text` goes.
+    unsafe {
+        let workspace = message(objc_getClass(c"NSWorkspace".as_ptr()), "sharedWorkspace");
+        if workspace.is_null() {
+            return false;
+        }
+        let url = send1(objc_getClass(c"NSURL".as_ptr()), "fileURLWithPath:", ns_string(text));
+        if url.is_null() {
+            return false;
+        }
+        let open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        open(workspace, sel("openURL:"), url)
+    }
+}

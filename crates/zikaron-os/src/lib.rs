@@ -11,6 +11,7 @@ use windows as imp;
 pub mod cli_path;
 pub mod door;
 pub mod machine;
+mod own;
 pub mod proxy;
 pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windows, place_of as proxy_place_of, Place as ProxyPlace, Proxies};
 
@@ -18,6 +19,10 @@ pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windo
 compile_error!("zikaron-os has an implementation for unix and one for Windows; this system has neither");
 
 use std::path::Path;
+
+pub fn open_folder(dir: &Path) -> bool {
+    own::open_folder(dir)
+}
 
 fn named(what: &str, subject: impl std::fmt::Display, e: std::io::Error) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("{what} {subject}: {e}"))
@@ -100,6 +105,10 @@ impl Options {
 pub fn owner_only(o: &mut Options) -> &mut Options {
     o.owner_only = true;
     o
+}
+
+pub fn owner_runs(path: &Path) -> std::io::Result<()> {
+    imp::owner_runs(path).map_err(|e| named("owner-run", path.display(), e))
 }
 
 pub fn is_owner_only(path: &Path) -> std::io::Result<bool> {

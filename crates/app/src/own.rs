@@ -50,6 +50,28 @@ pub const DEPLOYMENTS: [crate::deploy::Deployment; 4] = [
     deploy_row("op-mainnet", crate::lang::Key::ChainOpMainnet, crate::deploy::Kind::Preset),
 ];
 
+pub const UPDATE_PAGE: &str = "https://api.github.com";
+
+pub const UPDATE_REPO: &str = "kaptonia/zikaron";
+
+pub const UPDATE_PUBLISHER: &str = "0x3be672658efa08b9820bbebaf7c4f0e77433f878";
+
+pub const UPDATE_DEPLOY: &str = "mainnet";
+
+pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
+    update_row(crate::update::Form::Dmg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.dmg"),
+    update_row(crate::update::Form::Pkg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.pkg"),
+    update_row(crate::update::Form::Deb, "linux", "x86_64", "zikaron-desk_{v}_amd64.deb"),
+    update_row(crate::update::Form::AppImage, "linux", "x86_64", "ZIKARON-{v}-x86_64.AppImage"),
+    update_row(crate::update::Form::Zip, "windows", "x86_64", "ZIKARON-{v}-windows-x86_64.zip"),
+    update_row(crate::update::Form::Msi, "windows", "x86_64", "ZIKARON-{v}-windows-x86_64.msi"),
+    update_row(crate::update::Form::Source, "", "", "zikaron-{v}-src.tar.gz"),
+];
+
+const fn update_row(form: crate::update::Form, os: &'static str, arch: &'static str, name: &'static str) -> crate::update::Package {
+    crate::update::Package { form, os, arch, name }
+}
+
 const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {

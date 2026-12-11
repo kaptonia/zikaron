@@ -908,6 +908,61 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     out
 }
 
+fn gas_times_fee(line: &str) -> bool {
+    let mut bare = String::new();
+    let mut quoted = false;
+    let mut last = ' ';
+    for ch in line.chars() {
+        if ch == '"' && last != '\\' {
+            quoted = !quoted;
+        } else if !quoted {
+            bare.push(ch);
+        }
+        last = ch;
+    }
+    bare.split([',', ';', '{', '}']).any(|piece| {
+        let words: Vec<&str> = piece.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        let labels: Vec<String> = piece.split("::").flat_map(|p| p.split(|c: char| c == ' ' || c == '(')).filter_map(|w| w.strip_suffix(':').map(str::to_string)).collect();
+        let named: Vec<&str> = words.iter().copied().filter(|w| !labels.iter().any(|l| l == w)).collect();
+        let times = piece.contains(" * ") || ["saturating_mul", "checked_mul", "wrapping_mul"].iter().any(|m| piece.contains(m));
+        let gas = named.iter().any(|w| w.to_ascii_lowercase().contains("gas") && !w.to_ascii_lowercase().contains("per_gas"));
+        let fee = named.iter().any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.contains("fee") || w.contains("price") || w.contains("per_gas")
+        });
+        times && gas && fee
+    })
+}
+
+#[test]
+fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
+    for was in [
+        "let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2).saturating_mul(calls as u128);",
+        "let cost = u128::from(tf.gas_limit).saturating_mul(u128::from(tf.max_fee));",
+        "let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));",
+    ] {
+        assert!(gas_times_fee(was), "the gauge sees the hand-rolled forms: {was}");
+    }
+    assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
+    assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
+    const TEST_TOOLING: &str = "zikaron-campaign";
+    let formula = Path::new("zikaron-anchor").join("src").join("send.rs");
+    let mut found = Vec::new();
+    for (path, text) in shipped_crate_files() {
+        if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
+            continue;
+        }
+        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for line in code_only(shipped).lines() {
+            if gas_times_fee(line) {
+                found.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "gas times fee is multiplied in one place only, `Fees::at_gas`: {found:?}");
+    assert!(found[0].0.ends_with(&formula) && found[0].1.contains("self.max_fee as u128 * gas as u128") && found[0].1.contains("self.data"), "{found:?}");
+}
+
 #[test]
 fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable() {
     let (mut named, mut read) = (Vec::new(), Vec::new());
@@ -4775,7 +4830,7 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
             Some(lines) => {
                 assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
                 assert_eq!(previous, last, "{id}'s previous number is the last release's");
-                assert_eq!(number, last.map_or(1, |l| l + 1), "{id} is one past the last release, or new at one");
+                assert!(last.map_or(number == 1, |l| number > l), "{id} is past the last release's number (the highest of the family's, plus one), or new at one");
             }
         }
     }

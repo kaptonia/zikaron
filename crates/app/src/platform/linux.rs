@@ -293,3 +293,7 @@ pub(super) fn menu_takes_key(_chars: &str) -> bool {
 pub(super) fn menu_bar_read() -> Vec<(String, Vec<(String, String, bool)>)> {
     Vec::new()
 }
+
+pub(super) fn open_package(path: &std::path::Path, _form: Option<crate::update::Form>) -> bool {
+    path.parent().is_some_and(zikaron_os::open_folder)
+}

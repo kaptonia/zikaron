@@ -2163,7 +2163,7 @@ impl From<zikaron_send::Trouble> for Fault {
     fn from(t: zikaron_send::Trouble) -> Fault {
         let f = match (&t.code, &t.why) {
             (zikaron_send::Code::ScanRefused, zikaron_send::Why::Scan { refused, .. }) => Fault::scan_refused(crate::lang::both_of(|| crate::chainx::said_of(&t.why)), refused),
-            (zikaron_send::Code::OnChain, zikaron_send::Why::OnChain { names, tx, block }) => {
+            (zikaron_send::Code::OnChain, zikaron_send::Why::OnChain { names, tx, block, .. }) => {
                 Fault { on_chain: Some((names.clone(), tx.clone(), *block)), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
             }
             _ => Fault::known(known_of_sent(t.code), crate::lang::both_of(|| crate::chainx::said_of(&t.why))),

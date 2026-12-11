@@ -76,6 +76,8 @@ pub enum Gas {
 pub struct GasReads {
     pub who: Option<crate::key::Address>,
     pub each: Vec<(u64, Gas)>,
+    pub turn: u64,
+    pub voided: Vec<(u64, u64)>,
 }
 
 impl GasReads {
@@ -99,9 +101,36 @@ impl GasReads {
     pub fn forget(&mut self, chains: &[u64]) {
         self.each.retain(|(c, _)| !chains.contains(c));
     }
+
+    pub fn begin(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
+    }
+
+    pub fn void(&mut self, chain: u64) {
+        self.each.retain(|(c, _)| *c != chain);
+        self.voided.retain(|(c, _)| *c != chain);
+        self.voided.push((chain, self.turn));
+    }
+
+    pub fn landed_in(&mut self, who: crate::key::Address, chain: u64, gas: Gas, turn: u64) {
+        if self.voided.iter().any(|(c, at)| *c == chain && *at >= turn) {
+            return;
+        }
+        self.landed(who, chain, gas);
+    }
+
+    pub fn owed_since(&self, turn: u64, but: Option<u64>) -> bool {
+        self.voided.iter().any(|(c, at)| *at >= turn && Some(*c) != but)
+    }
+
+    pub fn clear(&mut self) {
+        let turn = self.turn;
+        *self = GasReads { turn, ..GasReads::default() };
+    }
 }
 
-pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address) -> crate::task::Done {
+pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address, turn: u64) -> crate::task::Done {
     use crate::task::{Done, Kind};
     crate::task::stage_at(Kind::ChainGas, 0);
     let total = chains.len() as u64;
@@ -113,9 +142,9 @@ pub fn read_gas(chains: Vec<(u64, Vec<String>)>, who: crate::key::Address) -> cr
     let got = zikaron_anchor::endpoints::each_chain(each, move |chain, eps: Vec<crate::chainx::Endpoint>| crate::chainx::balance(&eps, chain, &who).map(|(wei, _)| wei).map_err(|f| f.human().to_string()), |chain, got| {
         done += 1;
         crate::task::count(Kind::ChainGas, done, total);
-        crate::task::land_part(Done::ChainGas { who, chain, gas: gas_of(got) });
+        crate::task::land_part(Done::ChainGas { who, chain, gas: gas_of(got), turn });
     });
-    Done::ChainsGas { who, each: got.iter().map(|(c, g)| (*c, gas_of(g))).collect() }
+    Done::ChainsGas { who, each: got.iter().map(|(c, g)| (*c, gas_of(g))).collect(), turn }
 }
 
 fn gas_of(got: &zikaron_anchor::endpoints::Got<u128, String>) -> Gas {

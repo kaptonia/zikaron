@@ -16,7 +16,7 @@ pub struct Deployment {
     pub chain_id: u64,
     pub registry: &'static str,
     pub from_block: u64,
-    pub nodes: [&'static str; 2],
+    pub nodes: &'static [&'static str],
     pub own: crate::own::DeployOwn,
 }
 
@@ -95,7 +95,7 @@ impl Deployment {
     }
 
     pub fn endpoint_specs(&self) -> Vec<String> {
-        specs(self.chain_id, &self.nodes)
+        specs(self.chain_id, self.nodes)
     }
 
     pub fn cells(&self) -> Cells {
@@ -107,9 +107,16 @@ impl Deployment {
             nodes: self.nodes.join("\n"),
         }
     }
+
+    pub fn is(&self, chain_id: Option<u64>, registry: Option<crate::key::Address>, from_block: u64, endpoints: &[String]) -> bool {
+        let nodes = |specs: &[String]| -> std::collections::BTreeSet<String> {
+            specs.iter().map(|x| crate::chainx::Endpoint::parse(x).map(|e| e.spec()).unwrap_or_else(|| x.clone())).collect()
+        };
+        chain_id == Some(self.chain_id) && registry == Some(self.registry_address()) && from_block == self.from_block && nodes(endpoints) == nodes(&self.endpoint_specs())
+    }
 }
 
-fn specs(chain: u64, nodes: &[&str; 2]) -> Vec<String> {
+fn specs(chain: u64, nodes: &[&str]) -> Vec<String> {
     nodes.iter().map(|u| format!("{chain}={u}")).collect()
 }
 
@@ -118,13 +125,7 @@ pub fn of_chain(chain_id: Option<u64>, registry: Option<crate::key::Address>) ->
 }
 
 pub fn same_as_row(chain_id: Option<u64>, registry: Option<crate::key::Address>, from_block: u64, endpoints: &[String]) -> Option<&'static Deployment> {
-    let nodes = |specs: &[String]| -> std::collections::BTreeSet<String> {
-        specs.iter().map(|x| crate::chainx::Endpoint::parse(x).map(|e| e.spec()).unwrap_or_else(|| x.clone())).collect()
-    };
-    let have = nodes(endpoints);
-    KNOWN.iter().find(|d| {
-        chain_id == Some(d.chain_id) && registry == Some(d.registry_address()) && from_block == d.from_block && have == nodes(&d.endpoint_specs())
-    })
+    KNOWN.iter().find(|d| d.is(chain_id, registry, from_block, endpoints))
 }
 
 
@@ -137,7 +138,8 @@ mod tests {
         for d in KNOWN {
             let _ = d.registry_address();
             assert!(d.nodes.iter().all(|u| u.starts_with("https://")), "公共节点须 TLS");
-            assert_ne!(d.nodes[0], d.nodes[1], "两处须不同");
+            assert!(d.nodes.len() >= 2, "至少两家");
+            assert!(d.nodes.iter().enumerate().all(|(i, u)| !d.nodes[..i].contains(u)), "各处互不相同");
             assert_ne!(d.name, CUSTOM);
         }
         assert_eq!(choices().last(), Some(&CUSTOM));
@@ -189,5 +191,18 @@ mod tests {
             assert_eq!(same_as_row(Some(d.chain_id + 1), Some(d.registry_address()), d.from_block, &eps), None, "链号差即不是");
         }
         assert_eq!(same_as_row(None, None, 0, &[]), None);
+    }
+
+    #[test]
+    fn a_row_of_three_nodes_is_read_by_all_three() {
+        let d = Deployment { nodes: &["https://a.example", "https://b.example", "https://c.example"], ..KNOWN[0] };
+        let specs = d.endpoint_specs();
+        assert_eq!(specs, ["a", "b", "c"].iter().map(|x| format!("{}=https://{x}.example", d.chain_id)).collect::<Vec<_>>());
+        assert_eq!(d.cells().nodes, "https://a.example\nhttps://b.example\nhttps://c.example");
+        assert_eq!(d.cells().endpoints, specs.join(" "));
+        let mut eps = specs.clone();
+        eps.reverse();
+        assert!(d.is(Some(d.chain_id), Some(d.registry_address()), d.from_block, &eps), "all three, in any order");
+        assert!(!d.is(Some(d.chain_id), Some(d.registry_address()), d.from_block, &specs[..2]), "two of the three is not the row");
     }
 }

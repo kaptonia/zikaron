@@ -128,7 +128,19 @@ pub fn estimate(a: &GasAsk) -> Result<Estimate, Trouble> {
     let (fees, more_left) = node::fees(eps, chain);
     let fees_left: Vec<Why> = left.into_iter().chain(more_left).collect();
     let fees = fees.with_estimate(gas);
+    let to = call.member("to").and_then(Value::as_str).and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()).ok_or_else(|| Trouble::new(Code::ChainShape, Why::Text(format!("{call:?}"))))?;
+    let fees = fees.with_data(data_fee(eps, &fees.draft(chain, to, 0, data))?);
     Ok(Estimate { gas, calldata: zikaron::hexfmt::encode(data), fees, fees_left, head_time })
+}
+
+pub fn data_fee(eps: &[Endpoint], tx: &zikaron_anchor::send::Unsigned) -> Result<u128, Trouble> {
+    let shape = |_: &str, w: &Value| Trouble::new(Code::ChainShape, Why::Text(format!("{w:?}")));
+    zikaron_anchor::send::data_fee(tx, &mut |method, params| node::ask(eps, method, params).map(|r| r.value), &shape)
+}
+
+fn resent_with_data(eps: &[Endpoint], chain: u64, to: [u8; 20], nonce: u64, input: &[u8], fees: Fees) -> Option<Fees> {
+    let tx = zikaron_anchor::send::Unsigned { nonce, ..fees.draft(chain, to, 0, input) };
+    data_fee(eps, &tx).ok().map(|d| fees.with_data(d))
 }
 
 pub fn funds_gate(b: &Batch, signer: &dyn Signer, fees: Fees, note: &dyn Fn(Note)) -> Result<(), Trouble> {
@@ -173,6 +185,13 @@ pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
     t.retold(Why::Each(all))
 }
 
+pub fn held_by_the_answered(answered: &[(String, Vec<[u8; 32]>)], hash: &[u8; 32]) -> bool {
+    let says: Vec<Vec<u8>> = answered.iter().map(|(_, found)| vec![u8::from(found.contains(hash))]).collect();
+    let places: Vec<Vec<String>> = answered.iter().map(|(p, _)| vec![p.clone()]).collect();
+    let kept: Vec<usize> = if says.windows(2).all(|w| w[0] == w[1]) { (0..says.len()).collect() } else { zikaron_anchor::endpoints::two_alike(&says, &places).unwrap_or_default() };
+    kept.first().and_then(|i| says.get(*i)).is_some_and(|s| s == &[1])
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikaron_anchor::revoke::Sites, from: &[u8; 20], hashes: &[[u8; 32]], start: u64, lineage: &[[u8; 20]]) -> Result<Option<u64>, Trouble> {
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
@@ -180,6 +199,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
     let lineage: Vec<[u8; 20]> = if lineage.is_empty() { vec![*from] } else { lineage.to_vec() };
     let registries = sites.registries(&[*registry]);
     let mut found: Vec<zikaron_anchor::send::OnChain> = Vec::new();
+    let mut answered: Vec<(String, Vec<[u8; 32]>)> = Vec::new();
     let mut latest: Option<u64> = None;
     let mut heard = false;
     let mut over: Vec<zikaron_anchor::scan::Refusal> = Vec::new();
@@ -222,6 +242,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
             Ok(got) => {
                 heard = true;
                 latest = latest.max(got.latest);
+                answered.push((zikaron_anchor::endpoints::place_of(u.for_transport()), got.found.iter().map(|x| x.hash).collect()));
                 for x in got.found {
                     match found.iter_mut().find(|f| f.hash == x.hash) {
                         Some(f) if f.block <= x.block => {}
@@ -248,7 +269,8 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
         found.sort_by_key(|f| (f.block, f.hash));
         let earliest = found[0];
         let names = found.iter().map(|f| zikaron::hexfmt::encode(&f.hash)).collect();
-        return Err(Trouble::new(Code::OnChain, Why::OnChain { names, tx: zikaron::hexfmt::encode(&earliest.tx), block: earliest.block }));
+        let agreed = found.iter().filter(|f| held_by_the_answered(&answered, &f.hash)).map(|f| zikaron::hexfmt::encode(&f.hash)).collect();
+        return Err(Trouble::new(Code::OnChain, Why::OnChain { names, agreed, tx: zikaron::hexfmt::encode(&earliest.tx), block: earliest.block }));
     }
     if !heard {
         return Err(match (first, over.is_empty()) {
@@ -860,7 +882,29 @@ pub fn wait(
             }
         }
     }
-    let confirm = confirm.unwrap_or(Confirm::NotYet);
+    let mut confirm = confirm.unwrap_or(Confirm::NotYet);
+    let held = match &confirm {
+        Confirm::NotYet => Some(latest_held(&txs, |t| node::tx_as_held(reads, chain, t))),
+        _ => None,
+    };
+    let in_block = matches!(&held, Some(node::AsHeld::Held(v)) if v.member("blockNumber").is_some_and(|b| *b != Value::Null));
+    if in_block && !elsewhere {
+        let mut looked: Option<Confirm> = None;
+        for (h, t) in hashes.iter().zip(&txs) {
+            let c = zikaron_anchor::send::confirm_each(&mut refs, h, std::time::Duration::ZERO, &[]);
+            let included = matches!(c, Confirm::Included { .. });
+            if looked.as_ref().is_none_or(|was| rank(&c) > rank(was)) {
+                looked = Some(c);
+                if included {
+                    tx = t.clone();
+                    break;
+                }
+            }
+        }
+        if let Some(c) = looked.filter(|c| rank(c) >= rank(&Confirm::NotYet)) {
+            confirm = c;
+        }
+    }
     let waited = began.elapsed().as_secs();
     let calldata = Queue::hashes(&ids).map(|h| zikaron::hexfmt::encode(&calldata_of(&h, carried))).unwrap_or_default();
     let receipt = match &confirm {
@@ -870,10 +914,6 @@ pub fn wait(
         Confirm::Split { has, not_yet } => Receipt::Split { has: has.clone(), not_yet: not_yet.clone() },
     };
     let anchored = matches!(confirm, Confirm::Included { status: 1, .. });
-    let held = match &confirm {
-        Confirm::NotYet => Some(latest_held(&txs, |t| node::tx_as_held(reads, chain, t))),
-        _ => None,
-    };
     let unheld = match (&confirm, &held, sender) {
         (Confirm::NotYet, Some(node::AsHeld::Nobody | node::AsHeld::NoNode), Some(who)) => unheld(reads, chain, &txs, &ids, nonce, who, carried),
         _ => Unheld::Wait,
@@ -886,13 +926,13 @@ pub fn wait(
     let voided = matches!(unheld, Unheld::Void);
     let stuck = match unheld {
         Unheld::Again(s) | Unheld::Unserved(s) => Some(s),
-        _ => held.and_then(node::AsHeld::held).and_then(|v| stuck_of(reads, chain, &txs, &v)),
+        _ => held.and_then(node::AsHeld::held).filter(|_| !in_block).and_then(|v| stuck_of(reads, chain, &txs, &v)),
     };
     let landing = sender.map(|s| Landing { urls: urls.clone(), registry: s.registry, from: s.from });
     Ok(Heard { tx, chain, txs, ids, confirmed: anchored, receipt, gas, calldata, stuck, voided, waited, landing, kept: None })
 }
 
-fn latest_held(txs: &[String], ask: impl Fn(&str) -> node::AsHeld) -> node::AsHeld {
+pub(crate) fn latest_held(txs: &[String], ask: impl Fn(&str) -> node::AsHeld) -> node::AsHeld {
     let mut unread = false;
     let mut no_node = false;
     for t in txs.iter().rev() {
@@ -992,7 +1032,7 @@ enum VoidSaid {
     Unread,
 }
 
-fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], mine: Option<u64>) -> Result<(Option<u64>, bool), Code> {
+pub(crate) fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], mine: Option<u64>) -> Result<(Option<u64>, bool), Code> {
     let (urls, _) = serving_urls(urls, chain).map_err(|t| t.code)?;
     let params = Value::Arr(vec![Value::Str(zikaron::hexfmt::encode(from)), Value::Str("latest".into())]);
     let txs = txs.to_vec();
@@ -1075,7 +1115,10 @@ fn again_of(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce
     .ok();
     let offer = match (txs.len() > RESENDS_MAX, now.base, gas) {
         (true, _, _) => Offer::Spent,
-        (false, Some(base_now), Some(gas)) => Offer::Unheld { fees: now.fees.with_estimate(gas), base_now },
+        (false, Some(base_now), Some(gas)) => match resent_with_data(&eps, chain, who.registry, nonce, &input, now.fees.with_estimate(gas)) {
+            Some(fees) => Offer::Unheld { fees, base_now },
+            None => Offer::PriceUnread,
+        },
         (false, _, _) => Offer::PriceUnread,
     };
     let sent = match &offer {
@@ -1100,7 +1143,7 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
     let qty = |k: &str| text_member(held, k).as_deref().and_then(node::wei).and_then(|n| u64::try_from(n).ok());
     let addr = |k: &str| text_member(held, k).as_deref().and_then(zikaron::hexfmt::decode).and_then(|b| <[u8; 20]>::try_from(b).ok());
     let input = text_member(held, "input").as_deref().and_then(zikaron::hexfmt::decode)?;
-    let sent = Fees { max_fee: qty("maxFeePerGas")?, priority: qty("maxPriorityFeePerGas")?, gas_limit: qty("gas")?, from_chain: true };
+    let sent = Fees { max_fee: qty("maxFeePerGas")?, priority: qty("maxPriorityFeePerGas")?, gas_limit: qty("gas")?, from_chain: true, data: 0 };
     let (from, nonce, to) = (addr("from")?, qty("nonce")?, addr("to")?);
     let (offer, left) = if txs.len() > RESENDS_MAX {
         (Offer::Spent, Vec::new())
@@ -1108,7 +1151,10 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
         let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
         let now = node::fee_reading(&eps, chain);
         let offer = match now.base {
-            Some(base_now) if base_now > sent.max_fee => Offer::Resend { fees: Fees::replacing(sent, now.fees), base_now },
+            Some(base_now) if base_now > sent.max_fee => match resent_with_data(&eps, chain, to, nonce, &input, Fees::replacing(sent, now.fees)) {
+                Some(fees) => Offer::Resend { fees, base_now },
+                None => Offer::PriceUnread,
+            },
             Some(base_now) => Offer::NotAbove { base_now },
             None => Offer::PriceUnread,
         };
@@ -1123,11 +1169,17 @@ mod tests {
     use super::*;
 
     fn local(answer: fn(&str) -> &'static str) -> NodeAddr {
+        local_with(move |m, _| answer(m).to_string())
+    }
+
+    fn local_with(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> NodeAddr {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", l.local_addr().expect("addr"));
+        let answer = std::sync::Arc::new(answer);
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
+                let answer = answer.clone();
                 std::thread::spawn(move || {
                     let mut s = s;
                     let mut raw = Vec::new();
@@ -1147,7 +1199,7 @@ mod tests {
                     };
                     let method = body.split("\"method\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
                     let id = body.split("\"id\":").nth(1).and_then(|r| r.split([',', '}']).next()).unwrap_or("1").trim().to_string();
-                    let member = if method == "eth_chainId" { r#""result":"0x7a69""# } else { answer(&method) };
+                    let member = if method == "eth_chainId" { r#""result":"0x7a69""#.to_string() } else { answer(&method, &body) };
                     let body = format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",{member}}}");
                     let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
                 });
@@ -1162,6 +1214,43 @@ mod tests {
         assert_eq!(latest_held(&txs, |_| node::AsHeld::Nobody), node::AsHeld::Nobody);
         assert_eq!(latest_held(&txs, |t| if t == "0xa" { node::AsHeld::Unread } else { node::AsHeld::Nobody }), node::AsHeld::Unread);
         assert_eq!(latest_held(&txs, |t| if t == "0xa" { node::AsHeld::Held(Value::Null) } else { node::AsHeld::Unread }), node::AsHeld::Held(Value::Null));
+    }
+
+    #[test]
+    fn a_transaction_found_in_a_block_is_never_stuck_and_the_receipt_is_looked_at_again() {
+        crate::node::forget_serving();
+        let tx = format!("0x{}", "ab".repeat(32));
+        let in_block = r#""result":{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111","blockNumber":"0x10","from":"0x2222222222222222222222222222222222222222","gas":"0x5208","hash":"0xabababababababababababababababababababababababababababababababab","input":"0x","maxFeePerGas":"0x10","maxPriorityFeePerGas":"0x1","nonce":"0x5","to":"0x3333333333333333333333333333333333333333"}"#;
+        let receipt = r#""result":{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111","blockNumber":"0x10","status":"0x1"}"#;
+        let refused = r#""error":{"code":-32005,"message":"rate limit"}"#;
+        let ask = |urls: Vec<NodeAddr>| wait(urls, 31337, vec![tx.clone()], vec![format!("0x{}", "cd".repeat(32))], None, std::time::Duration::from_millis(300), &[std::time::Duration::from_millis(50)], None, None, None).expect("heard");
+        let behind = local_with(|m, _| if m == "eth_getTransactionReceipt" || m == "eth_getTransactionByHash" { r#""result":null"#.into() } else { r#""result":"0x1""#.into() });
+        let limited = local_with(move |m, _| match m {
+            "eth_getTransactionReceipt" => refused.into(),
+            "eth_getTransactionByHash" => in_block.into(),
+            _ => r#""result":"0x1""#.into(),
+        });
+        let heard = ask(vec![behind, limited]);
+        assert!(heard.stuck.is_none(), "one node behind, the other's receipt question limited but its record in a block: never offered a resend, {:?}", heard.stuck);
+        assert_eq!(heard.receipt, Receipt::NotYet);
+        let mined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let node_of = |found: bool| {
+            let mined = mined.clone();
+            local_with(move |m, _| match m {
+                "eth_getTransactionReceipt" if mined.load(std::sync::atomic::Ordering::SeqCst) => receipt.into(),
+                "eth_getTransactionReceipt" if found => refused.into(),
+                "eth_getTransactionReceipt" => r#""result":null"#.into(),
+                "eth_getTransactionByHash" if found => {
+                    mined.store(true, std::sync::atomic::Ordering::SeqCst);
+                    in_block.into()
+                }
+                "eth_getTransactionByHash" => r#""result":null"#.into(),
+                _ => r#""result":"0x1""#.into(),
+            })
+        };
+        let heard = ask(vec![node_of(false), node_of(true)]);
+        assert_eq!(heard.receipt, Receipt::Included { status: 1, block: 0x10 }, "the look after finding it in a block: two receipts alike, the batch landed");
+        assert!(heard.confirmed && heard.stuck.is_none());
     }
 
     #[test]
@@ -1403,6 +1492,34 @@ mod tests {
         let h = wait(vec![unread], 31337, vec![tx], ids, None, std::time::Duration::ZERO, &[], Some(who), Some(4), None).expect("heard");
         let s = h.stuck.expect("a stuck batch");
         assert_eq!((s.offer, s.unpriced, h.receipt), (Offer::PriceUnread, Some(Unpriced::Unread), Receipt::Unused));
+    }
+
+    #[test]
+    fn a_batch_offered_again_on_a_chain_that_charges_for_data_carries_the_charge_or_no_price() {
+        let who = Sender { from: [0x22; 20], registry: [0x11; 20] };
+        let ids = vec![format!("0x{}", "33".repeat(32))];
+        let tx = format!("0x{}", "44".repeat(32));
+        fn priced(m: &str, call: &'static str) -> Option<&'static str> {
+            match m {
+                "eth_chainId" => Some("\"0x7a69\""),
+                "eth_blockNumber" => Some("\"0x40\""),
+                "eth_getBlockByNumber" => Some("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}"),
+                "eth_feeHistory" => Some("{\"oldestBlock\":\"0x3e\",\"reward\":[[\"0x5f5e100\"]]}"),
+                "eth_estimateGas" => Some("\"0xc350\""),
+                "eth_getCode" => Some("\"0x6080\""),
+                "eth_call" => Some(call),
+                _ => None,
+            }
+        }
+        let read = rpc_node(|m| priced(m, "\"0x0000000000000000000000000000000000000000000000000000000000001b58\""));
+        let s = again_of(&[read], 31337, std::slice::from_ref(&tx), &ids, 4, who, None).expect("a stuck batch");
+        match s.offer {
+            Offer::Unheld { fees, .. } => assert_eq!((fees.data, fees.cap_wei() - fees.max_fee as u128 * fees.gas_limit as u128), (7_000, 7_000), "the charge read for the transaction resent, in its cap"),
+            other => panic!("offered {other:?}"),
+        }
+        let unread = rpc_node(|m| priced(m, "\"0x7b\""));
+        let s = again_of(&[unread], 31337, std::slice::from_ref(&tx), &ids, 4, who, None).expect("a stuck batch");
+        assert_eq!(s.offer, Offer::PriceUnread, "a charge that does not read is no price, never a price without it");
     }
 
     #[test]

@@ -2,6 +2,45 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.3
+
+This release can check for and download updates in the app, offering a package for install only once it is verified on chain; Windows gets an installer; while waiting for a receipt every node is asked at once and two places giving the same receipt count; and on chains such as OP Mainnet that charge an L1 data fee, estimates, fee caps and balance checks include that fee.
+
+### Upgrading from 0.2.2
+
+- **Install over the old version and keep using your data**; there is nothing to do by hand. This machine's data stays where it is; this release does not change the format of ledgers, settings or record packages. The two new update switches are written to the machine settings only once changed, so 0.2.2 still reads the data this release writes.
+- **On Windows, moving from the zip to the installer**: if you turned on "Enable the zikaron command" in the old version, turn it off under Settings > Command line and AI control first, then quit, delete the unpacked folder and run the installer. This machine's data is in `%LOCALAPPDATA%\ZIKARON\` either way; nothing needs moving.
+- From 0.2.1, see "Upgrading from 0.2.1" under 0.2.2 below.
+
+### Checking for and downloading updates
+
+- **An updates card under Settings > About**: whether you are up to date, a release found with its date and size, "Download update", and "Cancel" midway. Two switches: "Check for updates automatically" (on by default; once after unlocking, then a full day apart) and "Download updates automatically" (off by default). Only a release higher than this one is offered, drafts and pre-releases aside; a higher release without this machine's kind of package says "No package for this machine". A release found, and a package downloaded and verified, each bring a notice that stays until you close it, with "Download update" or "Install" on it.
+- **A downloaded package passes two checks before "Install" is offered**: the release page's checksums, then a record in the publisher's ledger, anchored on Ethereum mainnet, naming it with that digest. A package that fails is deleted; one the chain could not be read for is kept as "not yet verified", and "Try again" checks it again.
+- **"Install" hands the package to the system, for you to install**: macOS opens the disk image, Windows installed by the installer opens the new installer, and otherwise the package's folder is opened. The package's digest is computed again first, and a package that no longer matches is deleted with a word why; if the system cannot open it, you are told where it is. Each system takes its own kind of package: macOS the disk image, Linux the AppImage or the deb, Windows the installer where it was installed by one and the zip where it was unpacked.
+- It reaches only the release page and that release's files, with no version, system or identifying detail in the requests; the command line and MCP never connect.
+
+### Windows installer
+
+- **A new `ZIKARON-0.2.3-windows-x86_64.msi`**: for the whole machine or for you only; it adds "Zikaron" to the Start menu. The installer wizard is in Simplified Chinese. Before installing, a "附加任务" (Additional Tasks) page has two checkboxes, both checked and either can be cleared: "添加到 PATH" (Add to PATH), so a new terminal runs `zikaron`, and "创建桌面快捷方式" (Create a desktop shortcut), which puts a "Zikaron" shortcut on the desktop; both "下一步" (Next) and "高级" (Advanced) pass through this page. A silent install leaves either out with `ADD_TO_PATH=0` or `DESKTOP_SHORTCUT=0`. A new version replaces the old one and keeps the choices made before; a lower one is refused. Uninstalling removes the programs, the Start menu item, the desktop shortcut and the `PATH` entry, and keeps the machine data. The zip is still provided.
+- Installed by the installer, "Enable the zikaron command" leaves `PATH` alone: it shows "Provided by the installed package" when the installer added its folder to `PATH`, and otherwise says the command is not on PATH and that running the installer again adds it.
+- The installer began as a contribution by yihtseu (https://github.com/kaptonia/galeed/pull/1), with thanks.
+
+### Chains and fees
+
+- **L1 data fee**: on chains such as OP Mainnet that charge an L1 data fee, the estimate, fee cap and balance check of anchoring, a revocation notice, a key change, a chain-move fee, an enrolment, a ledger upgrade and a resend's quote all include it. Where that fee cannot be read, you are told why and nothing is sent.
+- While waiting for a receipt every node is asked at once, and two places giving the same receipt count it as in a block; a node in the list that lags or hangs no longer makes a send wait out the deadline.
+- Pressing a single send such as a key change again first asks every node whether the earlier transaction landed, no longer the first node in the list alone; one already in a block is no longer offered a higher-fee resend.
+- The gas balance of each chain under Settings > Network is read again after you pay on that chain.
+
+### Command line
+
+- When sending finds entries already on chain, only the entries every answering node says are on chain leave the queue; a queue that cannot be written answers `E_UNREADABLE` with the reason.
+- On a machine set up by the installer, `cli-path` answers `state` `provided`; where the installer did not add its folder to `PATH` it answers `unsupported`, and `--open` is refused `E_CLI_PATH_UNSUPPORTED`, saying that running the installer again adds it.
+
+### Fixes
+
+- Switching identity while a chain is read in the background no longer says the reading was not kept.
+
 ## 0.2.2
 
 This version lets one environment variable say where this machine's data lives; "Verify record" can check an original; a new record is confirmed before it is written; each chain's gas balance and every fee are said in that chain's own unit.

@@ -455,7 +455,7 @@ fn fetch(url: &str, limit: Duration) -> Fetched {
 
 pub const REDIRECTS: usize = 5;
 
-fn redirected(from: &Target, location: &str) -> Option<Target> {
+pub(crate) fn redirected(from: &Target, location: &str) -> Option<Target> {
     crate::read_address(&resolve_reference(from, location.trim())?).ok()
 }
 

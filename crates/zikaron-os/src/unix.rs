@@ -21,6 +21,10 @@ pub fn open_to_others(path: &Path, group_only: bool) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(if group_only { 0o640 } else { 0o644 }))
 }
 
+pub fn owner_runs(path: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
 pub fn is_owner_only(path: &Path) -> std::io::Result<bool> {
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o077 == 0)
 }
@@ -379,6 +383,20 @@ pub fn cli_unsupported(cli: &Path) -> Option<String> {
     None
 }
 
+pub(crate) fn same_dir(entry: &str, dir: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let entry = entry.trim();
+    !entry.is_empty() && real(Path::new(entry)) == real(dir)
+}
+
+pub(crate) fn installed_records() -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+pub(crate) fn installer_paths() -> (String, String) {
+    (String::new(), String::new())
+}
+
 pub fn cli_provided(cli: &Path, _moved: bool) -> bool {
     let Some(dir) = cli.parent() else { return false };
     let Some(path) = std::env::var_os("PATH") else { return false };
@@ -501,6 +519,17 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).expect("mode");
             assert_eq!(super::is_owner_only(&p).expect("read"), owner, "{mode:o}");
         }
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn a_file_made_runnable_runs_for_its_owner_alone() {
+        let p = std::env::temp_dir().join(format!("zikaron-os-runs-{}", std::process::id()));
+        std::fs::write(&p, b"x").expect("plain");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        crate::owner_runs(&p).expect("made runnable");
+        assert_eq!(std::fs::metadata(&p).expect("read").permissions().mode() & 0o777, 0o700);
+        assert!(super::is_owner_only(&p).expect("read"));
         let _ = std::fs::remove_file(&p);
     }
 }

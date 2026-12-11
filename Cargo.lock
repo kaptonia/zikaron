@@ -84,7 +84,7 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "bip39",
  "eframe",
@@ -3789,7 +3789,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "k256",
  "sha2",
@@ -3798,7 +3798,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-anchor"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zikaron",
  "zikaron-net",
@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zikaron",
  "zikaron-anchor",
@@ -3821,14 +3821,14 @@ dependencies = [
 
 [[package]]
 name = "zikaron-face"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zikaron",
 ]
 
 [[package]]
 name = "zikaron-glue"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "unicode-normalization",
  "zikaron",
@@ -3841,14 +3841,14 @@ dependencies = [
 
 [[package]]
 name = "zikaron-kit"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zikaron",
 ]
 
 [[package]]
 name = "zikaron-net"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rquickjs",
  "rustls",
@@ -3858,15 +3858,15 @@ dependencies = [
 
 [[package]]
 name = "zikaron-os"
-version = "0.2.2"
+version = "0.2.3"
 
 [[package]]
 name = "zikaron-pack"
-version = "0.2.2"
+version = "0.2.3"
 
 [[package]]
 name = "zikaron-seal"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes",
  "chacha20poly1305",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-send"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rustls",
  "zikaron",
@@ -3898,18 +3898,18 @@ dependencies = [
 
 [[package]]
 name = "zikaron-store"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "zikaron-os",
 ]
 
 [[package]]
 name = "zikaron-together"
-version = "0.2.2"
+version = "0.2.3"
 
 [[package]]
 name = "zikaron-ui"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "egui",
  "zikaron-os",

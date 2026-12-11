@@ -87,6 +87,7 @@ pub mod steps;
 pub mod task;
 pub mod termsx;
 pub mod trace;
+pub mod update;
 pub mod upgradex;
 pub mod vaultx;
 pub mod verifiedx;

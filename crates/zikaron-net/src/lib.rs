@@ -683,6 +683,129 @@ pub(crate) fn get_direct(t: &Target, limits: &Limits) -> Result<Answer, Fail> {
     }
 }
 
+pub const PULL_HOPS: usize = pac::REDIRECTS;
+
+pub const PULL_HARD_CAP: u64 = 4 << 30;
+
+const PULL_HEAD_CAP: usize = 64 << 10;
+
+pub struct Pull<'a> {
+    pub idle: Duration,
+    pub most: u64,
+    pub stop: &'a std::sync::atomic::AtomicBool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pulled {
+    pub status: u16,
+    pub bytes: u64,
+    pub length: Option<u64>,
+}
+
+enum Once {
+    Body(Pulled),
+    Moved(String),
+}
+
+fn stopped(p: &Pull) -> bool {
+    p.stop.load(std::sync::atomic::Ordering::SeqCst) || keep::closing()
+}
+
+pub fn pull(url: &str, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Pulled, Fail> {
+    let mut t = read_address(url).map_err(|_| Fail::Name(format!("{} is not an address", sayable(url))))?;
+    for _ in 0..=PULL_HOPS {
+        if t.scheme != Scheme::Https {
+            return Err(Fail::Stream(format!("{} is not https", t.sayable())));
+        }
+        match pull_once(&t, p, out, seen)? {
+            Once::Body(pulled) => return Ok(pulled),
+            Once::Moved(location) => t = pac::redirected(&t, &location).ok_or_else(|| Fail::Stream(format!("{} redirects to an address that does not read", t.sayable())))?,
+        }
+    }
+    Err(Fail::Stream(format!("more than {PULL_HOPS} redirects")))
+}
+
+fn pull_once(t: &Target, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Once, Fail> {
+    if stopped(p) {
+        return Err(Fail::Closed);
+    }
+    let most = p.most.min(PULL_HARD_CAP);
+    let clock = Clock::start(p.idle);
+    let ways = route::way_for(t, clock.system_wait()?).ways();
+    let mut live = dial(t, &ways, &clock)?;
+    route::note_reached(t);
+    let stream = &mut live.conn.stream;
+    let request = request_head("GET", &t.path, &t.authority(), &format!("Accept: */*\r\n{}", closing_line(Ask::Once)));
+    clock.bound(stream.tcp())?;
+    if let Err(e) = stream.send(request.as_bytes()) {
+        return Err(if keep::closing() { keep::cut() } else { stream.fail(e) });
+    }
+    let mut reader = answer::Reader::new();
+    let mut clock = Clock::start(p.idle);
+    let mut chunk = vec![0u8; 64 << 10];
+    let mut written = 0u64;
+    loop {
+        if stopped(p) {
+            return Err(Fail::Closed);
+        }
+        clock.bound(stream.tcp())?;
+        let got = stream.read(&mut chunk);
+        if keep::closing() {
+            return Err(keep::cut());
+        }
+        let done = match got {
+            Ok(n) if n > 0 => {
+                clock = Clock::start(p.idle);
+                reader.feed(&chunk[..n])?
+            }
+            Ok(_) => {
+                reader.closed()?;
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                reader.closed()?;
+                true
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                clock.left()?;
+                continue;
+            }
+            Err(e) => return Err(stream.fail(e)),
+        };
+        let Some((status, location, length)) = reader.head().map(|h| (h.status, h.location.clone(), h.length)) else {
+            if reader.raw().len() > PULL_HEAD_CAP {
+                return Err(Fail::Overlong(PULL_HEAD_CAP));
+            }
+            if done {
+                return Err(Fail::Stream("the answer has no head".into()));
+            }
+            continue;
+        };
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if let Some(l) = location {
+                return Ok(Once::Moved(l));
+            }
+        }
+        if length.is_some_and(|l| l > most) {
+            return Err(Fail::Overlong(most as usize));
+        }
+        let body = reader.drain();
+        if written + body.len() as u64 > most {
+            return Err(Fail::Overlong(most as usize));
+        }
+        written += body.len() as u64;
+        if (200..300).contains(&status) && !body.is_empty() {
+            out.write_all(&body).map_err(|e| Fail::Stream(format!("the body could not be kept: {e}")))?;
+            seen(written, length);
+        }
+        if done {
+            let bytes = if (200..300).contains(&status) { written } else { 0 };
+            return Ok(Once::Body(Pulled { status, bytes, length }));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

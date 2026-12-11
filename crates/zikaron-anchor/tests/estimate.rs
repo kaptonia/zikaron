@@ -105,6 +105,7 @@ fn estimates_that_differ_are_a_quantity_read_by_the_largest() {
 struct Scripted {
     asked: Vec<(String, String)>,
     estimate: Result<W, Trouble>,
+    oracle: Option<&'static str>,
 }
 
 impl Endpoint for Scripted {
@@ -115,6 +116,8 @@ impl Endpoint for Scripted {
             "eth_getBlockByNumber" => Ok(w("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}")),
             "eth_feeHistory" => Ok(w("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}")),
             "eth_estimateGas" => self.estimate.clone(),
+            "eth_getCode" => Ok(w(if self.oracle.is_some() { "\"0x6080\"" } else { "\"0x\"" })),
+            "eth_call" => Ok(w(&format!("\"{}\"", self.oracle.unwrap_or("0x")))),
             "eth_getTransactionCount" => Ok(w("\"0x0\"")),
             "eth_sendRawTransaction" => {
                 let raw = params.as_arr().and_then(|a| a.first()).and_then(|x| x.as_str()).and_then(zikaron::hexfmt::decode).unwrap_or_default();
@@ -133,7 +136,7 @@ impl Endpoint for Scripted {
 }
 
 fn send_with(estimate: Result<W, Trouble>) -> (Result<u64, NotSent>, Vec<(String, String)>) {
-    let mut ep = Scripted { asked: Vec::new(), estimate };
+    let mut ep = Scripted { asked: Vec::new(), estimate, oracle: None };
     let got = send::anchor_estimated(&mut ep, &[7u8; 32], 31337, send::Form::Registry, Some([0x11; 20]), &[[0xaa; 32]], None, std::time::Duration::ZERO).map(|(_, limit)| limit);
     (got, ep.asked)
 }
@@ -151,6 +154,7 @@ fn the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_on
             "eth_feeHistory",
             "eth_blockNumber",
             "eth_estimateGas",
+            "eth_getCode",
             "eth_getTransactionCount",
             "eth_sendRawTransaction",
             "eth_getTransactionReceipt",
@@ -179,7 +183,7 @@ fn an_estimate_that_gives_no_figure_sends_nothing() {
 fn a_replacement_rises_by_the_pools_bump_at_least() {
     use zikaron_anchor::send::{Fees, REPLACE_BUMP_PERCENT};
     assert_eq!(REPLACE_BUMP_PERCENT, 10);
-    let old = Fees { max_fee: 2_000_000_001, priority: 1_000_000_000, gas_limit: 90_000, from_chain: true };
+    let old = Fees { max_fee: 2_000_000_001, priority: 1_000_000_000, gas_limit: 90_000, from_chain: true, data: 0 };
     let low = Fees::of(Some(100), Some(5));
     let r = Fees::replacing(old, low);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (2_200_000_002, 1_100_000_000, 90_000));
@@ -187,8 +191,28 @@ fn a_replacement_rises_by_the_pools_bump_at_least() {
     let r = Fees::replacing(old, high);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (11_000_000_000, 1_100_000_000, 90_000));
     assert!(r.from_chain);
-    let tiny = Fees { max_fee: 1, priority: 1, gas_limit: 21_000, from_chain: true };
+    let tiny = Fees { max_fee: 1, priority: 1, gas_limit: 21_000, from_chain: true, data: 0 };
     let r = Fees::replacing(tiny, Fees::of(Some(0), Some(0)));
     assert_eq!((r.max_fee, r.priority), (2, 2));
     assert!(r.priority <= r.max_fee);
+}
+
+#[test]
+fn the_command_line_checks_the_balance_against_the_gas_cap_and_the_data_fee_of_a_chain_that_charges_one() {
+    let charge = format!("0x{:064x}", 7_000u128);
+    let charge: &'static str = Box::leak(charge.into_boxed_str());
+    for (form, oracle, cap) in [("noOracle", None, Some(2_100_000_000u128 * 45_000)), ("oracle", Some(charge), Some(2_100_000_000u128 * 45_000 + 7_000)), ("oracleUnread", Some("0x7b"), None)] {
+        let mut ep = Scripted { asked: Vec::new(), estimate: Ok(w("\"0x7530\"")), oracle };
+        let mut need = None;
+        let got = send::anchor_landed(&mut ep, &[7u8; 32], 31337, send::Form::Registry, Some([0x11; 20]), &[[0xaa; 32]], None, std::time::Duration::ZERO, None, &mut |_, _| Ok(()), &mut |_, n, _| {
+            need = Some(n);
+            Ok(())
+        });
+        assert_eq!(need, cap, "{form}: the balance is checked against this");
+        let sent = ep.asked.iter().any(|(m, _)| m == "eth_sendRawTransaction");
+        match cap {
+            Some(_) => assert!(got.is_ok() && sent, "{form}: sent"),
+            None => assert!(matches!(&got, Err(NotSent::Send(_))) && !sent, "{form}: an oracle whose answer does not read sends nothing"),
+        }
+    }
 }

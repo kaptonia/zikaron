@@ -373,3 +373,14 @@ fn the_upgrade_card_asks_its_cost_by_itself_without_saying_anything_was_not_done
     let tail = not_done.trim_start();
     assert!(!said.iter().any(|x| x.ends_with(tail)), "a key change running: the card's own asking says nothing was not done: {said:?}");
 }
+
+#[test]
+fn the_status_line_adds_the_familys_work_and_this_products_own() {
+    use app::task::Kind;
+    use app::window::{doing_now, Doing};
+    assert_eq!(doing_now(Some(Kind::Audit), &[Kind::Book], &[None, Some(Kind::ChainGas)]), Some((Doing::Family, 4)), "both have work: the counts add, the family's named first");
+    assert_eq!(doing_now(Some(Kind::Audit), &[Kind::Book], &[Some(Kind::Book), Some(Kind::Audit)]), Some((Doing::Family, 2)), "a kind on both roads is counted once");
+    assert_eq!(doing_now(None, &[], &[None, Some(Kind::ChainGas)]), Some((Doing::Own(0), 2)), "only this product's road: its first named, its length counted");
+    assert_eq!(doing_now(None, &[], &[]), None, "neither: the line says what it says today");
+    assert_eq!(doing_now(Some(Kind::Audit), &[], &[]), Some((Doing::Family, 1)), "the family's one task alone");
+}

@@ -5,7 +5,304 @@ pub const TARGET: &str = "x86_64-pc-windows-msvc";
 
 pub const FONT_LICENCES: &[&str] = &["crates/zikaron-ui/fonts/OFL-Inter.txt", "crates/zikaron-ui/fonts/OFL-JetBrainsMono.txt", "crates/zikaron-ui/fonts/OFL-NotoSansSC.txt"];
 
-fn version(root: &Path) -> Result<String, String> {
+pub const DEFINITION: &str = "packaging/windows/installer.wxs";
+
+pub const LOCALIZATION: &str = "packaging/windows/zh-CN.wxl";
+
+pub const CULTURE: &str = "zh-CN";
+
+pub const ICONS: &str = "packaging/icon/hicolor";
+
+pub const LICENCE: &str = "LICENSE.txt";
+
+pub const NOTICES: &str = "THIRD-PARTY-LICENSES.txt";
+
+pub const WIX_VAR: &str = "WIX_TOOL";
+
+pub const WIX: &str = "wix";
+
+pub const UI_EXTENSION: &str = "WixToolset.UI.wixext";
+
+pub const ICON_SIDE_MOST: u32 = 256;
+
+pub const RECORD_VALUE: &str = "InstallDir";
+
+pub const PATH_PROPERTY: &str = "ADD_TO_PATH";
+
+pub const DESKTOP_PROPERTY: &str = "DESKTOP_SHORTCUT";
+
+pub const PATH_RECORD: &str = "OnPath";
+
+pub const DESKTOP_RECORD: &str = "OnDesktop";
+
+pub const ARCH: &str = "x86_64";
+
+pub fn wix_arch(target: &str) -> Result<&'static str, String> {
+    match target.split('-').next() {
+        Some("x86_64") => Ok("x64"),
+        Some("aarch64") => Ok("arm64"),
+        _ => Err(format!("target {target:?} makes no installer: the installer is for 64-bit Windows")),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Own {
+    pub product: &'static str,
+    pub publisher: &'static str,
+    pub folder: &'static str,
+    pub menu: &'static str,
+    pub registry: &'static str,
+    pub upgrade: &'static str,
+    pub menu_id: &'static str,
+    pub desktop_id: &'static str,
+    pub machine_path_id: &'static str,
+    pub user_path_id: &'static str,
+    pub url: &'static str,
+    pub stem: &'static str,
+    pub window_exe: &'static str,
+    pub cli_exe: &'static str,
+    pub data: &'static str,
+}
+
+pub fn folder_name(own: &Own, version: &str) -> String {
+    format!("{}-{version}-windows-{ARCH}", own.stem)
+}
+
+pub fn msi_name(own: &Own, version: &str) -> String {
+    format!("{}.msi", folder_name(own, version))
+}
+
+pub fn msi_version(version: &str) -> Result<(u32, u32, u32), String> {
+    let refused = |why: &str| Err(format!("version {version:?} makes no installer: {why}"));
+    let parts: Vec<&str> = version.split('.').collect();
+    if parts.len() != 3 {
+        return refused("an installer takes exactly three numbers");
+    }
+    let mut n = [0u32; 3];
+    for (i, p) in parts.iter().enumerate() {
+        if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return refused("each part is a number");
+        }
+        n[i] = p.parse().map_err(|_| format!("version {version:?} makes no installer: each part is a number"))?;
+    }
+    if n[0] > 255 || n[1] > 255 || n[2] > 65535 {
+        return refused("the first two numbers are at most 255 and the third at most 65535");
+    }
+    Ok((n[0], n[1], n[2]))
+}
+
+pub fn version_text(v: (u32, u32, u32)) -> String {
+    format!("{}.{}.{}", v.0, v.1, v.2)
+}
+
+pub fn png_side(png: &[u8]) -> Option<(u32, u32)> {
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.get(12..16) != Some(b"IHDR".as_slice()) {
+        return None;
+    }
+    let at = |i: usize| png.get(i..i + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    Some((at(16)?, at(20)?))
+}
+
+pub fn icon(dir: &Path) -> Result<Vec<u8>, String> {
+    let mut pngs: Vec<(u32, String, Vec<u8>)> = Vec::new();
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".png") {
+            continue;
+        }
+        let bytes = std::fs::read(e.path()).map_err(|err| format!("{}: {err}", e.path().display()))?;
+        let Some((w, h)) = png_side(&bytes) else { return Err(format!("{}: not a PNG", e.path().display())) };
+        if w != h {
+            return Err(format!("{}: {w}x{h} is not square", e.path().display()));
+        }
+        if w == 0 || w > ICON_SIDE_MOST {
+            continue;
+        }
+        pngs.push((w, name, bytes));
+    }
+    if pngs.is_empty() {
+        return Err(format!("{}: no square PNG of at most {ICON_SIDE_MOST} pixels", dir.display()));
+    }
+    pngs.sort();
+    let count = u16::try_from(pngs.len()).map_err(|_| "too many icons".to_string())?;
+    let mut out = Vec::new();
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    let mut offset = 6u32 + 16 * u32::from(count);
+    for (side, name, png) in &pngs {
+        let edge = if *side >= 256 { 0 } else { *side as u8 };
+        let len = u32::try_from(png.len()).map_err(|_| format!("{name}: too large"))?;
+        out.extend_from_slice(&[edge, edge, 0, 0]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset = offset.checked_add(len).ok_or_else(|| "the icon is too large".to_string())?;
+    }
+    for (_, _, png) in &pngs {
+        out.extend_from_slice(png);
+    }
+    Ok(out)
+}
+
+pub fn rtf(text: &str) -> String {
+    let mut out = String::from("{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fmodern Consolas;}}\\fs18 ");
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\n' => out.push_str("\\par\n"),
+            '\t' => out.push_str("\\tab "),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c if c.is_ascii() => {}
+            c => {
+                let mut units = [0u16; 2];
+                for u in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{}?", *u as i16));
+                }
+            }
+        }
+    }
+    out.push('}');
+    out
+}
+
+pub struct Msi<'a> {
+    pub own: &'a Own,
+    pub definition: PathBuf,
+    pub localization: PathBuf,
+    pub laid: PathBuf,
+    pub icon: PathBuf,
+    pub licence: PathBuf,
+    pub dialog: PathBuf,
+    pub banner: PathBuf,
+    pub version: String,
+    pub arch: &'static str,
+    pub out: PathBuf,
+}
+
+pub fn defines(m: &Msi) -> Vec<(&'static str, String)> {
+    let o = m.own;
+    vec![
+        ("Product", o.product.to_string()),
+        ("Publisher", o.publisher.to_string()),
+        ("Folder", o.folder.to_string()),
+        ("Menu", o.menu.to_string()),
+        ("Registry", o.registry.to_string()),
+        ("UpgradeCode", o.upgrade.to_string()),
+        ("MenuId", o.menu_id.to_string()),
+        ("DesktopId", o.desktop_id.to_string()),
+        ("MachinePathId", o.machine_path_id.to_string()),
+        ("UserPathId", o.user_path_id.to_string()),
+        ("Url", o.url.to_string()),
+        ("WindowExe", o.window_exe.to_string()),
+        ("CliExe", o.cli_exe.to_string()),
+        ("LicenceFile", LICENCE.to_string()),
+        ("NoticesFile", NOTICES.to_string()),
+        ("RecordValue", RECORD_VALUE.to_string()),
+        ("PathProperty", PATH_PROPERTY.to_string()),
+        ("DesktopProperty", DESKTOP_PROPERTY.to_string()),
+        ("PathRecord", PATH_RECORD.to_string()),
+        ("DesktopRecord", DESKTOP_RECORD.to_string()),
+        ("Version", m.version.clone()),
+        ("Laid", m.laid.display().to_string()),
+        ("Icon", m.icon.display().to_string()),
+        ("LicenceRtf", m.licence.display().to_string()),
+        ("DialogBmp", m.dialog.display().to_string()),
+        ("BannerBmp", m.banner.display().to_string()),
+    ]
+}
+
+pub fn wix_args(m: &Msi) -> Vec<String> {
+    let mut a: Vec<String> = ["build", &m.definition.display().to_string(), "-arch", m.arch, "-pdbtype", "none", "-ext", UI_EXTENSION, "-culture", CULTURE, "-loc", &m.localization.display().to_string()].iter().map(|s| s.to_string()).collect();
+    for (k, v) in defines(m) {
+        a.push("-d".into());
+        a.push(format!("{k}={v}"));
+    }
+    a.push("-o".into());
+    a.push(m.out.display().to_string());
+    a
+}
+
+pub fn wix_tool() -> String {
+    std::env::var(WIX_VAR).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| WIX.to_string())
+}
+
+pub fn run_wix(args: &[String], root: &Path) -> Result<(), String> {
+    let wix = wix_tool();
+    let status = Command::new(&wix).args(args).current_dir(root).status().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("{wix} not found: install WiX 5.0.2 and its UI extension, name it in {WIX_VAR}, or pass --no-msi")
+        } else {
+            format!("{wix}: {e}")
+        }
+    })?;
+    if status.success() { Ok(()) } else { Err(format!("{wix} build failed ({status})")) }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Made {
+    Msi(PathBuf),
+    NoMsi,
+    Refused(String),
+}
+
+pub fn absolute(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        return plain(p);
+    }
+    plain(&std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf()))
+}
+
+pub fn make_msi(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+    let checked = match msi_version(version) {
+        Ok(v) => version_text(v),
+        Err(why) => return Ok(Made::Refused(why)),
+    };
+    let arch = match wix_arch(target) {
+        Ok(a) => a,
+        Err(why) => return Ok(Made::Refused(why)),
+    };
+    let (root, laid, out) = (absolute(root), absolute(laid), absolute(out));
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let work = out.join(format!(".msi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let made = (|| {
+        let icon_at = work.join("icon.ico");
+        std::fs::write(&icon_at, icon(&root.join(ICONS))?).map_err(|e| format!("{}: {e}", icon_at.display()))?;
+        let licence = std::fs::read_to_string(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?;
+        let rtf_at = work.join("licence.rtf");
+        std::fs::write(&rtf_at, rtf(&licence)).map_err(|e| format!("{}: {e}", rtf_at.display()))?;
+        let (dialog, banner) = crate::art::wizard(&root.join(ICONS))?;
+        let dialog_at = work.join("dialog.bmp");
+        std::fs::write(&dialog_at, dialog).map_err(|e| format!("{}: {e}", dialog_at.display()))?;
+        let banner_at = work.join("banner.bmp");
+        std::fs::write(&banner_at, banner).map_err(|e| format!("{}: {e}", banner_at.display()))?;
+        let at = out.join(msi_name(own, &checked));
+        let m = Msi { own, definition: root.join(DEFINITION), localization: root.join(LOCALIZATION), laid: laid.clone(), icon: icon_at, licence: rtf_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
+        wix(&wix_args(&m))?;
+        if !at.is_file() {
+            return Err(format!("{} was not made", at.display()));
+        }
+        Ok(Made::Msi(at))
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    made
+}
+
+pub fn finish(root: &Path, laid: &Path, out: &Path, version: &str, own: &Own, target: &str, msi: bool, wix: &mut dyn FnMut(&[String]) -> Result<(), String>) -> Result<Made, String> {
+    if !msi {
+        return Ok(Made::NoMsi);
+    }
+    make_msi(root, laid, out, version, own, target, wix)
+}
+
+pub fn version(root: &Path) -> Result<String, String> {
     let manifest = std::fs::read_to_string(root.join("crates/app/Cargo.toml")).map_err(|e| format!("crates/app/Cargo.toml: {e}"))?;
     manifest
         .lines()
@@ -66,7 +363,7 @@ pub fn with_static_runtime(target: &str, flags: String) -> String {
     format!("{flags}\u{1f}-Ctarget-feature=+crt-static")
 }
 
-pub fn package(root: &Path, target: &str, out: &Path) -> Result<PathBuf, String> {
+pub fn package(root: &Path, target: &str, out: &Path, own: &Own, msi: bool) -> Result<(PathBuf, Made), String> {
     let root = &plain(root);
     let version = version(root)?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
@@ -81,20 +378,22 @@ pub fn package(root: &Path, target: &str, out: &Path) -> Result<PathBuf, String>
     if !built.success() {
         return Err(format!("cargo build for {target} failed"));
     }
-    lay_out(root, &target_dir.join(target).join("release"), target, out, &version)
+    let laid = lay_out(root, &target_dir.join(target).join("release"), target, out, &version, own)?;
+    let made = finish(root, &laid, out, &version, own, target, msi, &mut |a| run_wix(a, root))?;
+    Ok((laid, made))
 }
 
-pub fn lay_out(root: &Path, bin: &Path, target: &str, out: &Path, version: &str) -> Result<PathBuf, String> {
-    let at = out.join(format!("ZIKARON-{version}-windows-x86_64"));
+pub fn lay_out(root: &Path, bin: &Path, target: &str, out: &Path, version: &str, own: &Own) -> Result<PathBuf, String> {
+    let at = out.join(folder_name(own, version));
     std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
     let copy = |from: PathBuf, to: &str| std::fs::copy(&from, at.join(to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
-    copy(bin.join("app.exe"), "zikaron-desk.exe")?;
-    copy(bin.join("zikaron.exe"), "zikaron.exe")?;
-    copy(root.join("LICENSE"), "LICENSE.txt")?;
+    copy(bin.join("app.exe"), own.window_exe)?;
+    copy(bin.join("zikaron.exe"), own.cli_exe)?;
+    copy(root.join("LICENSE"), LICENCE)?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let fonts: Vec<PathBuf> = FONT_LICENCES.iter().map(|f| root.join(f)).collect();
     let notices = crate::notices::make(&cargo, &root.join("Cargo.toml"), target, &["app", "zikaron-cli"], &fonts)?;
-    std::fs::write(at.join("THIRD-PARTY-LICENSES.txt"), notices).map_err(|e| e.to_string())?;
+    std::fs::write(at.join(NOTICES), notices).map_err(|e| e.to_string())?;
     Ok(at)
 }
 

@@ -509,14 +509,14 @@ mod tests {
     use zikaron_anchor::send::Fees;
 
     fn stuck(offer: Offer) -> Stuck {
-        let sent = Fees { max_fee: 2_000_000_000, priority: 100_000_000, gas_limit: 60_000, from_chain: true };
+        let sent = Fees { max_fee: 2_000_000_000, priority: 100_000_000, gas_limit: 60_000, from_chain: true, data: 0 };
         Stuck { txs: vec![format!("0x{}", "01".repeat(32))], chain: 31337, from: [0x11; 20], nonce: 5, to: [0x22; 20], input: Vec::new(), sent, offer, left: Vec::new(), unpriced: None }
     }
 
     #[test]
     fn a_resend_is_taken_only_within_the_cap_given_and_every_other_form_is_refused_by_its_name() {
         let tx = format!("0x{}", "01".repeat(32));
-        let raised = Fees { max_fee: 3_000_000_000, priority: 110_000_000, gas_limit: 60_000, from_chain: true };
+        let raised = Fees { max_fee: 3_000_000_000, priority: 110_000_000, gas_limit: 60_000, from_chain: true, data: 0 };
         let code = |o: Offer, tx: &str, cap: u64| resend_fees(&stuck(o), tx, cap).err().and_then(|f| f.which());
         assert_eq!(resend_fees(&stuck(Offer::Resend { fees: raised, base_now: 2_500_000_000 }), &tx, 3_000_000_000).ok(), Some(raised), "at the cap");
         assert_eq!(resend_fees(&stuck(Offer::Unheld { fees: raised, base_now: 1 }), &tx, u64::MAX).ok(), Some(raised));

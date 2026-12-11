@@ -1,0 +1,13 @@
+<WixLocalization Culture="zh-CN" Codepage="936" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="OptionsDlgTitle" Value="{\WixUI_Font_Title}附加任务" />
+  <String Id="OptionsDlgDescription" Value="选择安装程序要执行的附加任务。" />
+  <String Id="OptionsDlgPath" Value="添加到 PATH（新开的终端可直接运行 [ProductName] 命令行）" />
+  <String Id="OptionsDlgDesktop" Value="创建桌面快捷方式" />
+  <String Id="WelcomeDescriptionPerMachine" Value="单击“下一步”选择附加任务，然后为所有用户安装本产品。单击“高级”可更改安装选项。" />
+  <String Id="WelcomeDescriptionPerUser" Value="单击“下一步”选择附加任务，然后仅为您安装本产品。单击“高级”可更改安装选项。" />
+  <String Id="DowngradeRefused" Value="已安装更新版本的 [ProductName]。" />
+  <String Id="PathFeatureTitle" Value="添加到 PATH" />
+  <String Id="PathFeatureDescription" Value="将安装文件夹添加到 PATH，新开的终端可直接运行命令行。" />
+  <String Id="DesktopFeatureTitle" Value="桌面快捷方式" />
+  <String Id="DesktopFeatureDescription" Value="在桌面创建快捷方式。" />
+</WixLocalization>

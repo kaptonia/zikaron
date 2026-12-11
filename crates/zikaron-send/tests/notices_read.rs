@@ -61,7 +61,7 @@ fn send(url: &str, key: &[u8; 32], to: [u8; 20], data: &[u8]) -> [u8; 32] {
     let from = hex(&zikaron::cryptox::address_of_privkey(key).expect("key"));
     let n = call(url, "eth_getTransactionCount", Value::Arr(vec![Value::Str(from), Value::Str("pending".into())])).expect("nonce");
     let nonce = u64::from_str_radix(n.trim_matches('"').trim_start_matches("0x"), 16).expect("nonce reads");
-    let fees = zikaron_anchor::send::Fees { max_fee: 50_000_000_000, priority: 1_000_000_000, gas_limit: 300_000, from_chain: false };
+    let fees = zikaron_anchor::send::Fees { max_fee: 50_000_000_000, priority: 1_000_000_000, gas_limit: 300_000, from_chain: false, data: 0 };
     let (raw, hash) = zikaron_anchor::send::sign_plain(key, CHAIN, to, 0, data, fees, nonce).expect("signed");
     let mut ep = zikaron_send::node::endpoint_at(url).expect("endpoint");
     zikaron_anchor::send::submit(ep.as_mut(), &raw, &hash).expect("sent");

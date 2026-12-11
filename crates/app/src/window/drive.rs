@@ -49,6 +49,7 @@ impl eframe::App for Hooked {
 
 pub fn run_hooked(start: Start, hooks: Option<Hooks>) -> i32 {
     let float = hooks.as_ref().is_some_and(|h| h.float);
+    let auto = hooks.is_none() && !matches!(start, Start::Scene(_));
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(t(Key::AppName))
@@ -83,6 +84,7 @@ pub fn run_hooked(start: Start, hooks: Option<Hooks>) -> i32 {
             let dressed = skin::dress(&cc.egui_ctx);
             let settled = crate::home::settle_machine();
             let mut shell = Shell::boot(dressed);
+            shell.update.start(auto);
             if let Err(f) = settled {
                 shell.faults.push(f);
             }

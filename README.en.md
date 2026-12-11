@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.2.2
+Version 0.2.3
 
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
 
@@ -25,16 +25,16 @@ Settings > Command line and AI control.
 
 ## Download
 
-The 0.2.2 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.2)):
+The 0.2.3 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.3)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.2-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.2-windows-x86_64.zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.2_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/zikaron-desk_0.2.2_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-x86_64.AppImage) |
-| Source | [`zikaron-0.2.2-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/zikaron-0.2.2-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.3-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.3-windows-x86_64.msi`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.3_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/zikaron-desk_0.2.3_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-x86_64.AppImage) |
+| Source | [`zikaron-0.2.3-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/zikaron-0.2.3-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/SHA256SUMS.txt) first, then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/SHA256SUMS.txt) first, then install as described under "Install" below.
 
 ## Platforms
 
@@ -67,7 +67,7 @@ writes as it did.
 
 ## Install
 
-The 0.2.2 release provides macOS and Linux packages and a Windows zip; each carries the third-party licences.
+The 0.2.3 release provides macOS, Linux and Windows installers and a Windows zip; each carries the third-party licences.
 
 **macOS.** Install `Zikaron.app` from the `.dmg` (drag it into Applications) or with the `.pkg`
 installer. The app is signed with a self-signed certificate (Kaptonia) and is not notarized. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
@@ -75,7 +75,7 @@ installer. The app is signed with a self-signed certificate (Kaptonia) and is no
 - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Zikaron.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.2-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.3-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
@@ -87,7 +87,7 @@ installer. The app is signed with a self-signed certificate (Kaptonia) and is no
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.2-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.3-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
@@ -96,7 +96,7 @@ macOS 11 or later is required. The command line is `Zikaron.app/Contents/MacOS/z
 copy at `/usr/local/bin/zikaron`. After installing from the dmg, drag the app into Applications first, then turn on "Enable the zikaron command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin`, with the system's administrator password dialog when needed) to type
 `zikaron` in a terminal.
 
-**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.2_amd64.deb`, which installs the window
+**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.3_amd64.deb`, which installs the window
 program `zikaron-desk` and the command line `zikaron` in `/usr/bin`) or the AppImage (make it executable with `chmod +x` and run it;
 it launches the window program only, the command line being inside but not exposed, and neither "Enable the zikaron command" nor "Connect an AI app" is available in it; without FUSE, run it with
 `--appimage-extract-and-run`). Both need glibc 2.31 or later; the packages are not signed, so check them with
@@ -105,7 +105,7 @@ build from source only, as described below.
 The system file dialog goes through the desktop portal, so `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`
 should be installed.
 
-**Windows.** On Windows 10 or 11 (x86_64) use `ZIKARON-0.2.2-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`.
+**Windows.** On Windows 10 or 11 (x86_64) use the installer `ZIKARON-0.2.3-windows-x86_64.msi` or `ZIKARON-0.2.3-windows-x86_64.zip`, checking the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The zip: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`. The installer: double-click it and install for all users or for yourself; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH` ("Enable the zikaron command" then shows "Provided by the installed package"; left unchosen, it says the command is not on PATH and that running the installer again adds it). It is unsigned too, with the same prompts, and Smart App Control blocks it. To upgrade, install the new version (with the window open, the installer asks you to close it); uninstall it in Settings › Apps, which keeps the machine data.
 
 The user manual is in [`docs/manual/`](docs/manual/) ([English](docs/manual/MANUAL-en.md),
 [中文](docs/manual/MANUAL-zh.md)).
@@ -152,10 +152,11 @@ full path before starting it, the same value for the window and the command line
 | `packaging/macos/build.sh [--identity NAME]` | `Zikaron.app` in a `.dmg` and a `.pkg` (macOS) |
 | `packaging/linux/build.sh` | Built natively on Linux: `.deb` and AppImage on x86_64; only the `.deb` on aarch64 (the AppImage step stops with an error) |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages from another host, with zig and `cargo-zigbuild` |
-| `cargo run --release --locked -p zikaron-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences (built on Windows with the MSVC toolchain; `.github/workflows/package-windows.yml` runs exactly this) |
+| `cargo run --release --locked -p zikaron-pack -- windows --out dist` | The Windows x86_64 package folder: window binary, command line, licences, and the installer (`.msi`) made from that folder (built on Windows with the MSVC toolchain; the installer needs WiX 5.0.2 and its UI extension, and `--no-msi` lays out the folder only; `.github/workflows/package-windows.yml` runs exactly this) |
+| `cargo run --release --locked -p zikaron-pack -- windows-check --dist dist --out check` | Installs, reinstalls, upgrades, refuses a downgrade of and removes the installer on this Windows machine, for the whole machine and for one user, and writes what it found to `check/windows-check.json` (it changes the machine; the packaging workflow runs it on a throwaway one) |
 
 The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<os>-<arch>.txt`; the Windows command lays out
-the folder `dist/ZIKARON-<version>-windows-x86_64/` only, with no zip and no checksum file (the zip on the release page is made from that folder). Every package carries the third-party notices (`THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` for the target) and nothing of the building machine's user name, owners, host or system version.
+the folder `dist/ZIKARON-<version>-windows-x86_64/` and makes `dist/ZIKARON-<version>-windows-x86_64.msi` from it, with no zip and no checksum file (the zip on the release page is made from that folder). Every package carries the third-party notices (`THIRD-PARTY-LICENSES.txt`, made from `Cargo.lock` for the target) and nothing of the building machine's user name, owners, host or system version.
 
 ## Layout
 
@@ -173,7 +174,7 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` only, with no zip and no che
 | `crates/zikaron-send` | The sender: chain reads, the exit gate, the queue's lock and steps, signing a batch and waiting for its receipt, finding a record package recipient's key from an address on chain (shared by the app and the command line) |
 | `crates/zikaron-together` | Reading every chain at once: each chain read on its own thread within its own time, each handed back as it is read (standard library only) |
 | `crates/zikaron-os` | What differs by operating system: system randomness, owner-only files, syncing to disk, a rename that replaces, system proxy settings, where the machine directory is, "Enable the zikaron command", the local channel between the app and the command line |
-| `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, checking the AppImage runtime |
+| `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |
 | `crates/zikaron-ui` | The widget library and skin |
 | `crates/app` | The desktop app, and the `zikaron` command line program |
 | `base/` | The law texts, their reference implementations, conformance corpora and the registry contract |

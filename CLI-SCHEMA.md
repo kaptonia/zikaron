@@ -81,9 +81,9 @@ Each line: reason, exit, when.
 - `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
-- `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent.
+- `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue first; a queue that cannot be written answers `E_UNREADABLE` (`token`) instead.
 - `E_TOO_EARLY` 4: the head is not yet later in time than the last anchor (`detail` `chainId= headTime= after=`).
-- `E_SEND_REFUSED` 1 or 4: refused before anything went out (`token`, e.g. `INSUFFICIENT_FUNDS`, `QUEUE_EMPTY`, `GAS_NOT_ESTIMATED`); 4 for a network refusal.
+- `E_SEND_REFUSED` 1 or 4: refused before anything went out (`token`, e.g. `INSUFFICIENT_FUNDS`, `QUEUE_EMPTY`, `GAS_NOT_ESTIMATED`; `CHAIN_SHAPE` for an L1 data fee that does not read); 4 for a network refusal.
 - `E_READ_ONLY` 1: the home is read-only (`token` `READ_ONLY`, `LEDGER_NOT_FETCHED`, `NEWER_ELSEWHERE`, `BROKEN`).
 - `E_GRANT_WITHHELD` 1: `grant` refused by the gate before signing (`token`, `names`).
 - `E_REVOCATION` 1: `revoke` names no grant of this ledger (`token`, `entryId`).
@@ -97,7 +97,7 @@ Each line: reason, exit, when.
 - `E_CREDENTIAL_PASS_UNKNOWN` 1: the program key opens no row (`detail` `FORM` or `NONE`).
 - `E_UNCHECKED` 4: a grant whose check cannot be made on the logs it reads; a local verb with rows not checked (`tail-check`, `publish-check`, `held-import`).
 - `E_FAILED` 1 or 4: a local verb's action failed with a cause that has no name of its own (`detail`).
-- `E_<code>` 1 or 4: a cause of the desktop's own (e.g. `E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_HOME_NOT_OPEN`, `E_CLI_QUEUE_ONLY`, `E_IDENTITY_AMBIGUOUS`, `E_CONTRACT_CHECK`); `contract` lists all.
+- `E_<code>` 1 or 4: a cause of the desktop's own (e.g. `E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_HOME_NOT_OPEN`, `E_CLI_QUEUE_ONLY`, `E_IDENTITY_AMBIGUOUS`, `E_CONTRACT_CHECK`, `E_CLI_PATH_UNSUPPORTED`); `contract` lists all.
 
 ## 5 · Verbs
 
@@ -139,7 +139,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `zone-set`: time zone shown; needs `--zone utc|system`; `state`.
 - `proxy-set`: how nodes are reached; needs `--way system|none|<proxy>`; `way`.
 - `endpoints-set`: the nodes of the chains named (`--endpoint <chain>=<url>`, repeatable; `<chain>=` clears); `count`.
-- `cli-path`: read, or with `--open on|off` set, the command on the path; `state`.
+- `cli-path`: read, or with `--open on|off` set, the command on the path; `state` (`on`, `off`, `taken`, `provided`, `unsupported`; installed by the Windows installer: `provided` where it put its folder on `PATH`, else `unsupported`, and `--open` refused `E_CLI_PATH_UNSUPPORTED`).
 - `key-new`: a new identity, its words written to `--mnemonic-out`; `id`, `address`, `role`, `label`, `path`.
 - `key-import`: import from `--mnemonic-file` or `--keystore` (with `--keystore-passphrase-file`, `--role`); `id`, `address`, `role`, `label`, `path`, `source` (`words`, `keystore`), `restored`.
 - `key-list`: this machine's identities (`--role` narrows); `keys` (each `address`, `id`, `label`, `role`, `primary`, `current`).
@@ -242,7 +242,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `handoff`: a handoff's id.
 - `taken`: originals taken out.
 - `closing`, `continuing`: `migrate`'s closing succession and continuing genesis.
-- `stage`, `queued`, `wait`, `txs`, `feeWei`: an upgrade's stage, entries queued, whether it waits on the chain, transactions and fee in wei.
+- `stage`, `queued`, `wait`, `txs`, `feeWei`: an upgrade's stage, entries queued, whether it waits on the chain, transactions and fee in wei (with the L1 data fee where the chain charges one).
 - `removed`, `planned`, `kept`, `unlisted`: `clean`'s rows; `kept` elsewhere: whether nothing changed (a switch already in place, an address already listed).
 - `kind`, `link`, `why`: a `clean` row's kind (`kit`, `grant`, `mirror`, `proofs`), publish address, reason kept.
 - `sealed`: whether a grant package or a kit copy is sealed.

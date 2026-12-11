@@ -58,6 +58,59 @@ pub fn flat<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     block(ui, vec2(tokens::CARD_PAD_X, tokens::CARD_PAD_Y), 1.0, add, |r| vec![egui::epaint::RectShape::new(r, Radius::Card.egui(), c(C::Surface), egui::Stroke::new(1.0_f32, c(C::Line)), egui::StrokeKind::Inside).into()]).0
 }
 
+pub const BAR_H: f32 = 4.0;
+
+pub fn bar(ui: &mut egui::Ui, frac: f32, w: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, BAR_H), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, BAR_H / 2.0, c(C::Line2));
+    let mut done = r;
+    done.set_width(r.width() * frac.clamp(0.0, 1.0));
+    if done.width() > 0.0 {
+        p.rect_filled(done, BAR_H / 2.0, c(C::Accent));
+    }
+    resp
+}
+
+pub const STATUS_GAP: f32 = 1.0;
+
+fn status_line_h(ui: &egui::Ui, lead: Option<Mark>) -> f32 {
+    let text = ui.ctx().fonts_mut(|f| f.row_height(&trail_font()));
+    if lead.is_some() { text.max(tokens::MARK) } else { text }
+}
+
+pub fn status_size(ui: &egui::Ui, lead: Option<Mark>, line: &str, small: &str) -> egui::Vec2 {
+    let mark_w = if lead.is_some() { tokens::MARK + ui.spacing().item_spacing.x } else { 0.0 };
+    let line_w = crate::width::width_in(ui, line, trail_font()) + mark_w;
+    if small.is_empty() {
+        return vec2(line_w, status_line_h(ui, lead));
+    }
+    let small_w = crate::width::width_in(ui, small, Type::Small.font());
+    vec2(line_w.max(small_w), status_line_h(ui, lead) + STATUS_GAP + Type::Small.line())
+}
+
+pub fn status(ui: &mut egui::Ui, lead: Option<Mark>, line: &str, small: &str) -> egui::Response {
+    let size = status_size(ui, lead, line, small);
+    let line_h = status_line_h(ui, lead);
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Max), |ui| {
+        ui.spacing_mut().item_spacing.y = STATUS_GAP;
+        let r = ui
+            .allocate_ui_with_layout(vec2(size.x, line_h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.label(egui::RichText::new(line).font(trail_font()).color(c(C::Ink)));
+                if let Some(m) = lead {
+                    let _ = mark::mark(ui, m);
+                }
+                r
+            })
+            .inner;
+        if !small.is_empty() {
+            ui.label(egui::RichText::new(small).font(Type::Small.font()).color(c(C::Ink2)).line_height(Some(Type::Small.line())));
+        }
+        r
+    })
+    .inner
+}
+
 pub fn card_title(ui: &mut egui::Ui, s: &str) {
     paint::text(ui, s, Type::Card, c(C::Ink));
 }
@@ -271,6 +324,7 @@ pub fn form<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut Form) -> 
         quiet: false,
         sheet,
         next_tag: None,
+        next_trail_h: None,
         tail: 0.0,
         fold_last: false,
         corner: if sheet { ui.ctx().data(|d| d.get_temp::<f32>(crate::sheet::rows_corner_id())).unwrap_or(Radius::Card.px()) } else { Radius::Card.px() },
@@ -366,6 +420,7 @@ pub struct Form {
     sheet: bool,
     corner: f32,
     next_tag: Option<(String, bool)>,
+    next_trail_h: Option<f32>,
     tail: f32,
     fold_last: bool,
 }
@@ -553,11 +608,15 @@ impl Form {
         (rect, resp)
     }
 
+    pub fn trail_height(&mut self, h: f32) {
+        self.next_trail_h = Some(h);
+    }
+
     fn height(&self, sub: &str) -> f32 {
         let pad = if self.sheet { 8.0 } else { 10.0 };
         let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
         let words = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
-        (words + pad * 2.0).max(least)
+        (words.max(self.next_trail_h.unwrap_or(0.0)) + pad * 2.0).max(least)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -613,6 +672,7 @@ impl Form {
     #[allow(clippy::too_many_arguments)]
     fn line_as<R>(&mut self, ui: &mut egui::Ui, lead: Option<Lead>, title: &str, sub: &str, sub_mono: bool, open: bool, nav: bool, ink: egui::Color32, trail: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, R) {
         let h = self.height(sub);
+        self.next_trail_h = None;
         let (rect, resp) = self.place(ui, h, if open { egui::Sense::click() } else { egui::Sense::hover() });
         let hot = self.lit(ui, resp.id, rect, &resp, open);
         let x0 = rect.left() + self.pad_x();
@@ -1018,6 +1078,7 @@ impl Form {
             quiet: false,
             sheet: self.sheet,
             next_tag: None,
+        next_trail_h: None,
             tail: 0.0,
             fold_last: false,
             corner: self.corner,

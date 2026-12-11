@@ -1472,7 +1472,7 @@ impl Win {
             self,
             |ui, me| {
                 sheet::title(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpTitle }), "");
-                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));
+                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), zikaron_anchor::send::Fees { max_fee: per_gas, ..fees }.at_gas(stuck.sent.gas_limit));
                 card::form(ui, |ui, f| {
                     let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&entries.to_string()));
                     if !unheld {

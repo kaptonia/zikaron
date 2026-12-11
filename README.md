@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-版本 0.2.2
+版本 0.2.3
 
 去中心化法权基础设施：<https://kaptonia.github.io/>
 
@@ -12,16 +12,16 @@
 
 ## 下载
 
-0.2.2 的安装包（[发布页](https://github.com/kaptonia/zikaron/releases/tag/v0.2.2)）：
+0.2.3 的安装包（[发布页](https://github.com/kaptonia/zikaron/releases/tag/v0.2.3)）：
 
 | 平台 | 下载 |
 |---|---|
-| macOS（Apple 芯片，macOS 11 起） | [`ZIKARON-0.2.2-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-macos-arm64.pkg) |
-| Windows 10 / 11（x86_64） | [`ZIKARON-0.2.2-windows-x86_64.zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-windows-x86_64.zip) |
-| Linux（x86_64，glibc 2.31 起） | [`zikaron-desk_0.2.2_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/zikaron-desk_0.2.2_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/ZIKARON-0.2.2-x86_64.AppImage) |
-| 源码 | [`zikaron-0.2.2-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/zikaron-0.2.2-src.tar.gz) |
+| macOS（Apple 芯片，macOS 11 起） | [`ZIKARON-0.2.3-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-macos-arm64.pkg) |
+| Windows 10 / 11（x86_64） | [`ZIKARON-0.2.3-windows-x86_64.msi`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-windows-x86_64.zip) |
+| Linux（x86_64，glibc 2.31 起） | [`zikaron-desk_0.2.3_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/zikaron-desk_0.2.3_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/ZIKARON-0.2.3-x86_64.AppImage) |
+| 源码 | [`zikaron-0.2.3-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/zikaron-0.2.3-src.tar.gz) |
 
-下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.2/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
+下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.3/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
 ## 平台
 
@@ -45,14 +45,14 @@
 
 ## 安装
 
-0.2.2 提供 macOS 与 Linux 安装包和 Windows 的 zip 包，每个包都附带第三方组件许可。
+0.2.3 提供 macOS、Linux 与 Windows 的安装包和 Windows 的 zip 包，每个包都附带第三方组件许可。
 
 **macOS。** 从 `.dmg` 安装 `Zikaron.app`（拖进「应用程序」），或用 `.pkg` 安装包安装。应用用自签证书（Kaptonia）签名，未经公证。从浏览器下载的文件带有 macOS 的隔离标记，系统会拒绝打开；在较新的 macOS 上，「系统设置 > 隐私与安全性」里的「仍要打开」也不一定有效。先用 `shasum -a 256 <文件>` 核对 SHA-256，再在「终端」里去掉隔离标记：
 
 - 用 dmg：打开 dmg 之前先运行下面这条，再打开 dmg，把 `Zikaron.app` 拖进「应用程序」：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.2-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.3-macos-arm64.dmg
   ```
 
   如果已经拖进去了，改为运行：
@@ -64,16 +64,16 @@
 - 用 pkg：先运行下面这条，再双击安装：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.2-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.3-macos-arm64.pkg
   ```
 
 命令里的路径按你实际下载的位置改。
 
 要求 macOS 11 或更新。命令行在 `Zikaron.app/Contents/MacOS/zikaron`；用 pkg 安装时，另装一份到 `/usr/local/bin/zikaron`；用 dmg 安装时，先把应用拖进「应用程序」，再在应用的「设置 > 命令行与 AI 控制」里打开「启用 zikaron 命令」（它在 `/usr/local/bin` 放一个链接，需要时弹出系统的管理员口令框），即可在终端里直接敲 `zikaron`。
 
-**Linux。** x86_64 用 `.deb`（`sudo apt install ./zikaron-desk_0.2.2_amd64.deb`，把窗口程序 `zikaron-desk` 与命令行 `zikaron` 装进 `/usr/bin`）或 AppImage（`chmod +x` 后直接运行，只启动窗口程序，命令行在包内但不直接暴露，「启用 zikaron 命令」与「接入 AI 应用」在 AppImage 里也不可用；系统没有 FUSE 时加 `--appimage-extract-and-run`）。两者都要求 glibc 2.31 或更新，包没有签名，先用 `sha256sum <文件>` 核对。在 aarch64 的 Linux 上，`packaging/linux/build.sh` 只打得出 `.deb`（AppImage 只为 x86_64 钉定了运行时）；其他架构只能按下文从源码构建。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`。
+**Linux。** x86_64 用 `.deb`（`sudo apt install ./zikaron-desk_0.2.3_amd64.deb`，把窗口程序 `zikaron-desk` 与命令行 `zikaron` 装进 `/usr/bin`）或 AppImage（`chmod +x` 后直接运行，只启动窗口程序，命令行在包内但不直接暴露，「启用 zikaron 命令」与「接入 AI 应用」在 AppImage 里也不可用；系统没有 FUSE 时加 `--appimage-extract-and-run`）。两者都要求 glibc 2.31 或更新，包没有签名，先用 `sha256sum <文件>` 核对。在 aarch64 的 Linux 上，`packaging/linux/build.sh` 只打得出 `.deb`（AppImage 只为 x86_64 钉定了运行时）；其他架构只能按下文从源码构建。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`。
 
-**Windows。** x86_64 的 Windows 10 或 11 用 `ZIKARON-0.2.2-windows-x86_64.zip`：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256，解压到任意文件夹，双击 `zikaron-desk.exe` 即开，命令行是同一文件夹里的 `zikaron.exe`（要在终端里运行，双击它会一闪而过）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。机器数据默认在 `%LOCALAPPDATA%\ZIKARON\`，删掉解压的文件夹不会删掉它。要在任何终端里直接敲 `zikaron`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 zikaron 命令」，它把命令行所在的文件夹加进本用户的 `PATH`。
+**Windows。** x86_64 的 Windows 10 或 11 用安装包 `ZIKARON-0.2.3-windows-x86_64.msi` 或 `ZIKARON-0.2.3-windows-x86_64.zip`，先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256。zip 包：解压到任意文件夹，双击 `zikaron-desk.exe` 即开，命令行是同一文件夹里的 `zikaron.exe`（要在终端里运行，双击它会一闪而过）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。机器数据默认在 `%LOCALAPPDATA%\ZIKARON\`，删掉解压的文件夹不会删掉它。要在任何终端里直接敲 `zikaron`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 zikaron 命令」，它把命令行所在的文件夹加进本用户的 `PATH`。安装包：双击安装，可为所有用户或只为自己装，开始菜单添「Zikaron」，默认把安装目录加进 `PATH`（「启用 zikaron 命令」随之显示「已由安装包提供」；没勾这一项的，它显示命令没有加入 PATH、重新运行安装包可添加）；同样没有签名，提示与放行同上，开着「智能应用控制」时装不上。升级直接装新版（窗口开着时安装程序会请你先关掉它），在「设置 › 应用」里卸载，机器数据留着。
 
 用户手册在 [`docs/manual/`](docs/manual/)（[中文](docs/manual/MANUAL-zh.md)、[English](docs/manual/MANUAL-en.md)）。
 
@@ -117,9 +117,10 @@ Rust 1.97.1（由 `rust-toolchain.toml` 钉定，rustup 会自动取用），202
 | `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Zikaron.app` 和一个 `.pkg`（macOS） |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步报错停下） |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包 |
-| `cargo run --release --locked -p zikaron-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可（在 Windows 上用 MSVC 工具链构建；`.github/workflows/package-windows.yml` 即调这一条） |
+| `cargo run --release --locked -p zikaron-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可，以及由这个文件夹做出的安装包 `.msi`（在 Windows 上用 MSVC 工具链构建；做安装包要 WiX 5.0.2 与它的 UI 扩展，不装可加 `--no-msi` 只排文件夹；`.github/workflows/package-windows.yml` 即调这一条） |
+| `cargo run --release --locked -p zikaron-pack -- windows-check --dist dist --out check` | 在这台 Windows 上装、重装、升级、拒降级、卸载安装包，分为整机与单用户两种，所见写进 `check/windows-check.json`（会改这台机器，打包工作流在一次性的机器上跑它） |
 
-macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构>.txt`；Windows 那一条命令只排出文件夹 `dist/ZIKARON-<版本>-windows-x86_64/`，不打 zip，也不出校验和文件（发布页上的 zip 由这个文件夹压成）。每个包都带第三方许可声明（`THIRD-PARTY-LICENSES.txt`，按目标平台从 `Cargo.lock` 现生），不带构建机的用户名、属主、主机或系统版本。
+macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构>.txt`；Windows 那一条命令排出文件夹 `dist/ZIKARON-<版本>-windows-x86_64/` 并由它做出 `dist/ZIKARON-<版本>-windows-x86_64.msi`，不打 zip，也不出校验和文件（发布页上的 zip 由这个文件夹压成）。每个包都带第三方许可声明（`THIRD-PARTY-LICENSES.txt`，按目标平台从 `Cargo.lock` 现生），不带构建机的用户名、属主、主机或系统版本。
 
 ## 目录
 
@@ -137,7 +138,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/zikaron-send` | 发件：读链、出口闸、待上链队列的锁与各步、签发一批并等回执、凭地址在链上找记录包接收方的公钥（应用与命令行共用） |
 | `crates/zikaron-together` | 各链同时读：每条链在自己的线程上读、各有时限，读完一条交回一条（只用标准库） |
 | `crates/zikaron-os` | 随操作系统而异的几样：系统随机数、只本人可读写的文件、落盘同步、替换式改名、系统代理设置、机器目录的位置、「启用 zikaron 命令」、应用与命令行之间的本机通道 |
-| `crates/zikaron-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的构建与排布、AppImage 运行时的核对 |
+| `crates/zikaron-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的构建与排布、Windows 安装包与它的安装自检、AppImage 运行时的核对 |
 | `crates/zikaron-ui` | 组件库与外观 |
 | `crates/app` | 桌面应用，连同命令行可执行件 `zikaron` |
 | `base/` | 法文本、其参考实现、一致性语料和登记合约 |

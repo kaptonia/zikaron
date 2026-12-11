@@ -34,7 +34,7 @@ struct Ledger {
 impl Ledger {
     fn mine(&mut self, block: u64, hashes: &[[u8; 32]]) {
         let nonce = self.mined.len() as u64;
-        let fees = zikaron_anchor::send::Fees { max_fee: 2 * BASE_FEE, priority: BASE_FEE, gas_limit: 200_000, from_chain: true };
+        let fees = zikaron_anchor::send::Fees { max_fee: 2 * BASE_FEE, priority: BASE_FEE, gas_limit: 200_000, from_chain: true, data: 0 };
         let (raw, hash) = zikaron_anchor::send::sign_at(&KEY, CHAIN, zikaron_anchor::send::Form::Registry, Some(REGISTRY), hashes, None, fees, nonce).expect("signed");
         self.land(block, raw, hash, hashes.to_vec());
     }
@@ -786,7 +786,7 @@ fn a_direct_anchor_asks_the_head_once_and_the_next_run_only_the_logs_after_what_
 }
 
 #[test]
-fn a_queued_anchors_receipt_is_polled_at_one_node_and_its_facts_kept_for_the_next_gate() {
+fn a_queued_anchors_receipt_is_asked_at_every_node_each_beat_and_its_facts_kept_for_the_next_gate() {
     zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
     zikaron_send::node::forget_serving();
     let chain = Arc::new(Mutex::new(Ledger { head: 1000, ..Ledger::default() }));
@@ -809,7 +809,7 @@ fn a_queued_anchors_receipt_is_polled_at_one_node_and_its_facts_kept_for_the_nex
     }
     let receipts = |x: &Asked| count(x, "eth_getTransactionReceipt");
     println!("SAID receipt a {} b {}; settle a {:?} b {:?}", receipts(&asked_a), receipts(&asked_b), asked_a.lock().unwrap(), asked_b.lock().unwrap());
-    assert_eq!((receipts(&asked_a), receipts(&asked_b)), (4, 1), "polled at the node that took it, the other asked once");
+    assert_eq!((receipts(&asked_a), receipts(&asked_b)), (4, 3), "every node asked once a beat, a receipt once given kept for the action");
     take(&asked_a);
     take(&asked_b);
     let _action = zikaron_anchor::action::open(None);

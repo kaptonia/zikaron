@@ -80,6 +80,18 @@ pub fn ticket_void() -> bool {
     TICKET.with(|t| t.borrow().as_ref().map(|(at, now)| *at != now.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false))
 }
 
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(Option<(u64, std::sync::Arc<std::sync::atomic::AtomicU64>)>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let held = self.0.take();
+            TICKET.with(|t| *t.borrow_mut() = held);
+        }
+    }
+    let _back = Back(TICKET.with(|t| t.borrow_mut().take()));
+    f()
+}
+
 pub fn void_ticket_fault(at: &std::path::Path) -> Fault {
     Fault::known(crate::fault::Known::HomeUnreachable, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::TailTicketVoid, &[&at.display().to_string()])))
 }
@@ -105,12 +117,13 @@ pub use zikaron_send::batch::{Offer, Stuck, Unpriced};
 
 #[derive(Clone, Debug)]
 pub enum Done {
-    Rotation { chains: Vec<crate::rotatex::Chain>, said: Option<String>, unread: Option<crate::fault::Fault>, left: Option<crate::rotatex::LeftRead>, settled: Vec<(String, u64, crate::rotatex::Settled)>, gone: bool, reverted: Option<crate::rotatex::Reverted>, fresh: Vec<(u64, u128)>, withdrawn: bool },
+    Rotation { chains: Vec<crate::rotatex::Chain>, said: Option<String>, unread: Option<crate::fault::Fault>, left: Option<crate::rotatex::LeftRead>, settled: Vec<(String, u64, crate::rotatex::Settled)>, gone: bool, reverted: Option<crate::rotatex::Reverted>, fresh: Vec<(u64, u128)>, withdrawn: bool, went_on: Option<u64>, fund: Option<crate::key::Address> },
     RotateVetted { to: crate::key::Address },
     UpgradeCost { stage: crate::upgradex::Stage, txs: usize, wei: u128 },
     Path(Option<String>),
     Looked(Box<crate::shell::Looked>),
     Regained { root: std::path::PathBuf, took: crate::lock::Regained },
+    Updated(Box<crate::update::Landed>),
     Kept(Vec<crate::shell::Kept>),
     CliPath(zikaron_os::cli_path::State),
     Gas { count: usize, gas: u64, calldata: String, fees: zikaron_anchor::send::Fees, fees_left: Vec<String>, head_time: Option<u64>, lane: (u64, Vec<String>) },
@@ -200,9 +213,9 @@ pub enum Done {
     ChainChecked { cells: Vec<String>, record: zikaron_seal::ground::Chain, verdicts: crate::own::Verdicts, then: crate::action::Then },
     ChainRead { chain: u64, verdicts: crate::own::Verdicts },
     ChainsRead(Vec<(u64, crate::own::Verdicts)>),
-    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas },
+    ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas, turn: u64 },
     FileDigests { path: String, turn: u64, got: Option<Result<(crate::anchorx::Source, Vec<String>), Fault>> },
-    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)> },
+    ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)>, turn: u64 },
     Submitted {
         tx: String,
         chain: u64,

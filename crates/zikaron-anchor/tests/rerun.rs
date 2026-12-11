@@ -143,6 +143,7 @@ fn sends(m: &str, _: usize) -> Result<W, Trouble> {
         "eth_getBlockByNumber" => w("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\"}"),
         "eth_feeHistory" => w("{\"reward\":[[\"0x5f5e100\"]]}"),
         "eth_estimateGas" => w("\"0x7530\""),
+        "eth_getCode" => w("\"0x\""),
         "eth_getTransactionCount" => w("\"0x7\""),
         "eth_sendRawTransaction" => w(&format!("\"0x{}\"", "00".repeat(32))),
         _ => w("null"),

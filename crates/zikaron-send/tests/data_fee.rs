@@ -54,7 +54,7 @@ const FEE: &str = "0x00000000000000000000000000000000000000000000000000000000000
 #[test]
 fn a_chain_that_charges_for_data_is_asked_its_charge_for_the_very_transfer() {
     let (url, log) = node(10, "0x6080", FEE);
-    assert_eq!(zikaron_send::one::data_fee(&[Endpoint::at(10, url)], &tx()).expect("read"), 123);
+    assert_eq!(zikaron_send::batch::data_fee(&[Endpoint::at(10, url)], &tx()).expect("read"), 123);
     let asked = log.lock().expect("log").clone();
     let call = asked.iter().find(|r| r.contains("eth_call")).expect("the oracle asked");
     let bytes = tx().payload();
@@ -70,7 +70,7 @@ fn a_chain_that_charges_for_data_is_asked_its_charge_for_the_very_transfer() {
 #[test]
 fn a_chain_with_no_oracle_charges_gas_alone_and_is_asked_nothing_more() {
     let (url, log) = node(1, "0x", FEE);
-    assert_eq!(zikaron_send::one::data_fee(&[Endpoint::at(1, url)], &tx()).expect("read"), 0);
+    assert_eq!(zikaron_send::batch::data_fee(&[Endpoint::at(1, url)], &tx()).expect("read"), 0);
     assert!(!log.lock().expect("log").iter().any(|r| r.contains("eth_call")), "nothing more asked");
 }
 
@@ -78,6 +78,6 @@ fn a_chain_with_no_oracle_charges_gas_alone_and_is_asked_nothing_more() {
 fn an_answer_no_balance_can_be_is_no_answer() {
     for word in ["0x7b", "0x0100000000000000000000000000000000000000000000000000000000000000"] {
         let (url, _) = node(10, "0x6080", word);
-        assert!(zikaron_send::one::data_fee(&[Endpoint::at(10, url)], &tx()).is_err(), "{word}");
+        assert!(zikaron_send::batch::data_fee(&[Endpoint::at(10, url)], &tx()).is_err(), "{word}");
     }
 }

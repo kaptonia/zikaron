@@ -151,7 +151,7 @@ pub mod record {
 
         fn put(&self, file: &str, plain: &[u8]) -> Result<(), Fault> {
             let machine = crate::home::machine_dir()?;
-            crate::local::put(&machine.join(DIR), file, crate::local::Doc::Checked, plain)
+            crate::task::aside(|| crate::local::put(&machine.join(DIR), file, crate::local::Doc::Checked, plain))
         }
 
         fn hold(&self, file: &str) -> Option<zikaron_os::LockFile> {

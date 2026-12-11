@@ -99,6 +99,10 @@ pub fn say_without_window(line: &str, sentence: &str) {
     imp::say_without_window(line, sentence)
 }
 
+pub fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -> bool {
+    imp::open_package(path, form)
+}
+
 pub fn user_temp_dir() -> Option<std::path::PathBuf> {
     imp::user_temp_dir()
 }

@@ -69,6 +69,12 @@ pub fn ledger_root_read(shell: &Shell) -> Option<Address> {
     shell.faces_read.get(&key).or_else(|| shell.faces_read.held()).and_then(|l| l.root).map(Address)
 }
 
+pub fn declare_funds(mine: &[crate::chainx::Endpoint], chain: u64, declare: &zikaron_send::one::Call, root: &Address) -> Result<(zikaron_anchor::send::Fees, u128, u128), crate::fault::Fault> {
+    let (_, fees) = zikaron_send::one::estimate(mine, &root.0, declare)?;
+    let (have, _) = crate::chainx::balance(mine, chain, root)?;
+    Ok((fees, have, fees.cap_wei().saturating_mul(2)))
+}
+
 pub(crate) fn enrolment_read(mine: &[crate::chainx::Endpoint], chain: u64, at: &[u8; 20], root: &Address, office: &Address) -> Result<(zikaron_send::book::Held, Result<crate::rotatex::Enrol, crate::rotatex::Closed>), crate::fault::Fault> {
     let held = zikaron_send::book::held(mine, chain, at, &root.0)?;
     let pending = zikaron_send::book::address(mine, chain, at, zikaron_anchor::book::Call::Pending, &root.0)?;
@@ -227,9 +233,7 @@ fn priced(mine: &[crate::chainx::Endpoint], chain: u64, old: Address, to: Addres
     let ask = |value: u128| zikaron_send::one::estimate(mine, &old.0, &zikaron_send::one::Call::transfer(chain, to.0, value));
     let opening = crate::rotatex::sweep_opening(held);
     let (_, fees) = ask(opening)?;
-    let draft = zikaron_anchor::send::Unsigned { chain_id: chain, nonce: u64::MAX, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to: to.0, value: opening, data: Vec::new() };
-    let data = zikaron_send::one::data_fee(mine, &draft)?;
-    match crate::rotatex::sweep_amount(held, fees.max_fee, data, (opening, fees.gas_limit), |value| ask(value).map(|(_, f)| f.gas_limit))? {
+    match crate::rotatex::sweep_amount(held, fees, (opening, fees.gas_limit), |value| ask(value).map(|(_, f)| f.gas_limit))? {
         Amount::Send { value, .. } => Ok(crate::rotatex::Left { chain, held, cost: held - value }),
         Amount::Short { cost } => Ok(crate::rotatex::Left { chain, held, cost }),
         Amount::Unsettled => Err(crate::fault::Fault::known(crate::fault::Known::GasRefused, format!("{chain} sweep"))),
@@ -406,6 +410,11 @@ pub(super) fn fell_said(f: &zikaron_send::one::Fell) -> String {
     }
 }
 
+fn enrolled(chains: Vec<crate::rotatex::Chain>, said: &[String], chain: u64) -> Done {
+    let went_on = (!said.is_empty()).then_some(chain);
+    Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false, went_on, fund: None }
+}
+
 pub(super) fn spawn_rotate(shell: &mut Shell, work: impl FnOnce() -> Result<Done, crate::fault::Fault> + Send + 'static) -> Spawned {
     let spawned = shell.tasks.spawn(Kind::Rotate, work);
     if spawned == Spawned::Started {
@@ -445,6 +454,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 shell,
                 Box::new(move || {
                     let (fell, gone) = out_settled(&eps, &out)?;
+                    let went_on = fell.first().map(|(c, _)| *c);
                     let mut kept = kept;
                     kept.extend(fell.iter().cloned());
                     let id = old.as_ref().map(|(id, _, _)| id.clone()).unwrap_or_default();
@@ -452,7 +462,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     read_after(eps, basis, &books, root, before, fund, old, &kept, still).map(|(chains, left, settled, unread)| {
                         let settled = fell.into_iter().map(|(c, s)| (id.clone(), c, s)).chain(settled).collect();
                         let fresh = fresh_of(&eps_fund, &basis_fund, fund);
-                        Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false }
+                        Done::Rotation { chains, said: None, unread, left, settled, gone, reverted: None, fresh, withdrawn: false, went_on, fund: Some(fund) }
                     })
                 }),
             );
@@ -528,7 +538,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                 Stage::Unentered { chains } => return Err(unentered_fault(&chains)),
                 other => {
                     let (root, before) = (book_root, s.current);
-                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, &books, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })));
+                    let _ = spawn(shell, Box::new(move || read_chains(eps, basis, &books, root, before, before).map(|chains| Done::Rotation { chains, said: None, unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false, went_on: None, fund: None })));
                     return Ok(Applied::Rotated { stage: other.as_str().to_string() });
                 }
             }
@@ -621,7 +631,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         Err(_) => (None, Vec::new(), None),
                     };
                     let (chains, unread) = after_send(read.map(|(c, _, _, _)| c), prior, fell.status == 1, chain, says);
-                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread: unread.or(left_unread), left, settled, gone: false, reverted: reverted_of(chain, step_name, &fell, limit), fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: step_name == "withdraw" && fell.status == 1 })
+                    Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread: unread.or(left_unread), left, settled, gone: false, reverted: reverted_of(chain, step_name, &fell, limit), fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: step_name == "withdraw" && fell.status == 1, went_on: Some(chain), fund: Some(fund) })
                 }),
             );
             if started == Applied::Started(Kind::Rotate) {
@@ -665,16 +675,14 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         Err(value)
                     } else {
                         let (_, fees) = zikaron_send::one::estimate(&mine, &old.0, &call).map_err(its)?;
-                        let draft = zikaron_anchor::send::Unsigned { chain_id: chain, nonce: u64::MAX, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: fees.gas_limit, to: to.0, value, data: Vec::new() };
-                        let data = zikaron_send::one::data_fee(&mine, &draft).map_err(its)?;
-                        crate::rotatex::fit(held, value, data, fees).ok_or(value.saturating_add(fees.cap_wei()).saturating_add(data))
+                        crate::rotatex::fit(held, value, fees).ok_or(value.saturating_add(fees.cap_wei()))
                     };
                     let fees = match fitted {
                         Ok(fees) => fees,
                         Err(need) => {
                             let unread = Fault::known(Known::InsufficientFunds, crate::action::funds_tail_of(need, held, &old));
                             let (chains, left, settled, _) = read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None)?;
-                            return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false });
+                            return Ok(Done::Rotation { chains, said: None, unread: Some(unread), left, settled, gone: false, reverted: None, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false, went_on: None, fund: Some(fund) });
                         }
                     };
                     let pass = crate::exitgate::pass(&ask)?;
@@ -689,9 +697,9 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     match read_after(eps, basis, &books, root, before, fund, Some((id, old, to)), &kept, None) {
                         Ok((chains, left, more, unread)) => {
                             settled.extend(more);
-                            Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false })
+                            Ok(Done::Rotation { chains, said: Some(fell_said(&fell)), unread, left, settled, gone: false, reverted, fresh: fresh_of(&eps_fund, &basis_fund, fund), withdrawn: false, went_on: Some(chain), fund: Some(fund) })
                         }
-                        Err(f) => Ok(Done::Rotation { chains: prior, said: Some(fell_said(&fell)), unread: Some(f), left: None, settled, gone: false, reverted, fresh: Vec::new(), withdrawn: false }),
+                        Err(f) => Ok(Done::Rotation { chains: prior, said: Some(fell_said(&fell)), unread: Some(f), left: None, settled, gone: false, reverted, fresh: Vec::new(), withdrawn: false, went_on: Some(chain), fund: None }),
                     }
                 }),
             );
@@ -801,9 +809,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     let plan = enrolment_read(&mine, chain, &at, &root, &office)?.1.map_err(|c| closed_fault(chain, &root, &office, c))?;
                     if plan == crate::rotatex::Enrol::Declare {
                         let declare = zikaron_send::one::Call::book(chain, at, B::Declare, &office.0);
-                        let (_, fees) = zikaron_send::one::estimate(&mine, &root.0, &declare)?;
-                        let (have, _) = crate::chainx::balance(&mine, chain, &root)?;
-                        let need = u128::from(fees.gas_limit).saturating_mul(u128::from(fees.max_fee)).saturating_mul(2);
+                        let (fees, have, need) = declare_funds(&mine, chain, &declare, &root)?;
                         if have < need {
                             let lack = need.saturating_add(need / 4).saturating_sub(have);
                             let fund = zikaron_send::one::Call::transfer(chain, root.0, lack);
@@ -830,7 +836,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         said.push(fell_said(&fell));
                     }
                     let basis_here: Vec<(u64, Address)> = basis.iter().filter(|(c, _)| *c == chain).copied().collect();
-                    read_chains(eps, basis_here, &books, root, office, office).map(|chains| Done::Rotation { chains, said: Some(said.join(" ")), unread: None, left: None, settled: Vec::new(), gone: false, reverted: None, fresh: Vec::new(), withdrawn: false })
+                    read_chains(eps, basis_here, &books, root, office, office).map(|chains| enrolled(chains, &said, chain))
                 }),
             ))
         }
@@ -1102,5 +1108,12 @@ mod tests {
         assert_eq!(said, Some(unread.clone()), "the read's refusal said");
         let (chains, said) = after_send(Err(unread), before.clone(), false, 7, Fell::Declared { next });
         assert_eq!((chains, said.is_some()), (before, true), "one that did not go in: the reading from before, the refusal said");
+    }
+
+    #[test]
+    fn an_enrolment_that_put_a_transaction_on_a_chain_voids_that_chains_gas_and_one_held_already_does_not() {
+        let sent = vec!["0xab · gasUsed=21000 · status=1".to_string()];
+        assert_eq!(crate::landing::paid_on(&enrolled(Vec::new(), &sent, 10)), Some(10), "a fund, declaration or accession went on chain 10");
+        assert_eq!(crate::landing::paid_on(&enrolled(Vec::new(), &[], 10)), None, "already held there: nothing sent, nothing paid");
     }
 }

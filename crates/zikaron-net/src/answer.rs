@@ -5,6 +5,7 @@ const MAX_LINE: usize = 4096;
 pub(crate) struct Head {
     pub(crate) status: u16,
     pub(crate) location: Option<String>,
+    pub(crate) length: Option<u64>,
     close: bool,
 }
 
@@ -88,6 +89,20 @@ impl Reader {
             && !matches!(self.frame, Frame::ToEnd)
             && self.head.as_ref().map(|h| !h.close).unwrap_or(false)
             && self.at == self.raw.len()
+    }
+
+    pub(crate) fn head(&self) -> Option<&Head> {
+        self.head.as_ref()
+    }
+
+    pub(crate) fn drain(&mut self) -> Vec<u8> {
+        if matches!(self.frame, Frame::ToEnd) && !self.done {
+            self.body.extend_from_slice(&self.raw[self.at..]);
+            self.at = self.raw.len();
+        }
+        self.raw.drain(..self.at);
+        self.at = 0;
+        std::mem::take(&mut self.body)
     }
 
     pub(crate) fn answer(self) -> Option<(Head, Vec<u8>)> {
@@ -175,7 +190,7 @@ impl Reader {
             }
         }
         let close = said_close || (version != "HTTP/1.1" && !(version == "HTTP/1.0" && keep_alive));
-        self.head = Some(Head { status, location, close });
+        self.head = Some(Head { status, location, length, close });
         self.mixed = chunked && length.is_some();
         self.frame = if status == 204 || status == 304 {
             self.done = true;

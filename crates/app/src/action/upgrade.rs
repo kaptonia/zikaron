@@ -83,7 +83,7 @@ pub(super) fn upgrade_cost(shell: &mut Shell) -> Result<Spawned, crate::fault::F
             let call = zikaron_anchor::send::estimate_call(&from.0, &registry.0, &data);
             let e = zikaron_send::batch::estimate(&zikaron_send::batch::GasAsk { chain, call, data, eps })?;
             txs += 1;
-            wei = wei.saturating_add((e.gas as u128).saturating_mul(e.fees.max_fee as u128));
+            wei = wei.saturating_add(e.fees.at_gas(e.gas));
         }
         Ok(Done::UpgradeCost { stage, txs, wei })
     }))

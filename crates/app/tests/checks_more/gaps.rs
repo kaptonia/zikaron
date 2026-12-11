@@ -177,6 +177,30 @@ fn an_inner_frame_of_another_owner_is_swapped_garbage_framing_is_unopenable_an_u
 }
 
 #[test]
+fn a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path() {
+    if super::alone_in(module_path!(), "a_home_label_is_read_anew_when_another_home_takes_its_folder_and_alike_through_another_path") {
+        return;
+    }
+    vault_open();
+    let side = scratch("label-moved");
+    let (here, other, aside, link) = (side.join("h"), side.join("o"), side.join("h-aside"), side.join("via").join("..").join("h"));
+    let first = local::ensure_label(app::home::Home::open_or_create(&here).expect("a home").root()).expect("labelled").number;
+    let second = local::ensure_label(app::home::Home::open_or_create(&other).expect("a home").root()).expect("labelled").number;
+    assert_ne!(first, second);
+    let owner = |h: &std::path::Path| local::expect_entry(&h.join(zikaron_seal::envelope::LEDGER_DIR)).expect("its owner").owner;
+    std::fs::create_dir_all(side.join("via")).expect("a folder beside the home");
+    assert_ne!(link, here, "another spelling of the home's path");
+    assert_eq!(owner(&here), Some(Owner::Home(first.clone())), "by its real path");
+    assert_eq!(owner(&link), Some(Owner::Home(first.clone())), "through another path: the same home");
+    assert_eq!(owner(&here), Some(Owner::Home(first)), "by its real path again");
+    std::fs::rename(&here, &aside).expect("set aside");
+    std::fs::rename(&other, &here).expect("the other in its folder");
+    assert_eq!(owner(&here), Some(Owner::Home(second.clone())), "the label of the home that lies there now");
+    assert_eq!(owner(&link), Some(Owner::Home(second)), "and through the other path that leads there");
+    let _ = std::fs::remove_dir_all(&side);
+}
+
+#[test]
 fn a_relabelled_home_on_a_coarse_time_volume_reads_by_its_new_number() {
     if super::alone_in(module_path!(), "a_relabelled_home_on_a_coarse_time_volume_reads_by_its_new_number") {
         return;

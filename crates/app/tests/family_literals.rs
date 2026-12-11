@@ -26,13 +26,49 @@ fn generations(role: Role) -> String {
     }
 }
 
+fn source_of(rel: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+fn quoted(rest: &str) -> Option<String> {
+    let rest = rest.trim();
+    let (raw, body) = match rest.strip_prefix('r') {
+        Some(r) => (true, r.strip_prefix('"')?),
+        None => (false, rest.strip_prefix('"')?),
+    };
+    let end = body.find('"')?;
+    let text = &body[..end];
+    Some(if raw { text.to_string() } else { text.replace("\\\\", "\\") })
+}
+
+fn written(rel: &str, name: &str) -> String {
+    source_of(rel)
+        .lines()
+        .find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix(&format!("{name}: ")).or_else(|| l.strip_prefix(&format!("pub const {name}: &str = "))).and_then(quoted)
+        })
+        .unwrap_or_else(|| panic!("{rel}: no {name}"))
+}
+
+const PACK_OWN: &str = "crates/zikaron-pack/src/own.rs";
+
 fn places() -> Vec<(&'static str, String)> {
     vec![
+        ("zikaron_pack::own::WINDOWS.product", written(PACK_OWN, "product")),
+        ("zikaron_pack::own::WINDOWS.upgrade", written(PACK_OWN, "upgrade")),
+        ("zikaron_pack::own::WINDOWS.menu_id", written(PACK_OWN, "menu_id")),
+        ("zikaron_pack::own::WINDOWS.desktop_id", written(PACK_OWN, "desktop_id")),
+        ("zikaron_pack::own::WINDOWS.machine_path_id", written(PACK_OWN, "machine_path_id")),
+        ("zikaron_pack::own::WINDOWS.user_path_id", written(PACK_OWN, "user_path_id")),
+        ("zikaron_pack::own::WINDOWS.registry", written(PACK_OWN, "registry")),
         ("app::home::HOME_STEM", app::home::HOME_STEM.into()),
         ("app::backup::APP", app::backup::APP.into()),
         ("app::backup::EXT", app::backup::EXT.into()),
         ("app::mirror::STEM", app::mirror::STEM.into()),
         ("app::home::APP_DIR", app::home::APP_DIR.into()),
+        ("app::update::DIR", app::update::DIR.into()),
+        ("app::own::UPDATE_REPO", app::own::UPDATE_REPO.into()),
         ("zikaron_net::USER_AGENT", zikaron_net::USER_AGENT.into()),
         ("app::backup::MAGIC", utf8(app::backup::MAGIC)),
         ("zikaron_glue::sealed::MAGIC", utf8(zikaron_glue::sealed::MAGIC)),
@@ -46,6 +82,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::identity::SHAPE", app::identity::SHAPE.into()),
         ("app::identity::SHAPE_V1", app::identity::SHAPE_V1.into()),
         ("app::machine::SHAPE", app::machine::SHAPE.into()),
+        ("app::update::FORM", app::update::FORM.into()),
         ("app::recordsx::FORM", app::recordsx::FORM.into()),
         ("app::backup::INDEX_FORM", app::backup::INDEX_FORM.into()),
         ("app::verifiedx::FORM", app::verifiedx::FORM.into()),
@@ -186,4 +223,37 @@ fn a_register_with_a_cross_role_literal_and_no_pair_is_refused() {
     assert!(said.contains("without a listed pair"), "{said}");
     let paired = br#"{"entries":[{"role":"magic","literal":"ZK1"},{"role":"form","literal":"ZK1"}],"pairs":[{"literal":"ZK1","roles":["form","magic"]}]}"#;
     assert_eq!(refused(paired), None, "listed as a pair, it passes");
+}
+
+#[test]
+fn the_installers_names_are_this_products_and_its_definition_names_none() {
+    let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("family-literals.json")).expect("the register");
+    let reg = zikaron::json::parse(&bytes).expect("the register reads");
+    let literals: Vec<String> = reg.member("entries").and_then(|e| e.as_arr()).expect("entries").iter().map(|e| text(e, "literal")).collect();
+    for field in ["product", "folder", "menu", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id"] {
+        let v = written(PACK_OWN, field);
+        assert!(literals.contains(&v), "{field} {v:?}: each name the installer gives this product is in the register");
+    }
+    let platform = "crates/zikaron-os/src/own.rs";
+    assert_eq!(written(platform, "INSTALL_RECORD"), written(PACK_OWN, "registry"), "the switch and the update check read the key the installer writes");
+    assert_eq!(written(platform, "RECORD_VALUE"), written("crates/zikaron-pack/src/windows.rs", "RECORD_VALUE"), "and the value under it");
+    let definition = source_of("packaging/windows/installer.wxs");
+    let mut bare = String::new();
+    let mut rest = definition.as_str();
+    while let Some(at) = rest.find("$(var.") {
+        bare.push_str(&rest[..at]);
+        rest = rest[at..].find(')').map(|e| &rest[at + e + 1..]).unwrap_or("");
+    }
+    bare.push_str(rest);
+    let lower = bare.to_lowercase();
+    for v in ["product", "publisher", "folder", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id", "url", "window_exe", "cli_exe"] {
+        let named = written(PACK_OWN, v).to_lowercase();
+        assert!(!lower.contains(&named), "the definition spells {v} {named:?}: every value is handed in");
+    }
+    let guid = bare.split(|c: char| !(c.is_ascii_hexdigit() || c == '-')).any(|w| {
+        let parts: Vec<usize> = w.split('-').map(str::len).collect();
+        parts == [8, 4, 4, 4, 12]
+    });
+    assert!(!guid, "no identity is written in the definition");
+    assert!(!definition.contains("<!--"), "the definition carries no comments");
 }

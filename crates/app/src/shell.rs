@@ -481,6 +481,7 @@ pub struct Shell {
     pub seen_gen: u64,
     pub copies: crate::reads::Held,
     pub regain_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub update: crate::update::State,
     pub looks_dropped: u64,
     pub archive_mark: Option<u64>,
     pub landed: Option<(String, u64)>,
@@ -701,6 +702,7 @@ impl Shell {
             seen_gen: 0,
             copies: crate::reads::Held::default(),
             regain_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            update: crate::update::State::default(),
             looks_dropped: 0,
             archive_mark: None,
             landed: None,
@@ -1926,6 +1928,19 @@ impl Shell {
         self.audit.as_ref().filter(|_| self.audit_in_step()).map(|a| &a.report)
     }
 
+    fn gas_landed(&mut self, d: &Done) {
+        if let Some(chain) = crate::landing::paid_on(d) {
+            self.chain_gas.void(chain);
+        }
+        if let Done::Rotation { fresh, fund: Some(fund), .. } = d {
+            if self.anchor == Some(*fund) {
+                for (chain, wei) in fresh {
+                    self.chain_gas.landed(*fund, *chain, crate::chainpages::Gas::Held(*wei));
+                }
+            }
+        }
+    }
+
     pub fn source_changed(&mut self, scope: Source) {
         self.tasks.new_epoch();
         let home = scope == Source::Home;
@@ -2004,6 +2019,7 @@ impl Shell {
             seen_gen: _,
             copies: _,
             regain_stop: _,
+            update: _,
             looks_dropped: _,
             archive_mark,
             landed,
@@ -2177,7 +2193,7 @@ impl Shell {
         *persona = crate::facex::State::Unread;
         *face_books = None;
         chain_reads.clear();
-        *chain_gas = Default::default();
+        chain_gas.clear();
         *face_pair = None;
         *reroot_fee = None;
         if !home {
@@ -2283,6 +2299,9 @@ impl Shell {
         }
         let audited = got.iter().any(|o| o.kind == crate::task::Kind::Audit);
         for o in got.iter_mut() {
+            if let Ok(d) = &o.result {
+                self.gas_landed(d);
+            }
             if let Some(seen) = o.seen.as_ref().filter(|s| self.copies.newer(crate::reads::Copies::Baseline, s.seq) && self.home.as_ref().is_some_and(|h| h.root() == s.root.as_path())) {
                 self.copies.raise(crate::reads::Copies::Baseline, seen.seq);
                 self.seen_entries = Some(seen.entries);
@@ -2455,6 +2474,11 @@ impl Shell {
                     }
                 }
                 Ok(Done::CliPath(s)) => self.cli_path = Some(s.clone()),
+                Ok(Done::Updated(l)) => {
+                    if let Some(r) = self.update.landed(l, self.machine.update_check && self.machine.update_fetch) {
+                        let _ = crate::action::update_fetch_of(self, r);
+                    }
+                }
                 Ok(Done::GatePassed { .. }) | Ok(Done::Issued { .. }) | Ok(Done::Withdrew { .. }) | Ok(Done::FaceCleared { .. }) => {}
                 Ok(Done::Gas { .. }) | Ok(Done::Took { .. }) | Ok(Done::Hashed { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}
                 Ok(Done::Extracted { .. }) | Ok(Done::Others(_)) => {}
@@ -2616,7 +2640,7 @@ impl Shell {
                     self.chain_reads = reads.clone();
                     self.chain_reads.sort_by_key(|(c, _)| *c);
                 }
-                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
+                Ok(Done::ChainGas { who, chain, gas, turn }) => self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn),
                 Ok(Done::FileDigests { path, turn, got: Some(got) }) if *turn == crate::verifyx::file_turn() => {
                     if let Some(v) = self.verified.as_mut().filter(|v| v.file.as_ref().is_some_and(|f| f.path == *path)) {
                         let found = crate::verifyx::file_found(path, &v.works, got.clone());
@@ -2624,9 +2648,9 @@ impl Shell {
                     }
                 }
                 Ok(Done::FileDigests { .. }) => {}
-                Ok(Done::ChainsGas { who, each }) => {
+                Ok(Done::ChainsGas { who, each, turn }) => {
                     for (chain, gas) in each {
-                        self.chain_gas.landed(*who, *chain, gas.clone());
+                        self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn);
                     }
                 }
                 Ok(Done::Submitted { .. }) | Ok(Done::Anchored { .. }) if o.earlier => {

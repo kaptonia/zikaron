@@ -39,6 +39,7 @@ fn node(gas: u64) -> String {
                     "eth_getBlockByNumber" => "{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into(),
                     "eth_feeHistory" => "{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".into(),
                     "eth_estimateGas" => format!("\"0x{gas:x}\""),
+                    "eth_getCode" => "\"0x\"".into(),
                     _ => "null".into(),
                 };
                 let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");

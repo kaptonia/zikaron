@@ -61,6 +61,7 @@ fn chain_node(chain: u64, tip: u64) -> (String, Arc<Mutex<Vec<String>>>) {
         },
         "eth_feeHistory" => format!("{{\"oldestBlock\":\"0x2d\",\"gasUsedRatio\":[0.5],\"reward\":[[\"0x{tip:x}\"],[\"0x{tip:x}\"],[\"0x{tip:x}\"]]}}"),
         "eth_estimateGas" => "\"0xc350\"".into(),
+        "eth_getCode" => "\"0x\"".into(),
         "eth_getLogs" => "[]".into(),
         _ => "null".into(),
     }))
@@ -248,4 +249,47 @@ fn a_receipt_waited_on_where_every_node_serves_another_chain_asks_them_nothing_p
     assert_eq!((stuck.offer, stuck.unpriced), (batch::Offer::PriceUnread, Some(batch::Unpriced::OtherChain)));
     assert_eq!(beyond_chain_id(&one_asked), Vec::<String>::new(), "the first node");
     assert_eq!(beyond_chain_id(&two_asked), Vec::<String>::new(), "the second node");
+}
+
+fn receipt_node(l1: Option<&'static str>, late_ms: u64) -> String {
+    node(Arc::new(move |method, _| match method {
+        "eth_chainId" => format!("\"0x{CHAIN:x}\""),
+        "eth_blockNumber" => "\"0x40\"".into(),
+        "eth_getTransactionReceipt" => {
+            std::thread::sleep(std::time::Duration::from_millis(late_ms));
+            match l1 {
+                Some(f) => format!("{{\"blockNumber\":\"0x30\",\"gasUsed\":\"0x5208\",\"l1Fee\":\"{f}\",\"status\":\"0x1\"}}"),
+                None => "{\"blockNumber\":\"0x30\",\"gasUsed\":\"0x5208\",\"status\":\"0x1\"}".into(),
+            }
+        }
+        _ => "null".into(),
+    }))
+    .0
+}
+
+fn receipt_read(given: &[(Option<&'static str>, u64)], form: &str) -> Value {
+    let eps: Vec<Endpoint> = given.iter().map(|(f, late)| Endpoint::at(CHAIN, NodeAddr::new(&receipt_node(*f, *late)))).collect();
+    zikaron_send::node::ask(&eps, "eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(format!("0x{}", "ab".repeat(32)))])).unwrap_or_else(|t| panic!("{form}: the receipt reads: {t:?}")).value
+}
+
+#[test]
+fn a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_never_unreads_the_receipt() {
+    let (one, other) = (Some("0x35418268"), Some("0x35418269"));
+    let mut forms: Vec<(String, Vec<(Option<&'static str>, u64)>, Option<&str>)> = vec![
+        ("no place gives it".into(), vec![(None, 0), (None, 0)], None),
+        ("two places give it alike".into(), vec![(one, 0), (one, 0)], one),
+        ("one place gives it, one gives none".into(), vec![(one, 0), (None, 0)], None),
+        ("the places giving it differ".into(), vec![(one, 0), (other, 0)], None),
+        ("two differ, one gives none".into(), vec![(one, 0), (None, 0), (other, 0)], None),
+        ("two give none first, one gives it after".into(), vec![(None, 0), (None, 100), (one, 400)], None),
+    ];
+    for order in [[0u64, 200, 400], [0, 400, 200], [200, 0, 400], [200, 400, 0], [400, 0, 200], [400, 200, 0]] {
+        forms.push((format!("two give it alike, one gives none, answering after {order:?} ms"), vec![(one, order[0]), (one, order[1]), (None, order[2])], one));
+    }
+    for (form, given, kept) in forms {
+        let v = receipt_read(&given, &form);
+        assert_eq!((v.member("blockNumber").and_then(|x| x.as_str()), v.member("status").and_then(|x| x.as_str())), (Some("0x30"), Some("0x1")), "{form}: the facts every receipt has");
+        assert_eq!(v.member("l1Fee").and_then(|x| x.as_str()), kept, "{form}");
+        assert_eq!(v.member("gasUsed"), None, "{form}: a member not read is not carried");
+    }
 }

@@ -1,7 +1,11 @@
 # Build the Windows package on demand: the window binary and the command line for x86_64-pc-windows-msvc,
 # with the building machine's paths mapped to neutral names, laid out in one folder with the licence and the
-# third-party notices for that target, kept as this run's artifact. The one step calls cargo, which runs the
-# workspace's own packaging crate (`zikaron-pack windows`); no script outside Rust is written for it.
+# third-party notices for that target, and the installer (.msi) made from that same folder with WiX 5. A second
+# step installs, upgrades, refuses a downgrade of and removes the installer on this machine, for the whole
+# machine and for one user, and writes what it found; the higher and lower installers it makes for that are
+# removed when it ends. The package is uploaded whenever it was made, and the readings whatever the check
+# found. Both steps call cargo, which runs the workspace's own packaging crate (`zikaron-pack windows`,
+# `zikaron-pack windows-check`); no script outside Rust is written for it.
 name: package-windows
 
 on:
@@ -12,10 +16,24 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: installer tools
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.UI.wixext/5.0.2
       - name: package
+        id: package
         run: cargo run --release --locked -p zikaron-pack -- windows --out dist
+      - name: install check
+        run: cargo run --release --locked -p zikaron-pack -- windows-check --dist dist --out check
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: zikaron-windows-x86_64
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: zikaron-windows-install-check
+          path: check/
           if-no-files-found: error

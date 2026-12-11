@@ -83,33 +83,9 @@ pub fn estimate(eps: &[Endpoint], from: &[u8; 20], call: &Call) -> Result<(u64, 
         NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::PLAIN_GAS_MAX)),
     })?;
     let (fees, _) = node::fees(eps, call.chain);
-    Ok((gas, fees.with_plain_estimate(gas)))
-}
-
-pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
-
-pub fn data_fee(eps: &[Endpoint], tx: &zikaron_anchor::send::Unsigned) -> Result<u128, Trouble> {
-    let shape = |w: &Value| Trouble::new(Code::ChainShape, Why::Text(format!("{w:?}")));
-    let at = zikaron::hexfmt::encode(&DATA_FEE_ORACLE);
-    let code = node::ask(eps, "eth_getCode", &Value::Arr(vec![Value::Str(at), Value::Str("latest".into())]))?;
-    let code = code.value.as_str().and_then(zikaron::hexfmt::decode).ok_or_else(|| shape(&code.value))?;
-    if code.is_empty() {
-        return Ok(0);
-    }
-    let bytes = tx.payload();
-    let word = |n: usize| {
-        let mut w = [0u8; 32];
-        w[24..].copy_from_slice(&(n as u64).to_be_bytes());
-        w
-    };
-    let mut data = zikaron::cryptox::keccak256(b"getL1Fee(bytes)")[..4].to_vec();
-    data.extend_from_slice(&word(32));
-    data.extend_from_slice(&word(bytes.len()));
-    data.extend_from_slice(&bytes);
-    data.resize(4 + 64 + bytes.len().div_ceil(32) * 32, 0);
-    let fee = node::ask(eps, "eth_call", &zikaron_anchor::book::call_params(&DATA_FEE_ORACLE, &data, "latest"))?;
-    let answered = fee.value.as_str().and_then(zikaron::hexfmt::decode).filter(|w| w.len() == 32 && w[..16].iter().all(|b| *b == 0));
-    answered.map(|w| u128::from_be_bytes(w[16..].try_into().unwrap_or([0; 16]))).ok_or_else(|| shape(&fee.value))
+    let fees = fees.with_plain_estimate(gas);
+    let data = crate::batch::data_fee(eps, &fees.draft(call.chain, call.to, call.value, &call.data))?;
+    Ok((gas, fees.with_data(data)))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -130,15 +106,13 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
     let from = signer.from().ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let (urls, _) = crate::batch::serving_urls(urls, call.chain)?;
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(call.chain, u.clone())).collect();
-    let first = urls.first().map(NodeAddr::for_transport).unwrap_or_default().to_string();
     let unread = |said: String| Trouble::new(Code::Unreachable, Why::Text(said));
     let dir = crate::sent::machine().map(|m| crate::sent::place(&m, call.chain, &from, &call.to, &call.data)).map_err(unread)?;
     let seal = signer.seal_at(&dir).ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let before = crate::sent::read(&dir, &seal).map_err(unread)?;
     let mut at_nonce: Option<u64> = None;
     if !before.is_empty() {
-        let mut ep = node::endpoint_at(&first).ok_or_else(|| Trouble::new(Code::Unreachable, Why::NoNodes))?;
-        match zikaron_anchor::send::earlier(ep.as_mut(), &from, &before) {
+        match earlier(&urls, call.chain, &from, &before)? {
             zikaron_anchor::send::Earlier::Included { tx, status, block_number } if status != 1 || call.same_once_included() => return reverted_void(&dir, &seal, Ok(fell(&urls, &tx, status, block_number))),
             zikaron_anchor::send::Earlier::Included { .. } => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
             zikaron_anchor::send::Earlier::Held { tx } => return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait)),
@@ -187,6 +161,49 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
     reverted_void(&dir, &seal, confirmed(&urls, &hash, wait))
 }
 
+fn earlier(urls: &[NodeAddr], chain: u64, from: &[u8; 20], before: &[(u64, [u8; 32])]) -> Result<zikaron_anchor::send::Earlier, Trouble> {
+    use zikaron_anchor::send::{Confirm, Earlier};
+    let last = before.last().map(|(_, h)| *h).unwrap_or([0u8; 32]);
+    let unread = |said: String| Earlier::Unread { tx: last, said };
+    if urls.is_empty() {
+        return Err(Trouble::new(Code::Unreachable, Why::NoNodes));
+    }
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for (_, h) in before {
+        match look(urls, h, std::time::Duration::ZERO, &[]) {
+            Confirm::Included { status, block_number } => return Ok(Earlier::Included { tx: *h, status, block_number }),
+            Confirm::Split { .. } => out.push(*h),
+            Confirm::NotYet => {}
+            Confirm::Unreachable(e) => return Ok(unread(format!("eth_getTransactionReceipt {e}"))),
+        }
+    }
+    if let Some(h) = out.last() {
+        return Ok(Earlier::Held { tx: *h });
+    }
+    let txs: Vec<String> = before.iter().map(|(_, h)| zikaron::hexfmt::encode(h)).collect();
+    if let node::AsHeld::Held(v) = crate::batch::latest_held(&txs, |t| node::tx_as_held(urls, chain, t)) {
+        let held = v.member("hash").and_then(Value::as_str).and_then(|t| before.iter().find(|(_, h)| zikaron::hexfmt::encode(h).eq_ignore_ascii_case(t))).map_or(last, |(_, h)| *h);
+        return Ok(Earlier::Held { tx: held });
+    }
+    let mine = before.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    let (on_chain, none) = match crate::batch::void_read(urls, chain, from, &txs, Some(mine)) {
+        Ok(read) => read,
+        Err(code) => return Ok(unread(format!("eth_getTransactionCount {code:?}"))),
+    };
+    Ok(match zikaron_anchor::send::unheld(on_chain, mine, || none) {
+        zikaron_anchor::send::Unheld::Void => Earlier::Void,
+        zikaron_anchor::send::Unheld::Unused => Earlier::Unused { nonce: mine },
+        zikaron_anchor::send::Unheld::Wait if on_chain.is_none() => unread("eth_getTransactionCount".into()),
+        zikaron_anchor::send::Unheld::Wait => Earlier::Held { tx: last },
+    })
+}
+
+fn look(urls: &[NodeAddr], hash: &[u8; 32], wait: std::time::Duration, backoff: &[std::time::Duration]) -> zikaron_anchor::send::Confirm {
+    let mut opened: Vec<Box<dyn rpc::Endpoint + Send>> = urls.iter().filter_map(|u| node::endpoint_at(u.for_transport())).collect();
+    let mut refs: Vec<&mut dyn rpc::Endpoint> = opened.iter_mut().map(|b| b.as_mut() as &mut dyn rpc::Endpoint).collect();
+    zikaron_anchor::send::confirm_each(&mut refs, hash, wait, backoff)
+}
+
 fn reverted_void(dir: &std::path::Path, seal: &crate::sent::Seal, f: Result<Fell, Trouble>) -> Result<Fell, Trouble> {
     if matches!(&f, Ok(x) if x.status != 1) {
         let _ = crate::sent::read(dir, seal).and_then(|held| crate::sent::void(dir, seal, &held));
@@ -195,9 +212,7 @@ fn reverted_void(dir: &std::path::Path, seal: &crate::sent::Seal, f: Result<Fell
 }
 
 fn confirmed(urls: &[NodeAddr], hash: &[u8; 32], wait: std::time::Duration) -> Result<Fell, Trouble> {
-    let mut opened: Vec<Box<dyn rpc::Endpoint + Send>> = urls.iter().filter_map(|u| node::endpoint_at(u.for_transport())).collect();
-    let mut refs: Vec<&mut dyn rpc::Endpoint> = opened.iter_mut().map(|b| b.as_mut() as &mut dyn rpc::Endpoint).collect();
-    match zikaron_anchor::send::confirm_each(&mut refs, hash, wait, &node::SEND_BACKOFF) {
+    match look(urls, hash, wait, &node::SEND_BACKOFF) {
         zikaron_anchor::send::Confirm::Included { status, block_number } => Ok(fell(urls, hash, status, block_number)),
         _ => Err(Trouble::text(Code::NotIncluded, zikaron::hexfmt::encode(hash))),
     }
@@ -216,6 +231,95 @@ fn fell(urls: &[NodeAddr], hash: &[u8; 32], status: u64, block: u64) -> Fell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zikaron_anchor::send::Earlier;
+
+    fn node(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> NodeAddr {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}", l.local_addr().expect("addr"));
+        let answer = std::sync::Arc::new(answer);
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let answer = answer.clone();
+                std::thread::spawn(move || {
+                    let mut s = s;
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let body = loop {
+                        match s.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => raw.extend_from_slice(&buf[..n]),
+                        }
+                        let text = String::from_utf8_lossy(&raw).to_string();
+                        if let Some(i) = text.find("\r\n\r\n") {
+                            let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                            if raw.len() >= i + 4 + len {
+                                break text[i + 4..].to_string();
+                            }
+                        }
+                    };
+                    let method = body.split("\"method\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
+                    let id = body.split("\"id\":").nth(1).and_then(|r| r.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                    let member = if method == "eth_chainId" { r#""result":"0x7a69""#.to_string() } else { answer(&method, &body) };
+                    let body = format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",{member}}}");
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        NodeAddr::new(url)
+    }
+
+    fn dead() -> NodeAddr {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}", l.local_addr().expect("addr"));
+        drop(l);
+        NodeAddr::new(url)
+    }
+
+    const TX: [u8; 32] = [0xab; 32];
+
+    fn says(receipt: &'static str, held: &'static str, nonce: &'static str) -> impl Fn(&str, &str) -> String + Send + Sync + 'static {
+        move |method, _| {
+            let result = match method {
+                "eth_getTransactionReceipt" => receipt,
+                "eth_getTransactionByHash" => held,
+                "eth_getTransactionCount" => nonce,
+                _ => "null",
+            };
+            match result {
+                "refused" => r#""error":{"code":-32000,"message":"unavailable"}"#.to_string(),
+                r => format!("\"result\":{r}"),
+            }
+        }
+    }
+
+    const LANDED: &str = r#"{"blockHash":"0x1111111111111111111111111111111111111111111111111111111111111111","blockNumber":"0x10","status":"0x1"}"#;
+    const POOLED: &str = r#"{"blockHash":null,"blockNumber":null,"hash":"0xabababababababababababababababababababababababababababababababab","input":"0x"}"#;
+
+    #[test]
+    fn the_send_before_is_read_at_every_node_when_the_first_does_not_answer() {
+        crate::node::forget_serving();
+        let urls = vec![dead(), node(says(LANDED, "null", "\"0x6\""))];
+        assert_eq!(earlier(&urls, 31337, &[0x22; 20], &[(5, TX)]).expect("read"), Earlier::Included { tx: TX, status: 1, block_number: 0x10 }, "a key change whose first node is down: the one before is read where it answers, never refused as no node answering");
+    }
+
+    #[test]
+    fn a_first_node_behind_does_not_read_a_landed_send_as_unused() {
+        crate::node::forget_serving();
+        let urls = vec![node(says("null", "null", "\"0x5\"")), node(says(LANDED, POOLED, "\"0x6\"")), node(says(LANDED, POOLED, "\"0x6\""))];
+        assert_eq!(earlier(&urls, 31337, &[0x22; 20], &[(5, TX)]).expect("read"), Earlier::Included { tx: TX, status: 1, block_number: 0x10 }, "a gas top-up whose first node is behind: two nodes give the receipt, nothing is signed again");
+    }
+
+    #[test]
+    fn a_table_of_one_reads_the_send_before_as_its_node_says() {
+        crate::node::forget_serving();
+        let at = |receipt: &'static str, held: &'static str, nonce: &'static str| earlier(&[node(says(receipt, held, nonce))], 31337, &[0x22; 20], &[(5, TX)]).expect("read");
+        assert_eq!(at(LANDED, "null", "\"0x6\""), Earlier::Included { tx: TX, status: 1, block_number: 0x10 });
+        assert_eq!(at("null", POOLED, "\"0x5\""), Earlier::Held { tx: TX });
+        assert_eq!(at("null", "null", "\"0x6\""), Earlier::Void, "its nonce taken by another");
+        assert_eq!(at("null", "null", "\"0x5\""), Earlier::Unused { nonce: 5 });
+        assert!(matches!(at("refused", "refused", "refused"), Earlier::Unread { tx: TX, .. }), "nothing read: nothing signed");
+    }
 
     #[test]
     fn a_landed_transfer_is_not_the_next_one() {

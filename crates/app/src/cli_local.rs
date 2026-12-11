@@ -576,7 +576,7 @@ fn cli_state(s: &zikaron_os::cli_path::State) -> &'static str {
         State::Off => OFF,
         State::Taken(_) => "taken",
         State::Provided => "provided",
-        State::Unsupported(_) => "unsupported",
+        State::InstalledWithoutPath | State::Unsupported(_) => "unsupported",
     }
 }
 
