@@ -65,18 +65,18 @@ fn quitting_returns_only_after_a_write_in_flight_has_landed() {
     assert!(shell.tasks.in_flight(Kind::Backup) && shell.tasks.in_flight(Kind::Chain));
     assert!(!dir.join("landed.bin").exists(), "nothing landed before quitting");
     let release = go.clone();
+    let started = std::time::Instant::now();
     let later = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         release.store(true, Ordering::SeqCst);
     });
-    let started = std::time::Instant::now();
     let reaped = match apply(&mut shell, Action::Quit) {
         Applied::Stopped(r) => r,
         other => panic!("quit answered {other:?}"),
     };
     let took = started.elapsed();
     assert_eq!(std::fs::read(dir.join("landed.bin")).ok(), Some(bytes), "the write in flight landed before quit returned");
-    assert!(took >= Duration::from_millis(250), "quit waited for it ({took:?})");
+    assert!(took >= Duration::from_millis(300), "quit waited for it ({took:?})");
     assert!(reaped.waited.contains(&Kind::Backup) && reaped.joined == 1, "the backup was waited for and joined: {reaped:?}");
     assert!(reaped.not_waited.contains(&Kind::Chain), "the network task was left and named: {reaped:?}");
     assert!(!stay.load(Ordering::SeqCst), "quit returned while the network task was still running");

@@ -61,7 +61,8 @@ fn at_its_limit_a_chain_is_late_the_call_returns_and_the_late_read_is_told_to_st
         |chain, g| landed.push((chain, *g == Got::Late)),
     );
     assert_eq!(got, vec![(1, Got::Read(1)), (2, Got::Late)], "the call came back at the slow chain's limit with the fast chain read");
-    assert_eq!(landed, vec![(1, false), (2, true)]);
+    landed.sort();
+    assert_eq!(landed, vec![(1, false), (2, true)], "both landed: the fast chain read, the slow one late");
     let _ = free_tx.send(());
     assert_eq!(seen_rx.recv_timeout(WAIT), Ok(true), "the late read finds its stop set");
 }

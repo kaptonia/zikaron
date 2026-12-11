@@ -362,6 +362,88 @@ fn node_holding(chain: Arc<Mutex<Ledger>>, hold: usize) -> (String, Asked) {
     (at, asked)
 }
 
+#[derive(Default)]
+struct Watched {
+    armed: bool,
+    holding: bool,
+    seen: Vec<(&'static str, &'static str)>,
+}
+
+impl Watched {
+    fn receipts(&self, who: &str) -> usize {
+        self.seen.iter().filter(|(w, m)| *w == who && *m == "asked").count()
+    }
+}
+
+fn at(seen: &[(&str, &str)], who: &str, what: &str, nth: usize) -> Option<usize> {
+    seen.iter().enumerate().filter(|(_, (w, m))| *w == who && *m == what).nth(nth).map(|(i, _)| i)
+}
+
+type Watch = Arc<(Mutex<Watched>, std::sync::Condvar)>;
+
+fn watched(to: &str, who: &'static str, watch: &Watch, hold: fn(usize, &Watched) -> bool) -> String {
+    let front = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let at = format!("http://{}", front.local_addr().expect("addr"));
+    let to = to.trim_start_matches("http://").to_string();
+    let watch = watch.clone();
+    std::thread::spawn(move || {
+        for s in front.incoming().flatten() {
+            let (to, watch) = (to.clone(), watch.clone());
+            std::thread::spawn(move || {
+                let mut s = s;
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 8192];
+                let (head_end, len) = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                        if raw.len() >= i + 4 + len {
+                            break (i + 4, len);
+                        }
+                    }
+                };
+                let receipt = String::from_utf8_lossy(&raw[head_end..head_end + len]).contains("eth_getTransactionReceipt");
+                let (lock, moved) = &*watch;
+                if receipt {
+                    let mut w = lock.lock().unwrap();
+                    if w.armed {
+                        w.seen.push((who, "asked"));
+                        let k = w.receipts(who);
+                        moved.notify_all();
+                        let _w = moved.wait_timeout_while(w, std::time::Duration::from_secs(10), |w| w.holding && hold(k, w)).unwrap();
+                    }
+                }
+                let Ok(mut back) = std::net::TcpStream::connect(&to) else { return };
+                let _ = back.write_all(&raw[..head_end + len]);
+                let mut answer = Vec::new();
+                let _ = back.read_to_end(&mut answer);
+                if receipt {
+                    let mut w = lock.lock().unwrap();
+                    if w.armed {
+                        w.seen.push((who, "answered"));
+                        moved.notify_all();
+                    }
+                }
+                let _ = s.write_all(&answer);
+            });
+        }
+    });
+    at
+}
+
+fn arm(watch: &Watch, armed: bool, holding: bool) -> Vec<(&'static str, &'static str)> {
+    let (lock, moved) = &**watch;
+    let mut w = lock.lock().unwrap();
+    w.armed = armed;
+    w.holding = holding;
+    moved.notify_all();
+    std::mem::take(&mut w.seen)
+}
+
 fn count(asked: &Asked, method: &str) -> usize {
     asked.lock().unwrap().iter().filter(|m| m.split(' ').next() == Some(method)).count()
 }
@@ -790,26 +872,36 @@ fn a_queued_anchors_receipt_is_asked_at_every_node_each_beat_and_its_facts_kept_
     zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
     zikaron_send::node::forget_serving();
     let chain = Arc::new(Mutex::new(Ledger { head: 1000, ..Ledger::default() }));
-    let (a, asked_a) = node_holding(chain.clone(), 3);
-    let (b, asked_b) = node(chain.clone(), None);
+    let (a_in, asked_a) = node_holding(chain.clone(), 3);
+    let (b_in, asked_b) = node(chain.clone(), None);
+    let watch: Watch = Default::default();
+    let a = watched(&a_in, "a", &watch, |k, w| k == 1 && w.receipts("b") == 0);
+    let b = watched(&b_in, "b", &watch, |k, w| k == 1 && w.receipts("a") < 4);
     let home = Home::with(&[zikaron::hexfmt::encode(&[0xcd; 32])]);
-    {
+    let (seen, after) = {
         let _action = zikaron_anchor::action::open(None);
         let sent = send_queued(&home, &[&a, &b]);
         let urls: Vec<NodeAddr> = [&sent.url].into_iter().cloned().chain([&a, &b].iter().map(|u| NodeAddr::new(u.as_str())).filter(|u| *u != sent.url)).collect();
         assert_eq!(urls[0], NodeAddr::new(a.as_str()), "the first node took the broadcast");
         take(&asked_a);
         take(&asked_b);
+        arm(&watch, true, true);
         let sender = zikaron_send::batch::Sender { from: sender(), registry: REGISTRY };
         let mut heard = zikaron_send::batch::wait(urls, CHAIN, vec![sent.tx.clone()], sent.ids.clone(), sent.gas, std::time::Duration::from_secs(20), &[], Some(sender), None, None).expect("heard");
         assert!(heard.confirmed, "{:?}", heard.receipt);
+        let waited = arm(&watch, true, false);
         zikaron_send::batch::landed_facts(&home, &mut heard);
         let landed = zikaron_send::batch::settle(&home, heard).expect("settled");
         assert_eq!(landed.calldata, zikaron::hexfmt::encode(&zikaron_anchor::send::registry_calldata(&[[0xcd; 32]])), "the bytes signed");
-    }
-    let receipts = |x: &Asked| count(x, "eth_getTransactionReceipt");
-    println!("SAID receipt a {} b {}; settle a {:?} b {:?}", receipts(&asked_a), receipts(&asked_b), asked_a.lock().unwrap(), asked_b.lock().unwrap());
-    assert_eq!((receipts(&asked_a), receipts(&asked_b)), (4, 3), "every node asked once a beat, a receipt once given kept for the action");
+        (waited, arm(&watch, false, false))
+    };
+    println!("SAID receipts {seen:?} then {after:?}");
+    let asked = |who: &str| seen.iter().filter(|(w, m)| *w == who && *m == "asked").count();
+    let (b_asked, a_answered) = (at(&seen, "b", "asked", 0).expect("b asked"), at(&seen, "a", "answered", 0).expect("a answered"));
+    assert!(b_asked < a_answered, "the receipt asked at every node from the first beat, not after the first node's word: {seen:?}");
+    assert!(asked("a") >= 4, "the beats go on at the node that answers while the other's question is out: {seen:?}");
+    assert_eq!(asked("b"), 1, "a node whose question is out is not asked again while it is out: {seen:?}");
+    assert!(!after.iter().any(|(w, m)| *w == "a" && *m == "asked"), "the receipt given within its beat is kept for the action: {after:?}");
     take(&asked_a);
     take(&asked_b);
     let _action = zikaron_anchor::action::open(None);

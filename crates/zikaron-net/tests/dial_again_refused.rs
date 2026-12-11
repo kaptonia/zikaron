@@ -50,10 +50,11 @@ fn a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not() {
     if !cfg!(windows) {
         let dead = TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
         let t = parse(&format!("http://127.0.0.1:{dead}/")).expect("a target");
+        zikaron_net::set_dial_again(Some(Duration::from_secs(60)));
         let started = Instant::now();
-        let got = post_json(&t, b"{}", &Limits { deadline: Duration::from_millis(20), max_answer: 0 }, Ask::Read);
+        let got = post_json(&t, b"{}", &Limits { deadline: Duration::from_secs(10), max_answer: 0 }, Ask::Read);
         assert!(matches!(got, Err(Fail::Connect(_))), "named as the connect it was, not as the deadline: {:?}", got.err());
-        assert!(started.elapsed() < Duration::from_millis(100), "no beat waited when the deadline leaves none past it");
+        assert!(started.elapsed() < Duration::from_secs(10), "no beat waited when the deadline leaves none past it");
         assert_eq!(BEFORE_AGAIN.load(Ordering::SeqCst), 1, "no second dial when the deadline leaves none past the beat");
     }
     zikaron_net::set_before_dial_again(None);

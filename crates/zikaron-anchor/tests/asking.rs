@@ -297,16 +297,14 @@ fn work_on_every_item_at_once_keeps_order_and_survives_a_worker_that_panics() {
 
 #[test]
 fn enough_hands_back_at_once_and_the_one_on_its_way_finds_the_stop_set() {
-    let late_saw_stop = Arc::new(AtomicUsize::new(0));
-    let seen = late_saw_stop.clone();
+    let (said, heard) = std::sync::mpsc::channel::<(u64, bool)>();
+    let said = std::sync::Mutex::new(said);
     let t = Instant::now();
     let got = endpoints::until_enough(
         vec![0u64, 1, 2000],
         move |ms| {
             std::thread::sleep(Duration::from_millis(ms));
-            if endpoints::stopped() {
-                seen.fetch_add(1, Ordering::SeqCst);
-            }
+            let _ = said.lock().unwrap_or_else(|e| e.into_inner()).send((ms, endpoints::stopped()));
             ms
         },
         || u64::MAX,
@@ -316,26 +314,25 @@ fn enough_hands_back_at_once_and_the_one_on_its_way_finds_the_stop_set() {
     assert!(t.elapsed() < Duration::from_millis(1000), "waited for the held one: {:?}", t.elapsed());
     assert_eq!(got, vec![Some(0), Some(1), None]);
     assert!(!endpoints::stopped(), "the caller's thread is under no stop");
-    std::thread::sleep(Duration::from_millis(2300));
-    assert_eq!(late_saw_stop.load(Ordering::SeqCst), 1, "the held worker found its asking stopped");
+    let mut saw: Vec<(u64, bool)> = (0..3).filter_map(|_| heard.recv_timeout(Duration::from_secs(30)).ok()).collect();
+    saw.sort();
+    assert_eq!(saw, vec![(0, false), (1, false), (2000, true)], "only the held worker found its asking stopped");
 }
 
 #[test]
 fn a_stop_reaches_the_askings_inside() {
-    let inner_stopped = Arc::new(AtomicUsize::new(0));
-    let seen = inner_stopped.clone();
+    let (said, heard) = std::sync::mpsc::channel::<(u64, bool)>();
+    let said = Arc::new(std::sync::Mutex::new(said));
     let _ = endpoints::until_enough(
         vec![0u64, 600],
         move |ms| {
-            let seen = seen.clone();
+            let said = said.clone();
             let _ = endpoints::until_enough(
                 vec![ms, ms],
                 move |ms| {
                     std::thread::sleep(Duration::from_millis(ms));
                     std::thread::sleep(Duration::from_millis(100));
-                    if endpoints::stopped() {
-                        seen.fetch_add(1, Ordering::SeqCst);
-                    }
+                    let _ = said.lock().unwrap_or_else(|e| e.into_inner()).send((ms, endpoints::stopped()));
                 },
                 || (),
                 endpoints::every,
@@ -346,8 +343,9 @@ fn a_stop_reaches_the_askings_inside() {
         |slots: &[Option<()>]| slots.iter().flatten().count() >= 1,
         |_: &()| false,
     );
-    std::thread::sleep(Duration::from_millis(1100));
-    assert_eq!(inner_stopped.load(Ordering::SeqCst), 2, "the inner workers of the outer one still on its way saw the stop");
+    let mut saw: Vec<(u64, bool)> = (0..4).filter_map(|_| heard.recv_timeout(Duration::from_secs(30)).ok()).collect();
+    saw.sort();
+    assert_eq!(saw, vec![(0, false), (0, false), (600, true), (600, true)], "the inner workers of the outer one still on its way saw the stop");
 }
 
 #[test]

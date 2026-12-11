@@ -410,9 +410,13 @@ fn misuse_and_what_is_refused_by_name() {
 fn closed_and_cancellations_are_said_as_they_are() {
     let b = Bench::new("cancel");
     let home = b.home.display().to_string();
-    let (closer, rx) = desktop(&b.door(), |q| {
+    let (came_tx, came) = mpsc::channel::<()>();
+    let (go, gate) = mpsc::channel::<()>();
+    let (came_tx, gate) = (std::sync::Mutex::new(came_tx), std::sync::Mutex::new(gate));
+    let (closer, rx) = desktop(&b.door(), move |q| {
         if q.verb == "history" {
-            std::thread::sleep(Duration::from_millis(800));
+            let _ = came_tx.lock().unwrap().send(());
+            let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(30));
             return Some(Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 1 }.to_bytes());
         }
         Some(Reply::Closed.to_bytes())
@@ -426,8 +430,12 @@ fn closed_and_cancellations_are_said_as_they_are() {
     let file = b.root.join("f.txt");
     std::fs::write(&file, b"x").expect("file");
     s.send(&format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"history","arguments":{{"home":"{home}","file":"{}"}}}}}}"#, file.display()));
-    std::thread::sleep(Duration::from_millis(200));
+    came.recv_timeout(Duration::from_secs(30)).expect("the write reached the desktop");
     s.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#);
+    s.send(r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#);
+    let (_, v) = s.next(30).expect("the ping is answered");
+    assert_eq!(v.member("id"), Some(&Value::Int(9)), "the cancel was read while the write was still at the desktop: {v:?}");
+    let _ = go.send(());
     let (_, v) = s.next(30).expect("the write is answered");
     assert_eq!(v.member("id"), Some(&Value::Int(2)));
     assert_eq!(exit_of(result(&v)), Some(0));
@@ -546,21 +554,29 @@ fn parameters_are_laid_out_as_the_table_says() {
 fn a_call_not_started_is_not_done() {
     let b = Bench::new("notyet");
     let home = b.home.display().to_string();
-    let (closer, rx) = desktop(&b.door(), |_| {
-        std::thread::sleep(Duration::from_millis(700));
+    let (came_tx, came) = mpsc::channel::<()>();
+    let (go, gate) = mpsc::channel::<()>();
+    let (came_tx, gate) = (std::sync::Mutex::new(came_tx), std::sync::Mutex::new(gate));
+    let (closer, rx) = desktop(&b.door(), move |_| {
+        let _ = came_tx.lock().unwrap().send(());
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(30));
         Some(Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 1 }.to_bytes())
     });
     let mut s = b.session(EN);
     let file = b.root.join("f.txt");
     std::fs::write(&file, b"x").expect("file");
     s.send(&format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"history","arguments":{{"home":"{home}","file":"{}"}}}}}}"#, file.display()));
-    let first = rx.recv_timeout(Duration::from_secs(30)).expect("the first call reached the desktop");
-    assert_eq!(first.verb, "history");
+    came.recv_timeout(Duration::from_secs(30)).expect("the first call reached the desktop");
     s.send(&format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"annotate","arguments":{{"home":"{home}","note":"cancelled"}}}}}}"#));
     s.send(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#);
     s.send(&format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"annotate","arguments":{{"home":"{home}","note":"after the input closes"}}}}}}"#));
+    s.send(r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#);
+    let (_, v) = s.next(30).expect("the ping is answered");
+    assert_eq!(v.member("id"), Some(&Value::Int(9)), "the lines before it were read while the first call was still at the desktop: {v:?}");
     let lines: Vec<String> = {
         drop(s.child.stdin.take());
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = go.send(());
         let mut got = Vec::new();
         while let Some((l, _)) = s.next(30) {
             got.push(l);
@@ -570,7 +586,7 @@ fn a_call_not_started_is_not_done() {
     assert_eq!(s.child.wait().expect("ends").code(), Some(0));
     closer.close();
     let asked: Vec<Request> = rx.try_iter().collect();
-    assert!(asked.is_empty(), "only the call being done reached the desktop: {:?}", asked.iter().map(|q| q.verb.as_str()).collect::<Vec<_>>());
+    assert_eq!(asked.iter().map(|q| q.verb.as_str()).collect::<Vec<_>>(), ["history"], "only the call being done reached the desktop");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("\"id\":1"), "{lines:?}");
 }

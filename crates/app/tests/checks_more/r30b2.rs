@@ -3,13 +3,23 @@ use app::action::{apply, Action, Applied};
 use app::task::{Done, Kind};
 use std::time::{Duration, Instant};
 
-fn slow(ms: u64) -> Node {
+type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
+fn held(gate: &Gate) -> Node {
+    let gate = gate.clone();
     node(move |m, b| {
         if m == "eth_blockNumber" {
-            std::thread::sleep(Duration::from_millis(ms));
+            let (open, moved) = &*gate;
+            let _ = moved.wait_timeout_while(open.lock().unwrap(), Duration::from_secs(30), |open| !*open);
         }
         chain(m, b, PLENTY)
     })
+}
+
+fn open(gate: &Gate) {
+    let (open, moved) = &**gate;
+    *open.lock().unwrap() = true;
+    moved.notify_all();
 }
 
 #[test]
@@ -17,7 +27,8 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
     if super::alone_in(module_path!(), "a_reading_over_a_replaced_node_table_lands_nothing") {
         return;
     }
-    let (a, b) = (slow(800), slow(800));
+    let gate: Gate = Default::default();
+    let (a, b) = (held(&gate), held(&gate));
     let fast = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("r30b2-renoded", &[&fast]);
     let specs = |ns: &[&Node]| ns.iter().map(|n| format!("31337={}", n.url)).collect::<Vec<_>>().join(" ");
@@ -34,6 +45,7 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
                 _ => 0,
             };
             seen.push((n, o.renoded));
+            open(&gate);
         }
         std::thread::sleep(Duration::from_millis(5));
     }

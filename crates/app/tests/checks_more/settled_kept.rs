@@ -311,16 +311,10 @@ fn a_read_whose_source_moved_on_keeps_its_part_in_the_machines_room_and_writes_n
         let _ = go_rx.recv();
         let kept = app::checkedx::settled_keeper().save(&p, b"{\"kept\":1}");
         let home_write = app::home::put_at(&h, "moved-on", b"x").err().and_then(|f| f.which());
-        let was = std::fs::metadata(&room).map(|m| m.permissions());
-        if let Ok(w) = &was {
-            let mut ro = w.clone();
-            ro.set_readonly(true);
-            let _ = std::fs::set_permissions(&room, ro);
-        }
+        let taken = room.join(checked::logs_file(&format!("{p}x")));
+        let _ = std::fs::create_dir_all(&taken);
         let unwritable = app::checkedx::settled_keeper().save(&format!("{p}x"), b"{}");
-        if let Ok(w) = was {
-            let _ = std::fs::set_permissions(&room, w);
-        }
+        let _ = std::fs::remove_dir_all(&taken);
         let held_again = std::panic::catch_unwind(|| app::task::aside(|| -> () { panic!("inside") })).is_err() && app::task::ticket_void();
         let _ = said_tx.send((kept, home_write, unwritable, held_again));
         Ok(app::task::Done::Reconciled { label: String::new(), complete: true, entries: 0 })

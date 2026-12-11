@@ -208,21 +208,23 @@ fn the_six_answer_through_the_desktop_as_the_one_table_says() {
         assert_eq!(shell.cli_path, Some(State::Provided), "the row reads the shell's reading");
         let r = through(&mut shell, &["cli-path", "--home", &h], &user);
         assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"provided"}"#), "{}", r.stderr);
+        let before = what_is_in(&links);
         for open in ["on", "off"] {
             let r = through(&mut shell, &["cli-path", "--home", &h, "--open", open], &user);
             assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"provided"}"#), "the installer's command line is left as it is: {}", r.stderr);
-            assert!(!laid_in(&links, &beside) && std::fs::read_to_string(links.join(PATH_STAND_IN)).ok().as_deref() == Some(folder.as_str()) && std::fs::symlink_metadata(links.join(NAME)).is_err(), "nothing written");
+            assert!(what_is_in(&links) == before && std::fs::read_to_string(links.join(PATH_STAND_IN)).ok().as_deref() == Some(folder.as_str()) && std::fs::symlink_metadata(links.join(NAME)).is_err(), "nothing written");
         }
         std::fs::remove_file(links.join(PATH_STAND_IN)).expect("left off PATH");
         answers!(apply(&mut shell, Action::ReadCliPath), Applied::CliPathRead(State::InstalledWithoutPath));
         assert_eq!(shell.cli_path, Some(State::InstalledWithoutPath), "installed without its PATH entry: the row reads that");
         let r = through(&mut shell, &["cli-path", "--home", &h], &user);
         assert_eq!((r.exit, r.stdout.as_str()), (0, r#"{"ok":true,"state":"unsupported"}"#), "not provided: {}", r.stderr);
+        let before = what_is_in(&links);
         for open in ["on", "off"] {
             let r = through(&mut shell, &["cli-path", "--home", &h, "--open", open], &user);
             assert_eq!((r.exit, r.reason()), (1, "E_CLI_PATH_UNSUPPORTED".to_string()), "the app does not write it either, and says why: {}", r.stdout);
             assert!(r.stderr.contains(zikaron_os::cli_path::WITHOUT_PATH) || r.stdout.contains(zikaron_os::cli_path::WITHOUT_PATH), "{} / {}", r.stdout, r.stderr);
-            assert!(!laid_in(&links, &beside) && !links.join(PATH_STAND_IN).exists() && std::fs::symlink_metadata(links.join(NAME)).is_err(), "nothing written");
+            assert!(what_is_in(&links) == before && !links.join(PATH_STAND_IN).exists() && std::fs::symlink_metadata(links.join(NAME)).is_err(), "nothing written");
         }
         let settings = super::code_only(&super::read_src_file("window/settings.rs").expect("the settings page"));
         assert!(settings.contains("State::Provided => (true, false, t(Key::CliPathProvidedSay).to_string())"), "the row shows on, cannot be switched, and says the installer provides it");
@@ -1360,4 +1362,22 @@ fn a_check_with_no_home_open_is_refused_by_name() {
     assert_eq!(reason_of(&zikaron_cli::desk::answer_of(refused, "self-check", "")), (Exit::Denied, "E_NO_HOME".to_string(), String::new()));
     let a = said_as("reconcile", &answered(&mut shell, Action::Reconcile).0);
     assert_eq!(reason_of(&a), (Exit::Denied, "E_NO_HOME".to_string(), String::new()));
+}
+
+fn what_is_in(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_symlink() => out.push((p.clone(), format!("link {:?}", std::fs::read_link(&p).ok()))),
+            Ok(m) if m.is_dir() => {
+                out.push((p.clone(), "folder".to_string()));
+                out.extend(what_is_in(&p));
+            }
+            Ok(_) => out.push((p.clone(), format!("{:?}", std::fs::read(&p).ok()))),
+            Err(_) => {}
+        }
+    }
+    out.sort();
+    out
 }

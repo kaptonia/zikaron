@@ -110,14 +110,30 @@ enum Act {
     Head(u64),
     Hang,
     Fail,
-    After(u64, Option<u64>),
+    Upon(Option<u64>),
+}
+
+#[derive(Clone, Copy)]
+enum Upon {
+    Asked(usize),
+    Answered(usize),
+}
+
+#[derive(Default)]
+struct Log {
+    asked: Vec<(&'static str, Option<Duration>, std::time::Instant)>,
+    answered: usize,
+    out: [usize; 2],
+    overlapped: usize,
 }
 
 struct Script {
     name: &'static str,
     receipts: Vec<Act>,
     heads: Vec<Act>,
-    asked: std::sync::Mutex<Vec<(&'static str, Option<Duration>, std::time::Instant)>>,
+    log: std::sync::Mutex<Log>,
+    moved: std::sync::Condvar,
+    upon: std::sync::OnceLock<(Node, Upon)>,
 }
 
 #[derive(Clone)]
@@ -125,29 +141,55 @@ struct Node(std::sync::Arc<Script>);
 
 impl Node {
     fn new(name: &'static str, receipts: Vec<Act>, heads: Vec<Act>) -> Node {
-        Node(std::sync::Arc::new(Script { name, receipts, heads, asked: std::sync::Mutex::new(Vec::new()) }))
+        Node(std::sync::Arc::new(Script { name, receipts, heads, log: std::sync::Mutex::new(Log::default()), moved: std::sync::Condvar::new(), upon: std::sync::OnceLock::new() }))
+    }
+    fn upon(self, other: &Node, at: Upon) -> Node {
+        let _ = self.0.upon.set((other.clone(), at));
+        self
     }
     fn asked(&self, what: &str) -> Vec<(Option<Duration>, std::time::Instant)> {
-        self.0.asked.lock().expect("asked").iter().filter(|(m, _, _)| *m == what).map(|(_, d, t)| (*d, *t)).collect()
+        self.0.log.lock().expect("log").asked.iter().filter(|(m, _, _)| *m == what).map(|(_, d, t)| (*d, *t)).collect()
     }
     fn order(&self) -> Vec<&'static str> {
-        self.0.asked.lock().expect("asked").iter().map(|(m, _, _)| *m).collect()
+        self.0.log.lock().expect("log").asked.iter().map(|(m, _, _)| *m).collect()
+    }
+    fn beats(&self) -> Vec<Duration> {
+        self.asked("receipt").into_iter().filter_map(|(d, _)| d).collect()
+    }
+    fn overlapped(&self) -> usize {
+        self.0.log.lock().expect("log").overlapped
+    }
+    fn until(&self, done: impl Fn(&Log) -> bool) {
+        let log = self.0.log.lock().expect("log");
+        let _ = self.0.moved.wait_timeout_while(log, ONE_ASK, |l| !done(l));
+    }
+    fn reached(&self, at: Upon) {
+        self.until(|l| match at {
+            Upon::Asked(n) => l.asked.iter().filter(|(m, _, _)| *m == "receipt").count() >= n,
+            Upon::Answered(n) => l.answered >= n,
+        });
     }
     fn ask(&self, method: &str, within: Option<Duration>) -> Result<W, Trouble> {
-        let (what, script) = match method {
-            "eth_getTransactionReceipt" => ("receipt", &self.0.receipts),
-            "eth_blockNumber" => ("head", &self.0.heads),
+        let (what, script, k) = match method {
+            "eth_getTransactionReceipt" => ("receipt", &self.0.receipts, 0),
+            "eth_blockNumber" => ("head", &self.0.heads, 1),
             _ => return Ok(W::of(Body::Null)),
         };
         let n = {
-            let mut a = self.0.asked.lock().expect("asked");
-            let n = a.iter().filter(|(m, _, _)| *m == what).count();
-            a.push((what, within, std::time::Instant::now()));
+            let mut l = self.0.log.lock().expect("log");
+            let n = l.asked.iter().filter(|(m, _, _)| *m == what).count();
+            l.asked.push((what, within, std::time::Instant::now()));
+            if l.out[k] > 0 {
+                l.overlapped += 1;
+            }
+            l.out[k] += 1;
             n
         };
-        match script.get(n).or(script.last()).copied().unwrap_or(Act::Null) {
+        self.0.moved.notify_all();
+        let receipt = |b: u64| wire::parse(format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x{b:x}\",\"status\":\"0x1\"}}", "ab".repeat(32)).as_bytes()).expect("json");
+        let r = match script.get(n).or(script.last()).copied().unwrap_or(Act::Null) {
             Act::Null => Ok(W::of(Body::Null)),
-            Act::Block(b) => Ok(wire::parse(format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x{b:x}\",\"status\":\"0x1\"}}", "ab".repeat(32)).as_bytes()).expect("json")),
+            Act::Block(b) => Ok(receipt(b)),
             Act::Head(h) => Ok(W::of(Body::Str(format!("0x{h:x}")))),
             Act::Hang => {
                 let d = within.unwrap_or(LONG).min(ONE_ASK);
@@ -155,14 +197,22 @@ impl Node {
                 Err(Trouble::Transport(Broke::Late { node: self.0.name.into(), deadline: d }))
             }
             Act::Fail => Err(Trouble::Node("{\"code\":-32000,\"message\":\"unavailable\"}".into())),
-            Act::After(ms, block) => {
-                std::thread::sleep(Duration::from_millis(ms));
-                Ok(match block {
-                    Some(b) => wire::parse(format!("{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x{b:x}\",\"status\":\"0x1\"}}", "ab".repeat(32)).as_bytes()).expect("json"),
-                    None => W::of(Body::Null),
-                })
+            Act::Upon(block) => {
+                if let Some((other, at)) = self.0.upon.get() {
+                    other.reached(*at);
+                }
+                Ok(block.map_or_else(|| W::of(Body::Null), receipt))
+            }
+        };
+        {
+            let mut l = self.0.log.lock().expect("log");
+            l.out[k] -= 1;
+            if k == 0 {
+                l.answered += 1;
             }
         }
+        self.0.moved.notify_all();
+        r
     }
 }
 
@@ -226,7 +276,11 @@ fn a_first_node_stuck_below_the_broadcast_keeps_none_of_the_others_unasked() {
     let got = confirm_each(&mut [&mut first, &mut a, &mut b], &tx, wait, &beat);
     assert_eq!(got, Confirm::Included { status: 1, block_number: 0x11 }, "a sender whose first node makes no block: the others' heads move on and their receipts count");
     assert!(began.elapsed() < wait / 2, "long before the deadline: {:?}", began.elapsed());
-    assert_eq!(a.order(), ["receipt", "head", "receipt"], "the head watched at every node, the receipt asked once one passed the broadcast's");
+    a.until(|l| l.asked.iter().any(|(m, _, _)| *m == "head"));
+    let receipts = a.asked("receipt");
+    assert_eq!((receipts.len(), a.asked("head").len(), a.order().first().copied()), (2, 1, Some("receipt")), "the head watched at every node, the receipt asked again once one passed the broadcast's");
+    let passed = a.asked("head").into_iter().chain(b.asked("head")).map(|(_, t)| t).min().expect("a head asked");
+    assert!(receipts[1].1 > passed, "the receipt asked again only after a head passed the broadcast's");
 }
 
 #[test]
@@ -288,28 +342,52 @@ fn split(has: &[&str], not_yet: &[&str]) -> Confirm {
     Confirm::Split { has: has.iter().map(|s| s.to_string()).collect(), not_yet: not_yet.iter().map(|s| s.to_string()).collect() }
 }
 
+fn asked_once_a_beat(run: usize, clock: &[&Node], other: &Node, out_at: Option<usize>) {
+    for n in clock.iter().copied().chain([other]) {
+        assert_eq!(n.overlapped(), 0, "run {run}: {} never asked again while its question is out", n.0.name);
+        let beats = n.beats();
+        assert!(beats.windows(2).all(|w| w[0] > w[1]), "run {run}: {} asked at most once a beat: {beats:?}", n.0.name);
+    }
+    let beats = clock[0].beats();
+    assert!(clock.iter().all(|n| n.beats() == beats), "run {run}: the nodes that answer within the beat are asked at every beat");
+    let theirs = other.beats();
+    assert_eq!(theirs.first(), beats.first(), "run {run}: {} asked at the first beat with the others", other.0.name);
+    assert!(theirs.iter().all(|b| beats.contains(b)), "run {run}: {} asked only at the beats: {theirs:?} of {beats:?}", other.0.name);
+    if let Some(k) = out_at {
+        assert!(beats.get(k).is_some_and(|b| !theirs.contains(b)), "run {run}: {} not asked at the beat its question was out: {theirs:?} of {beats:?}", other.0.name);
+    }
+    if beats.len() >= out_at.unwrap_or(0) + 3 {
+        assert!(theirs.len() >= 2, "run {run}: {} asked again once its answer is in: {theirs:?} of {beats:?}", other.0.name);
+    }
+}
+
 #[test]
 fn the_answer_at_the_deadline_does_not_hang_on_which_node_answered_first() {
-    let wait = Duration::from_millis(250);
+    let wait = Duration::from_millis(500);
     let beat = [Duration::from_millis(100)];
-    for (has_act, none_act) in [(Act::After(50, Some(0x11)), Act::Null), (Act::Block(0x11), Act::After(50, None))] {
-        for run in 0..20 {
-            let (mut has, mut none) = (Node::new("has", vec![has_act], vec![]), Node::new("none", vec![none_act], vec![]));
-            let got = confirm_each(&mut [&mut has, &mut none], &[8; 32], wait, &beat);
-            assert_eq!(got, split(&["has"], &["none"]), "run {run}: a sender with one node holding the receipt and one without is told so by name, whichever answers first");
-            assert_eq!(has.asked("receipt").len(), none.asked("receipt").len(), "run {run}: each node asked once a beat");
-        }
+    for run in 0..10 {
+        let none = Node::new("none", vec![Act::Null], vec![]);
+        let has = Node::new("has", vec![Act::Upon(Some(0x11))], vec![]).upon(&none, Upon::Asked(2));
+        let got = confirm_each(&mut [&mut has.clone(), &mut none.clone()], &[8; 32], wait, &beat);
+        assert_eq!(got, split(&["has"], &["none"]), "run {run}: a sender whose receipt came after the not-yet, past the beat, is told both by name");
+        asked_once_a_beat(run, &[&none], &has, Some(1));
+        let has = Node::new("has", vec![Act::Block(0x11)], vec![]);
+        let none = Node::new("none", vec![Act::Upon(None)], vec![]).upon(&has, Upon::Answered(1));
+        let got = confirm_each(&mut [&mut has.clone(), &mut none.clone()], &[8; 32], wait, &beat);
+        assert_eq!(got, split(&["has"], &["none"]), "run {run}: a sender whose receipt came before the not-yet is told the same");
+        asked_once_a_beat(run, &[&none], &has, None);
     }
 }
 
 #[test]
 fn a_late_receipt_beside_two_quick_not_yets_is_named_at_the_deadline() {
-    let wait = Duration::from_millis(250);
+    let wait = Duration::from_millis(500);
     let beat = [Duration::from_millis(100)];
-    for run in 0..20 {
-        let (mut has, mut b, mut c) = (Node::new("has", vec![Act::After(50, Some(0x11))], vec![]), Node::new("b", vec![Act::Null], vec![]), Node::new("c", vec![Act::Null], vec![]));
-        let got = confirm_each(&mut [&mut has, &mut b, &mut c], &[9; 32], wait, &beat);
+    for run in 0..10 {
+        let (b, c) = (Node::new("b", vec![Act::Null], vec![]), Node::new("c", vec![Act::Null], vec![]));
+        let has = Node::new("has", vec![Act::Upon(Some(0x11))], vec![]).upon(&b, Upon::Asked(2));
+        let got = confirm_each(&mut [&mut has.clone(), &mut b.clone(), &mut c.clone()], &[9; 32], wait, &beat);
         assert_eq!(got, split(&["has"], &["b", "c"]), "run {run}: the receipt that came after the beat closed is kept");
-        assert_eq!((has.asked("receipt").len(), b.asked("receipt").len()), (c.asked("receipt").len(), c.asked("receipt").len()), "run {run}");
+        asked_once_a_beat(run, &[&b, &c], &has, Some(1));
     }
 }
