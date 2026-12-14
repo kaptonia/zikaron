@@ -155,4 +155,6 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 
 ## 许可
 
-MIT，见 [`LICENSE`](LICENSE)。随附的字体保留各自的许可（`crates/zikaron-ui/fonts/OFL-*.txt`）。
+`base/` 下的规范文本、标准合约、一致性语料与参考实现，由版权人 Kaptonia 以 CC0 1.0 放弃全部著作权及相关权利，归入公有领域，见 [`LICENSE-CC0`](LICENSE-CC0)；各档内若另有许可标注，此项放弃仍然适用。`base/contracts/lib/forge-std` 是第三方组件，保留其原有许可。`base/` 之外的代码与文档以 MIT 许可，见 [`LICENSE`](LICENSE)。
+
+随附的字体保留各自的许可（`crates/zikaron-ui/fonts/OFL-*.txt`）。
