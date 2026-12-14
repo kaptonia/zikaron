@@ -195,12 +195,14 @@ kit/1 core that reads 0.1.x documents stays in the product by `zikaron.kit/2` §
 ## License
 
 The specification texts, standard contracts, conformance corpora and
-reference implementations under `base/` are dedicated to the public domain:
-the copyright holder, Kaptonia, waives all copyright and related rights in
-them under CC0 1.0, see [`LICENSE-CC0`](LICENSE-CC0). The waiver applies
-whatever license line a file there carries. `base/contracts/lib/forge-std`
-is a third-party component and keeps its own license. Code and documents
-outside `base/` are under the MIT license, see [`LICENSE`](LICENSE).
+reference implementations under `base/`, wherever the copyright in them
+belongs to Kaptonia, are dedicated to the public domain: the copyright
+holder, Kaptonia, waives all copyright and related rights in them under
+CC0 1.0, see [`LICENSE-CC0`](LICENSE-CC0). The waiver applies whatever
+license line a file there carries. Third-party material there is not
+covered and keeps its own license: `base/contracts/lib/forge-std` (the
+Foundry test library). Code and documents outside `base/` are under the
+MIT license, see [`LICENSE`](LICENSE).
 
 The bundled fonts keep their own license
 (`crates/zikaron-ui/fonts/OFL-*.txt`).
