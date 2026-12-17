@@ -587,8 +587,17 @@ fn a_directory_name_that_is_no_one_name_is_refused_and_two_alike_clash() {
     });
     let to = w.0.join("out-clash");
     std::fs::create_dir_all(&to).expect("a folder");
-    assert!(matches!(extract::take(&kit, &to), Err(extract::Refused::Clash(_))));
-    assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0);
+    match extract::take(&kit, &to) {
+        Err(extract::Refused::Clash(_)) => {
+            assert!(folds_case(&w.0), "a clash only where the system folds");
+            assert_eq!(std::fs::read_dir(&to).expect("reads").count(), 0);
+        }
+        Ok(_) => {
+            assert!(!folds_case(&w.0), "both land only where the system holds them apart");
+            assert_eq!(tree(&to), vec![("SAME name/".to_string(), Vec::new()), ("SAME name/y.txt".to_string(), b"y".to_vec()), ("Same Name/".to_string(), Vec::new()), ("Same Name/x.txt".to_string(), b"x".to_vec())]);
+        }
+        Err(other) => panic!("neither: {other:?}"),
+    }
 }
 
 #[test]

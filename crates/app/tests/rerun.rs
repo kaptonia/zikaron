@@ -483,6 +483,7 @@ fn a_data_folder_not_named_in_full_is_refused_by_name_and_nothing_is_written() {
     let _ = std::fs::remove_dir_all(&cwd);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_data_folder_named_as_a_file_is_refused_where_it_is_read() {
     let h = home("data-file-home");

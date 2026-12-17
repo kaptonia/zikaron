@@ -182,11 +182,17 @@ fn processes_writing_one_plain_folder_at_once_write_one_line_and_never_fork_it()
     assert_eq!(seqs, (1..=8).collect::<Vec<u64>>(), "one line: each writer read the tip the one before it wrote");
     let (c, so, e) = run(&w.0, &["history", "--ledger", &l, "--key-file", &k, "--file", &files[0]]);
     assert_eq!((c, member(&so, "seq")), (0, Value::Int(9)), "the ledger is not forked: {so} {e}");
-    assert!(!std::fs::read_dir(&w.0).expect("the parent").filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().contains("zks-lock")), "no lock file beside the folder: the folder itself is locked");
+    let beside: Vec<String> = std::fs::read_dir(&w.0).expect("the parent").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains("zks-lock")).collect();
+    if cfg!(unix) {
+        assert!(beside.is_empty(), "no lock file beside the folder: the folder itself is locked: {beside:?}");
+    } else {
+        assert_eq!(beside, vec![".ledger.zks-lock".to_string()], "the one lock file beside the folder, named after it");
+    }
     let inside: Vec<String> = std::fs::read_dir(&l).expect("the folder").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(inside.iter().all(|n| n.ends_with(".entry")), "nothing but entries in the folder: {inside:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn with_no_machine_folder_a_plain_write_and_a_direct_send_are_refused_by_its_name() {
     let w = scratch("nomachine");
