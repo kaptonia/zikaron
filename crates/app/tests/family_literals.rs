@@ -119,6 +119,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("zikaron_anchor::book::row(1)", zikaron_anchor::book::row(1).unwrap_or_default()),
         ("zikaron_anchor::book::row(42161)", zikaron_anchor::book::row(42_161).unwrap_or_default()),
         ("zikaron_anchor::book::row(10)", zikaron_anchor::book::row(10).unwrap_or_default()),
+        ("zikaron_anchor::book::row(11155420)", zikaron_anchor::book::row(11_155_420).unwrap_or_default()),
         ("zikaron_anchor::book::CODE_HASH", zikaron_anchor::book::CODE_HASH.into()),
         ("zikaron_anchor::revoke::CODE_HASH", zikaron_anchor::revoke::CODE_HASH.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),

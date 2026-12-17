@@ -185,7 +185,7 @@ fn write_first(shell: &mut Shell, record: &Chain) -> Result<(), Fault> {
     shell.commit_settings(|s| {
         s.put_chain(c);
         s.network = Some(crate::deploy::CUSTOM.to_string());
-        s.testing = false;
+        super::archive::set_testing(s, false);
     })?;
     shell.machine = crate::machine::update(|m| m.network = Some(crate::deploy::CUSTOM.to_string()))?;
     if let Some((row, _)) = crate::register::now_row_listed()? {
@@ -201,12 +201,57 @@ fn chain_of(typed: &str) -> Result<u64, Fault> {
     crate::fault::whole_within_ceiling(typed, crate::lang::Key::Tail024)
 }
 
+fn writes_the_test_row(s: &crate::settings::Settings) -> bool {
+    s.write_chain().map(|w| w.chain_id) == crate::deploy::test_row().map(|d| d.chain_id)
+}
+
+pub(super) fn fill_test_set(shell: &mut Shell) {
+    if !shell.settings.test_mode() || !shell.settings_writable() || !writes_the_test_row(&shell.settings) {
+        return;
+    }
+    let missing: Vec<Chain> = crate::deploy::test_watched().filter(|d| shell.settings.chain(d.chain_id).is_none()).map(crate::own::test_watch).collect();
+    if missing.is_empty() {
+        return;
+    }
+    let each: Vec<(Chain, Vec<String>)> = missing.into_iter().map(|c| {
+        let nodes = check_nodes(shell, &c);
+        (c, nodes)
+    }).collect();
+    let _ = shell.tasks.spawn(Kind::TestChains, move || {
+        let checked = each.into_iter().map(|(c, n)| (crate::own::check_contracts(&c, &n), c)).collect();
+        Ok(Done::TestChain { checked })
+    });
+}
+
+pub(super) fn fill_log_indexes(shell: &mut Shell) {
+    if !shell.settings_writable() {
+        return;
+    }
+    let mut next = shell.settings.chains.clone();
+    if !next.iter_mut().fold(false, |any, c| crate::own::seed_log_indexes(c) | any) {
+        return;
+    }
+    let _ = shell.commit_settings(|s| s.chains = next);
+}
+
+pub fn test_chain_landed(shell: &mut Shell, checked: &[(crate::own::Verdicts, Chain)]) {
+    if !shell.settings.test_mode() || !shell.settings_writable() || !writes_the_test_row(&shell.settings) {
+        return;
+    }
+    let passed: Vec<Chain> = checked.iter().filter(|(v, c)| crate::own::check_said(v).is_none() && crate::deploy::in_test_set(c.chain_id) && shell.settings.chain(c.chain_id).is_none()).map(|(_, c)| c.clone()).collect();
+    if passed.is_empty() {
+        return;
+    }
+    let _ = shell.commit_settings(|s| passed.into_iter().for_each(|c| s.put_chain(c)));
+}
+
 pub(super) fn remove_chain(shell: &mut Shell, chain: &str) -> Result<u64, Fault> {
     shell.may_save_settings()?;
     let c = chain_of(chain)?;
     match shell.settings.chain(c).map(|x| x.standing) {
         None => return Err(Fault::known(Known::ChainNotAdded, c.to_string())),
         Some(Standing::Write | Standing::Earlier) => return Err(Fault::known(Known::ChainKept, c.to_string())),
+        Some(Standing::Watch) if shell.settings.test_mode() && crate::deploy::in_test_set(c) => return Err(Fault::known(Known::TestModeFixed, String::new())),
         Some(Standing::Watch) => {}
     }
     let services: Vec<String> = shell.settings.chain(c).map(|x| x.rest.iter().filter_map(|b| zikaron_anchor::rest::service_key(b)).collect()).unwrap_or_default();

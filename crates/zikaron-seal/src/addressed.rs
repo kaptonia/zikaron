@@ -17,16 +17,16 @@ pub enum Refused {
 }
 
 pub mod words {
-    pub const NOT_RECIPIENT: (&str, &str) = ("这份加密包不是给本机身份的", "This encrypted package is not for an identity on this machine");
-    pub const BROKEN: (&str, &str) = ("加密记录包已损坏或不完整,没有解开", "The encrypted record package is damaged or incomplete; it was not opened");
-    pub const HEAD: (&str, &str) = ("加密记录包的格式不认识,没有解开", "The encrypted record package is in a form not read here; it was not opened");
+    pub const NOT_RECIPIENT: (&str, &str) = ("该加密记录包不是发给本机身份的", "This encrypted package is not for an identity on this machine");
+    pub const BROKEN: (&str, &str) = ("加密记录包已损坏或不完整,未打开", "The encrypted record package is damaged or incomplete; it was not opened");
+    pub const HEAD: (&str, &str) = ("无法识别加密记录包的格式,未打开", "The encrypted record package is in a form not read here; it was not opened");
     pub const RECIPIENT: (&str, &str) = ("接收方公钥不是曲线上的点", "The recipient's public key is not a point of the curve");
-    pub const ELSEWHERE: (&str, &str) = ("这是加密记录包,请在「核验记录」打开", "This is an encrypted record package. Open it under Verify record");
-    pub const BOTH: (&str, &str) = ("记录接收方地址与公钥只填一个", "Give the recipient's address or public key, not both");
+    pub const ELSEWHERE: (&str, &str) = ("这是加密记录包,请在「核验记录」中打开", "This is an encrypted record package. Open it under Verify record");
+    pub const BOTH: (&str, &str) = ("记录接收方地址与公钥只能填一个", "Give the recipient's address or public key, not both");
     pub const FOLDER: (&str, &str) = ("加密只用于单文件记录包", "Only a one-file record package is encrypted");
-    pub const NOT_ANCHORED: (&str, &str) = ("导出加密记录失败:该地址未进行链上锚定", "Encrypted record package not exported: this address has not anchored on chain");
-    pub const CHAIN_UNREAD: (&str, &str) = ("导出加密记录失败:读链失败", "Encrypted record package not exported: the chain could not be read");
-    pub const UNPROVEN: (&str, &str) = ("导出加密记录失败:节点给的交易证不出自身,请换一台节点", "Encrypted record package not exported: a node gave a transaction that does not prove itself; use another node");
+    pub const NOT_ANCHORED: (&str, &str) = ("导出加密记录包失败:该地址尚未进行链上锚定", "Encrypted record package not exported: this address has not anchored on chain");
+    pub const CHAIN_UNREAD: (&str, &str) = ("导出加密记录包失败:无法读取链", "Encrypted record package not exported: the chain could not be read");
+    pub const UNPROVEN: (&str, &str) = ("导出加密记录包失败:节点返回的交易无法自证,请更换节点", "Encrypted record package not exported: a node gave a transaction that does not prove itself; use another node");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

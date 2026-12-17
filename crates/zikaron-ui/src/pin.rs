@@ -79,6 +79,7 @@ pub fn pin_row(ui: &mut egui::Ui, id_salt: &str, value: &mut crate::secret::Secr
 
 pub fn words_grid_marked(ui: &mut egui::Ui, id_salt: &str, words: &mut [crate::secret::Secret; 12], bad: &[bool]) -> bool {
     let mut changed = false;
+    let mut ids = [egui::Id::NULL; 12];
     let cols = 3usize;
     let w = ((ui.available_width() - tokens::PIN_GAP * (cols as f32 - 1.0)) / cols as f32).floor();
     ui.push_id(("zikaron-words", id_salt), |ui| {
@@ -91,7 +92,9 @@ pub fn words_grid_marked(ui: &mut egui::Ui, id_salt: &str, words: &mut [crate::s
                     for col in 0..cols {
                         let i = row * cols + col;
                         let red = bad.get(i).copied().unwrap_or(false);
-                        if crate::input::secret_numbered(ui, &mut words[i], i + 1, w, red).changed() {
+                        let resp = crate::input::secret_numbered(ui, &mut words[i], i + 1, w, red);
+                        ids[i] = resp.id;
+                        if resp.changed() {
                             changed = true;
                         }
                     }
@@ -100,16 +103,30 @@ pub fn words_grid_marked(ui: &mut egui::Ui, id_salt: &str, words: &mut [crate::s
         });
     });
     if changed {
-        if let Some(at) = words.iter().position(|x| x.expose().split_whitespace().count() > 1) {
-            let got: Vec<crate::secret::Secret> = words[at].expose().split_whitespace().map(crate::secret::Secret::of).collect();
-            for (k, word) in got.into_iter().enumerate() {
-                if at + k < words.len() {
-                    words[at + k] = word;
-                }
-            }
+        if let Some(to) = spread(words) {
+            let ctx = ui.ctx();
+            ctx.memory_mut(|m| m.request_focus(ids[to]));
+            let mut st = egui::TextEdit::load_state(ctx, ids[to]).unwrap_or_default();
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(words[to].chars()))));
+            st.store(ctx, ids[to]);
         }
     }
     changed
+}
+
+fn spread(words: &mut [crate::secret::Secret; 12]) -> Option<usize> {
+    let at = words.iter().position(|x| x.expose().chars().any(char::is_whitespace))?;
+    let onward = words[at].expose().ends_with(char::is_whitespace);
+    let got: Vec<crate::secret::Secret> = words[at].expose().split_whitespace().map(crate::secret::Secret::of).collect();
+    let n = got.len();
+    words[at].clear();
+    for (k, word) in got.into_iter().enumerate() {
+        if at + k < words.len() {
+            words[at + k] = word;
+        }
+    }
+    let to = if onward { at + n } else { at + n.max(1) - 1 };
+    Some(to.min(words.len() - 1))
 }
 
 pub fn words_grid(ui: &mut egui::Ui, id_salt: &str, words: &mut [crate::secret::Secret; 12]) -> bool {

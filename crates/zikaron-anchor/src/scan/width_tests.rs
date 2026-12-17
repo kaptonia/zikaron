@@ -314,3 +314,184 @@ fn words_saying_the_method_is_not_supported_naming_no_range_are_a_lack() {
     assert!(wide.is_err());
     assert!(crate::endpoints::lacking("words-not-supported", "eth_getLogs").is_some(), "no range named: a lack");
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Index {
+    Answers,
+    Refuses,
+    Breaks,
+    OtherChain,
+    NotFound,
+    Strays,
+}
+
+#[derive(Clone)]
+struct IndexNode {
+    head: u64,
+    form: Index,
+    blocks: Vec<u64>,
+    asked: Arc<Mutex<Vec<(String, Option<(u64, u64)>)>>>,
+}
+
+const INDEX_URL: &str = "https://logs.index.test/one";
+const NOT_FOUND: &str = r#"{"code":-32000,"message":"header not found"}"#;
+const NO_METHOD: &str = r#"{"code":-32601,"message":"the method does not exist"}"#;
+
+impl IndexNode {
+    fn new(head: u64, form: Index) -> IndexNode {
+        IndexNode { head, form, blocks: vec![3, 40_000, 70_001, 99_999], asked: Default::default() }
+    }
+    fn methods(&self) -> Vec<String> {
+        self.asked.lock().unwrap().iter().map(|(m, _)| m.clone()).collect()
+    }
+    fn log_ranges(&self) -> Vec<(u64, u64)> {
+        self.asked.lock().unwrap().iter().filter_map(|(_, r)| *r).collect()
+    }
+}
+
+impl Endpoint for IndexNode {
+    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        let range = (method == "eth_getLogs").then(|| {
+            let f = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(Value::Null);
+            let n = |k: &str| f.member(k).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+            (n("fromBlock"), n("toBlock"))
+        });
+        self.asked.lock().unwrap().push((method.to_string(), range));
+        if self.form == Index::Breaks {
+            return Err(Trouble::Transport(crate::rpc::Broke::Short));
+        }
+        match method {
+            "eth_chainId" => Ok(crate::wire::parse(if self.form == Index::OtherChain { br#""0x5""# } else { br#""0x1""# }).expect("json")),
+            "eth_blockNumber" => Ok(crate::wire::parse(format!("\"0x{:x}\"", self.head).as_bytes()).expect("json")),
+            "eth_getLogs" => {
+                let (from, to) = range.unwrap_or((0, 0));
+                match self.form {
+                    Index::Refuses => Err(Trouble::Node(ETHPANDAOPS_WIDE.into())),
+                    Index::NotFound => Err(Trouble::Node(NOT_FOUND.into())),
+                    _ => {
+                        let past = to.saturating_add(1);
+                        let blocks: Vec<u64> = if self.form == Index::Strays { vec![past] } else { self.blocks.iter().copied().filter(|b| (from..=to).contains(b)).collect() };
+                        let logs: Vec<String> = blocks.iter().map(|b| format!(r#"{{"address":"{}","blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}"}}"#, hex20(&REGISTRY))).collect();
+                        Ok(crate::wire::parse(format!("[{}]", logs.join(",")).as_bytes()).expect("json"))
+                    }
+                }
+            }
+            _ => Err(Trouble::Node(NO_METHOD.into())),
+        }
+    }
+    fn name(&self) -> String {
+        INDEX_URL.to_string()
+    }
+    fn place(&self) -> String {
+        INDEX_URL.to_string()
+    }
+}
+
+fn indexed_by(index: &IndexNode) {
+    let one = index.clone();
+    crate::action::read_logs_at(crate::action::LogIndexes { nodes: vec![(CHAIN, INDEX_URL.to_string())], seeded: Vec::new(), open: Arc::new(move |_| Some(Box::new(one.clone()) as Box<dyn Endpoint + Send>)) });
+}
+
+#[test]
+fn a_log_index_node_is_asked_the_whole_range_once_and_nothing_but_logs_its_head_and_its_chain() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let index = IndexNode::new(100_000, Index::Answers);
+    indexed_by(&index);
+    let a = Node::bounded("index-a", 1_000, ETHPANDAOPS_WIDE);
+    let b = Node::bounded("index-b", 1_000, ETHPANDAOPS_WIDE);
+    let got = read(&[&a, &b], 0, 100_000);
+    forget(&[&a, &b]);
+    assert_eq!(blocks(&got.logs), [3, 40_000, 70_001, 99_999], "every log, from the log index node");
+    assert_eq!(index.methods(), ["eth_chainId", "eth_blockNumber", "eth_getLogs"], "its chain, its head and the logs, each once; victim: one whose log index node is asked receipts and counted as a second source");
+    assert_eq!(index.log_ranges(), [(0, 100_000)], "the whole range in one question");
+    assert!(a.ranges().is_empty() && b.ranges().is_empty(), "no public node asked for logs it would refuse: {:?} {:?}", a.ranges(), b.ranges());
+    assert!(crate::action::index_misses(CHAIN).is_empty());
+}
+
+#[test]
+fn a_log_index_node_behind_the_head_is_asked_up_to_its_head_and_the_public_nodes_answer_the_rest() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let index = IndexNode::new(99_990, Index::Answers);
+    indexed_by(&index);
+    let mut a = Node::bounded("behind-a", 1_000, ETHPANDAOPS_WIDE);
+    a.blocks = vec![3, 40_000, 70_001, 99_995, 99_999];
+    let got = read(&[&a], 0, 100_000);
+    forget(&[&a]);
+    assert_eq!(index.log_ranges(), [(0, 99_990)], "never past the head it said");
+    assert_eq!(a.ranges(), [(99_991, 100_000)], "the blocks past it, from the public node");
+    assert_eq!(blocks(&got.logs), [3, 40_000, 70_001, 99_995, 99_999]);
+}
+
+#[test]
+fn a_log_index_node_that_refuses_breaks_or_serves_another_chain_leaves_todays_road_as_it_was() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    for form in [Index::Refuses, Index::Breaks, Index::OtherChain, Index::NotFound, Index::Strays] {
+        let _action = crate::action::open(None);
+        let index = IndexNode::new(100_000, form);
+        indexed_by(&index);
+        let a = Node::new("fallen-back-a");
+        let b = Node::new("fallen-back-b");
+        let got = read(&[&a, &b], 0, 100_000);
+        forget(&[&a, &b]);
+        assert!(got.agreed, "read on today's road; victim: one who reads nothing while the log index node is down");
+        assert_eq!(blocks(&got.logs), [3, 40_000, 70_001, 99_999]);
+        assert_eq!((a.ranges(), b.ranges()), (vec![(0, 100_000)], vec![(0, 100_000)]), "each public node asked the whole range, as today");
+        assert!(index.log_ranges().len() <= 1, "asked once at most: {:?}", index.methods());
+        let missed = crate::action::index_misses(CHAIN);
+        assert_eq!(missed.len(), 1, "why it was not used is kept to be said");
+        let said = missed[0].evidence();
+        assert!(said.contains(crate::scan::LOG_INDEX) && said.contains("https://logs.index.test"), "named as the log index node: {said}");
+        assert!(!said.contains("/one"), "by its scheme, host and port: {said}");
+        if form == Index::OtherChain {
+            assert!(said.contains("eth_chainId") && said.contains("0x5"), "the chain it serves: {said}");
+        }
+        if form == Index::Strays {
+            assert!(said.contains("eth_getLogs") && said.contains("NOT_LOGS"), "a log outside the range asked is no answer; victim: one whose reading takes a log from a block never asked: {said}");
+        }
+        assert!(!crate::action::log_index_serves(CHAIN, ""), "not asked again in this action");
+    }
+}
+
+#[test]
+fn what_the_log_index_node_answered_is_kept_apart_single_source_and_only_the_new_blocks_are_asked_next() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let keep: Arc<Held> = Arc::new(Held::default());
+    let index = IndexNode::new(100_000, Index::Answers);
+    let a = Node::bounded("kept-index-a", 1_000, ETHPANDAOPS_WIDE);
+    {
+        let _action = crate::action::open(Some(keep.clone()));
+        indexed_by(&index);
+        let got = read(&[&a], 0, 100_000);
+        assert_eq!(blocks(&got.logs), [3, 40_000, 70_001, 99_999]);
+    }
+    let entries: Vec<(crate::settled::Key, crate::settled::Entry)> = keep.0.lock().unwrap().values().filter_map(|b| crate::settled::parse_entry(b)).collect();
+    let kept: Vec<(&crate::settled::Key, &crate::settled::Entry)> = entries.iter().map(|(k, e)| (k, e)).collect();
+    assert_eq!(kept.len(), 1, "one entry, under the log index node's own key: {:?}", entries.iter().map(|(k, _)| k).collect::<Vec<_>>());
+    assert_eq!(kept[0].0.nodes, "https://logs.index.test", "keyed by its scheme, host and port alone; victim: one whose record is lost each time the service's path or token moves");
+    assert!(kept[0].1.single_source && kept[0].1.settled == 100_000 - crate::settled::MARGIN, "settled single-source: {:?}", kept[0].1);
+    index.asked.lock().unwrap().clear();
+    {
+        let _action = crate::action::open(Some(keep.clone()));
+        indexed_by(&index);
+        let again = read(&[&a], 0, 100_000);
+        assert_eq!(blocks(&again.logs), [3, 40_000, 70_001, 99_999]);
+    }
+    forget(&[&a]);
+    assert_eq!(index.log_ranges(), [(100_000 - crate::settled::MARGIN + 1, 100_000)], "only what came after it");
+    assert!(a.ranges().is_empty(), "the public node not asked for logs");
+}
+
+#[test]
+fn without_a_log_index_node_no_question_goes_to_one() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let a = Node::new("unindexed-a");
+    let b = Node::new("unindexed-b");
+    let got = read(&[&a, &b], 0, 100_000);
+    forget(&[&a, &b]);
+    assert!(got.agreed);
+    assert_eq!((a.ranges(), b.ranges()), (vec![(0, 100_000)], vec![(0, 100_000)]));
+    assert!(crate::action::log_indexes_of(CHAIN, "").is_empty() && !crate::action::log_index_serves(CHAIN, ""));
+}

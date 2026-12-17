@@ -90,7 +90,7 @@ fn lit(p: &egui::Painter, rect: Rect, alpha: f32) {
 pub fn lock_head(ui: &mut egui::Ui, app: &str, title: &str) -> f32 {
     let end = ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 14.0;
-        ui.label(egui::RichText::new(app).font(egui::FontId::new(Type::MonoSub.size(), egui::FontFamily::Proportional)).color(c(C::Ink2)));
+        ui.label(egui::RichText::new(app).font(Type::MonoSub.font()).color(c(C::Ink2)));
         let (at, g, _) = egui::Label::new(egui::RichText::new(title).font(egui::FontId::new(22.0, crate::fonts::strong())).color(c(C::Ink))).layout_in_ui(ui);
         let end = at.y + g.mesh_bounds.max.y;
         ui.painter().galley(at, g, c(C::Ink));

@@ -135,6 +135,7 @@ fn a_package_copy_behind_the_book_is_not_judged_from() {
     let path = member(&so, "path").as_str().expect("the package").to_string();
     let (c, so, e) = run(&w.0, &["grant-package", "--package", &path]);
     assert_eq!((c, verdict(&so)), (1, Value::Str("FAIL".into())), "judged from the copy: {so} {e}");
+    assert_eq!(member(&so, "ok"), Value::Bool(false), "the shell's own answer says ok at its head, false beside exit 1: {so}");
     let me = zikaron::hexfmt::encode(&zikaron::cryptox::address_of_privkey(&WRITER).expect("an address"));
     let fragment = Value::Obj(vec![("anchors".into(), Value::Arr(Vec::new())), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(Vec::new()))]))]);
     let reading = Value::Obj(vec![("book".into(), Value::Arr(vec![Value::Obj(vec![("key".into(), Value::Str(format!("0x{}", "44".repeat(20)))), ("root".into(), Value::Str(me))])])), ("fragment".into(), fragment)]);
@@ -147,9 +148,146 @@ fn a_package_copy_behind_the_book_is_not_judged_from() {
         let (c, so, e) = run(&w.0, &["grant-package", "--package", &path, flag, "book-reading.json"]);
         assert_ne!(verdict(&so), Value::Str("FAIL".into()), "{flag}: behind the book, not judged from the copy: {so} {e}");
         assert_eq!(c, 3, "{flag}: {so} {e}");
+        assert_eq!(member(&so, "ok"), Value::Bool(false), "{flag}: neither yes nor no is not ok: {so}");
+        assert!(member(&so, "check").member("verdict").is_some() && member(&so, "package").member("verdict").is_some(), "{flag}: check and package stand under it as they were: {so}");
     }
 }
 
 fn verdict(out: &str) -> Value {
     member(out, "check").member("verdict").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn processes_writing_one_plain_folder_at_once_write_one_line_and_never_fork_it() {
+    let w = scratch("race");
+    let l = w.0.join("ledger").display().to_string();
+    let k = key_file(&w.0, "writer.key", &WRITER);
+    assert_eq!(run(&w.0, &["init", "--ledger", &l, "--key-file", &k, "--statement", "start"]).0, 0);
+    let files: Vec<String> = (0..8)
+        .map(|i| {
+            let p = w.0.join(format!("f{i}.txt"));
+            std::fs::write(&p, format!("file {i}")).expect("a file");
+            p.display().to_string()
+        })
+        .collect();
+    let ran: Vec<(i32, String, String)> = std::thread::scope(|s| {
+        let all: Vec<_> = files.iter().map(|f| s.spawn(|| run(&w.0, &["history", "--ledger", &l, "--key-file", &k, "--file", f]))).collect();
+        all.into_iter().map(|h| h.join().expect("a writer")).collect()
+    });
+    let mut seqs: Vec<u64> = ran.iter().map(|(c, so, e)| {
+        assert_eq!(*c, 0, "every writer lands: {so} {e}");
+        member(so, "seq").as_int().expect("a seq")
+    }).collect();
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1..=8).collect::<Vec<u64>>(), "one line: each writer read the tip the one before it wrote");
+    let (c, so, e) = run(&w.0, &["history", "--ledger", &l, "--key-file", &k, "--file", &files[0]]);
+    assert_eq!((c, member(&so, "seq")), (0, Value::Int(9)), "the ledger is not forked: {so} {e}");
+    assert!(!std::fs::read_dir(&w.0).expect("the parent").filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().contains("zks-lock")), "no lock file beside the folder: the folder itself is locked");
+    let inside: Vec<String> = std::fs::read_dir(&l).expect("the folder").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(inside.iter().all(|n| n.ends_with(".entry")), "nothing but entries in the folder: {inside:?}");
+}
+
+#[test]
+fn with_no_machine_folder_a_plain_write_and_a_direct_send_are_refused_by_its_name() {
+    let w = scratch("nomachine");
+    let (l, k, _) = ledger_with_grant(&w.0);
+    let bare = |args: &[&str]| -> (i32, String, String) {
+        let o = Command::new(BIN)
+            .args(args)
+            .current_dir(&w.0)
+            .env_remove(zikaron_os::HOME_VAR)
+            .env_remove(zikaron_os::DATA_VAR)
+            .env("LANG", "en_US.UTF-8")
+            .env("ZKA_TIMEOUT_SECS", "5")
+            .env_remove("LC_ALL")
+            .env_remove("LC_MESSAGES")
+            .env_remove("LANGUAGE")
+            .output()
+            .expect("runs");
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let note = w.0.join("note.txt");
+    std::fs::write(&note, "a note").expect("a file");
+    let before = std::fs::read_dir(&l).expect("the folder").count();
+    let hash = format!("0x{}", "ab".repeat(32));
+    let forms: Vec<Vec<&str>> = vec![
+        vec!["history", "--ledger", &l, "--key-file", &k, "--file", note.to_str().unwrap_or_default()],
+        vec!["anchor", "--key-file", &k, "--form", "registry", "--registry", "0x0000000000000000000000000000000000000001", "--endpoint", "11155111=http://127.0.0.1:1", "--hash", &hash],
+    ];
+    for args in forms {
+        let (c, so, e) = bare(&args);
+        assert_eq!((c, reason_token(&so)), (1, (Some("E_NO_MACHINE".to_string()), Some("NO_HOME".to_string()))), "{}: {so} {e}", args[0]);
+        assert!(e.contains("This machine's data folder cannot be found"), "{}: the line says what is missing: {e}", args[0]);
+    }
+    assert_eq!(std::fs::read_dir(&l).expect("the folder").count(), before, "not a byte written");
+}
+
+#[cfg(unix)]
+#[test]
+fn processes_writing_one_plain_folder_under_a_parent_that_cannot_be_written_still_write_one_line() {
+    let w = scratch("race-shut");
+    let parent = w.0.join("shut");
+    std::fs::create_dir_all(&parent).expect("a parent");
+    let l = parent.join("ledger").display().to_string();
+    let k = key_file(&w.0, "writer.key", &WRITER);
+    assert_eq!(run(&w.0, &["init", "--ledger", &l, "--key-file", &k, "--statement", "start"]).0, 0);
+    let files: Vec<String> = (0..6)
+        .map(|i| {
+            let p = w.0.join(format!("g{i}.txt"));
+            std::fs::write(&p, format!("file {i}")).expect("a file");
+            p.display().to_string()
+        })
+        .collect();
+    {
+        let mut p = std::fs::metadata(&parent).expect("its mode").permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&parent, p).expect("shut the parent");
+    }
+    let ran: Vec<(i32, String, String)> = std::thread::scope(|s| {
+        let all: Vec<_> = files.iter().map(|f| s.spawn(|| run(&w.0, &["history", "--ledger", &l, "--key-file", &k, "--file", f]))).collect();
+        all.into_iter().map(|h| h.join().expect("a writer")).collect()
+    });
+    let after = run(&w.0, &["history", "--ledger", &l, "--key-file", &k, "--file", &files[0]]);
+    {
+        let mut p = std::fs::metadata(&parent).expect("its mode").permissions();
+        p.set_readonly(false);
+        std::fs::set_permissions(&parent, p).expect("open the parent again");
+    }
+    let mut seqs: Vec<u64> = ran
+        .iter()
+        .map(|(c, so, e)| {
+            assert_eq!(*c, 0, "every writer lands: {so} {e}");
+            assert!(e.is_empty(), "no line says the write went unlocked: {e}");
+            member(so, "seq").as_int().expect("a seq")
+        })
+        .collect();
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1..=6).collect::<Vec<u64>>(), "one line under a parent that cannot be written");
+    assert_eq!((after.0, member(&after.1, "seq")), (0, Value::Int(7)), "the ledger is not forked: {} {}", after.1, after.2);
+}
+
+#[test]
+fn a_package_path_a_kit_keeps_for_itself_is_refused_by_the_package_naming_rule() {
+    let w = scratch("own-path");
+    let l = w.0.join("ledger").display().to_string();
+    let k = key_file(&w.0, "writer.key", &WRITER);
+    assert_eq!(run(&w.0, &["init", "--ledger", &l, "--key-file", &k, "--statement", "start"]).0, 0);
+    let f = w.0.join("mine.md");
+    std::fs::write(&f, "the author's own note").expect("a file");
+    for own in zikaron_glue::kitnames::kit_own() {
+        let out = w.0.join(format!("kit-{own}"));
+        let spec = format!("{own}={}", f.display());
+        let (c, so, e) = run(&w.0, &["kit-export", "--ledger", &l, "--out", &out.display().to_string(), "--file", &spec]);
+        assert_eq!((c, reason_token(&so)), (1, (Some("E_KIT_PATH".to_string()), Some("OWN_NAME".to_string()))), "{own}: {so} {e}");
+        assert_eq!(member(&so, "path"), Value::Str(own.to_string()), "{own}: the path named");
+        assert!(!out.exists(), "{own}: nothing written");
+    }
+    for own in zikaron_glue::kitnames::kit_own() {
+        let out = w.0.join(format!("kit-under-{own}"));
+        let spec = format!("{own}/inside.md={}", f.display());
+        let (c, so, e) = run(&w.0, &["kit-export", "--ledger", &l, "--out", &out.display().to_string(), "--file", &spec]);
+        assert_eq!((c, reason_token(&so)), (1, (Some("E_KIT_PATH".to_string()), Some("OWN_NAME".to_string()))), "{own}/inside.md: a path under a name the kit keeps; victim: one told of a disk error instead of the naming rule: {so} {e}");
+    }
+    let (c, so, e) = run(&w.0, &["kit-export", "--ledger", &l, "--out", &w.0.join("kit-ok").display().to_string(), "--file", &format!("mine.md={}", f.display())]);
+    assert_eq!(c, 0, "another name lands: {so} {e}");
 }

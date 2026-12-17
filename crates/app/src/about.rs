@@ -1,5 +1,14 @@
 pub const NOTICES: &str = include_str!(concat!(env!("OUT_DIR"), "/third-party-notices.txt"));
 
+pub const OWN_LICENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/own-licences.txt"));
+
+pub const OWN_LICENCE_FILES: &str = env!("ZIKARON_OWN_LICENCE_FILES");
+
+pub fn own_licence_lines() -> &'static [&'static str] {
+    static LINES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    LINES.get_or_init(|| OWN_LICENCES.lines().collect())
+}
+
 pub fn notice_lines() -> &'static [&'static str] {
     static LINES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     LINES.get_or_init(|| NOTICES.lines().collect())
@@ -19,8 +28,8 @@ fn epoch_of(raw: Option<&str>) -> Option<u64> {
     raw.map(str::trim).filter(|x| !x.is_empty()).and_then(|x| x.parse().ok())
 }
 
-pub fn updated(epoch: Option<u64>) -> Option<String> {
-    epoch.map(|e| crate::lang::fill1(crate::lang::Key::AboutUpdated, &crate::when::day(e)))
+pub fn updated(epoch: Option<u64>, zone: crate::when::Zone) -> Option<String> {
+    epoch.map(|e| crate::lang::fill1(crate::lang::Key::AboutUpdated, &crate::when::day_in(zone, e)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +45,7 @@ pub const ICON: &[u8] = include_bytes!("../assets/icon-256.rgba");
 
 impl Facts {
     pub fn now() -> Facts {
-        Facts { icon: ICON, icon_side: 256, name: crate::lang::t(crate::lang::Key::AppName).to_string(), version: format!("{} {VERSION}", crate::lang::t(crate::lang::Key::Version)), updated: updated(source_epoch()) }
+        Facts { icon: ICON, icon_side: 256, name: crate::lang::t(crate::lang::Key::AppName).to_string(), version: format!("{} {VERSION}", crate::lang::t(crate::lang::Key::Version)), updated: updated(source_epoch(), crate::when::zone()) }
     }
 }
 
@@ -51,10 +60,9 @@ mod tests {
         assert_eq!(super::epoch_of(Some("")), None);
         assert_eq!(super::epoch_of(Some("x")), None);
         assert_eq!(super::epoch_of(None), None);
-        crate::when::set(crate::when::Zone::Utc);
-        let line = super::updated(Some(1_763_424_000)).expect("a line");
+        let line = super::updated(Some(1_763_424_000), crate::when::Zone::Utc).expect("a line");
         assert!(line.contains("2025-11-18"), "{line}");
-        assert_eq!(super::updated(None), None, "no moment, no line");
+        assert_eq!(super::updated(None, crate::when::Zone::Utc), None, "no moment, no line");
         assert_eq!(super::ICON.len(), 256 * 256 * 4, "the window's icon");
     }
 
@@ -65,6 +73,17 @@ mod tests {
         assert!(head.iter().any(|l| l.starts_with("rustls ")), "rustls is listed");
         assert!(head.iter().all(|l| l.split(" \u{b7} ").nth(1).map(|x| !x.trim().is_empty()).unwrap_or(false)), "every line carries a licence");
         assert!(super::NOTICES.contains("Apache License"), "licence texts follow");
+    }
+
+    #[test]
+    fn the_own_licence_is_the_packages_page() {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let build = std::fs::read_to_string(here.join("build.rs")).expect("build.rs");
+        assert!(build.contains("zikaron_pack::notices::own_licence_page(&own)") && build.contains("zikaron_pack::notices::own_licences(&workspace, zikaron_pack::own::LICENCES)"), "the page is made by the packages' one function from the product's one list");
+        let licence = std::fs::read_to_string(here.join("../../LICENSE")).expect("LICENSE");
+        assert!(super::OWN_LICENCES.contains(&licence), "the licence file is carried whole");
+        assert!(super::OWN_LICENCE_FILES.parse::<usize>().is_ok_and(|n| n > 0));
+        assert_eq!(super::own_licence_lines(), super::OWN_LICENCES.lines().collect::<Vec<_>>().as_slice());
     }
 
     #[test]

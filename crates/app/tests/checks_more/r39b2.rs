@@ -236,6 +236,35 @@ fn a_link_handed_in_is_read_as_what_it_points_to() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let _ = shell.drain();
+    let mut one = Vec::new();
+    let mut stack = vec![ledger.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("the ledger lists").flatten() {
+            let q = e.path();
+            if q.is_dir() {
+                stack.push(q);
+            } else if q.file_name().and_then(|n| n.to_str()).and_then(zikaron_store::layout::parse_entry_file).is_some() {
+                one.push(q);
+            }
+        }
+    }
+    one.sort();
+    let entry = one.first().cloned().expect("an entry file");
+    let mut read_one = |p: &Path| {
+        let got = apply(&mut shell, verify(p));
+        assert!(matches!(got, Applied::Started(Kind::Verify)), "{}: {got:?}", p.display());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while shell.tasks.in_flight(Kind::Verify) && std::time::Instant::now() < until {
+            let _ = shell.drain();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let _ = shell.drain();
+        shell.verified.as_ref().map(|v| (v.entries, v.rejected.len()))
+    };
+    let direct = read_one(&entry);
+    assert_eq!(direct, Some((1, 0)), "a single record file given itself is read as one entry");
+    let through = read_one(&link("latest-entry", &entry));
+    assert_eq!(through, direct, "a single record file behind a link is read as the file it points to");
     let got = apply(&mut shell, verify(&link("latest-note", &w)));
     assert!(matches!(&got, Applied::Trouble(f) if f.which() == Some(Known::NotARecord)), "an original behind a link is still no record: {got:?}");
     let dangling = link("dangling", &at.join("nowhere"));

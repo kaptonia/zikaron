@@ -14,13 +14,20 @@ fn main() {
     if let Some(arg) = macos_sdk_link_arg() {
         println!("cargo:rustc-link-arg-bins={arg}");
     }
-    source_epoch(&workspace);
+    source_epoch();
     let target = std::env::var("TARGET").expect("TARGET");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let notices = zikaron_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[])
         .unwrap_or_else(|e| panic!("third-party notices: {e}"));
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("third-party-notices.txt");
     std::fs::write(&dest, notices).unwrap_or_else(|e| panic!("third-party notices: cannot write {}: {e}", dest.display()));
+    for n in zikaron_pack::own::LICENCES {
+        println!("cargo:rerun-if-changed={}", workspace.join(n).display());
+    }
+    let own = zikaron_pack::notices::own_licences(&workspace, zikaron_pack::own::LICENCES).unwrap_or_else(|e| panic!("own licences: {e}"));
+    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("own-licences.txt");
+    std::fs::write(&dest, zikaron_pack::notices::own_licence_page(&own)).unwrap_or_else(|e| panic!("own licences: cannot write {}: {e}", dest.display()));
+    println!("cargo:rustc-env=ZIKARON_OWN_LICENCE_FILES={}", own.len());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icons = workspace.join("packaging/icon/hicolor");
         let res = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("zikaron-desk.res");
@@ -138,27 +145,8 @@ fn version_info(version: &str) -> Vec<u8> {
     block("VS_VERSION_INFO", &fixed, fixed.len() as u16, false, &[string_info, var_info])
 }
 
-fn source_epoch(workspace: &Path) {
+fn source_epoch() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let git = |args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new("git").arg("-C").arg(workspace).args(args).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
-    };
-    for which in ["HEAD", "packed-refs"] {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", which]) {
-            if Path::new(&p).exists() {
-                println!("cargo:rerun-if-changed={p}");
-            }
-        }
-    }
-    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", &branch]) {
-            if Path::new(&p).exists() {
-                println!("cargo:rerun-if-changed={p}");
-            }
-        }
-    }
-    let given = std::env::var("SOURCE_DATE_EPOCH").ok().filter(|v| v.trim().parse::<u64>().is_ok());
-    let epoch = given.or_else(|| git(&["log", "-1", "--format=%ct", "HEAD"]).filter(|v| v.parse::<u64>().is_ok())).unwrap_or_default();
+    let epoch = std::env::var("SOURCE_DATE_EPOCH").ok().filter(|v| v.trim().parse::<u64>().is_ok()).unwrap_or_default();
     println!("cargo:rustc-env=ZIKARON_SOURCE_EPOCH={}", epoch.trim());
 }

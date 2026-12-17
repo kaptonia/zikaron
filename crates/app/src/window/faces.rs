@@ -895,7 +895,7 @@ pub(super) fn summary_in(rows: &[crate::ledgerx::Row], row: &crate::ledgerx::Row
                 .find(|x| x.kind == E::History && x.work.as_deref().map(|w| w.eq_ignore_ascii_case(&work)).unwrap_or(false))
                 .map(|x| human_summary(x, today))
                 .unwrap_or_else(|| t(Key::UnnamedRecord).to_string());
-            format!("{name} \u{b7} {}", window_short(f.window, today))
+            format!("{name} \u{b7} {}", window_short(f.window, today, crate::when::zone()))
         }
         E::Revocation => {
             let subject = f.subject.clone().unwrap_or_default();
@@ -993,7 +993,7 @@ pub(super) fn human_summary(row: &crate::ledgerx::Row, today: Option<u64>) -> St
     let or_summary = |x: Option<String>| x.unwrap_or_else(|| row.summary.clone());
     match row.kind {
         E::History => f.record_name().unwrap_or_else(|| t(Key::UnnamedRecord).to_string()),
-        E::Grant => window_short(f.window, today),
+        E::Grant => window_short(f.window, today, crate::when::zone()),
         E::Revocation => t(Key::PageRevoke).to_string(),
         E::Adoption => t(Key::KindAdoption).to_string(),
         E::Succession => succession_summary(row),
@@ -1046,18 +1046,18 @@ pub(super) fn verdict_human(verdict: &str) -> &'static str {
     t(verdict_key(verdict).unwrap_or(Key::BadgeUnknown))
 }
 
-pub(super) fn window_short(w: Option<(u64, u64)>, now: Option<u64>) -> String {
-    let year = |s: u64| crate::when::day(s).chars().take(4).collect::<String>();
-    let md = |s: u64| crate::when::day(s).chars().skip(5).collect::<String>();
+pub(super) fn window_short(w: Option<(u64, u64)>, now: Option<u64>, zone: crate::when::Zone) -> String {
+    let year = |s: u64| crate::when::day_in(zone, s).chars().take(4).collect::<String>();
+    let md = |s: u64| crate::when::day_in(zone, s).chars().skip(5).collect::<String>();
     match (w, now) {
         (Some((a, b)), Some(n)) if year(a) == year(n) && year(b) == year(n) => fill2(Key::U3FromTo, &md(a), &md(b)),
-        _ => window_long(w),
+        _ => window_long(w, zone),
     }
 }
 
-pub(super) fn window_long(w: Option<(u64, u64)>) -> String {
+pub(super) fn window_long(w: Option<(u64, u64)>, zone: crate::when::Zone) -> String {
     match w {
-        Some((a, b)) => fill2(Key::U3FromTo, &crate::when::day(a), &crate::when::day(b)),
+        Some((a, b)) => fill2(Key::U3FromTo, &crate::when::day_in(zone, a), &crate::when::day_in(zone, b)),
         None => t(Key::CountdownNoWindow).to_string(),
     }
 }

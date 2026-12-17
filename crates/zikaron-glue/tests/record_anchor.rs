@@ -236,3 +236,26 @@ fn a_record_is_named_by_its_note_then_its_short_digest() {
     assert_eq!(recordanchor::line_of(&long, recordanchor::NAME_CAP).chars().count(), recordanchor::NAME_CAP + 1);
     assert_eq!(recordanchor::line_of("one\ntwo", recordanchor::NAME_CAP), "one");
 }
+
+#[test]
+fn a_single_file_that_does_not_read_is_rejected_under_the_path_handed_in() {
+    let at = std::env::temp_dir().join(format!("zk-entries-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).expect("a folder");
+    let bad = at.join("one.entry");
+    std::fs::write(&bad, b"not a record").expect("a file");
+    let rejected_as = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
+        let mut open = |_: &std::path::Path, b: &[u8]| -> Result<Vec<u8>, ()> { Ok(b.to_vec()) };
+        let (good, bad) = zikaron_glue::recordcheck::entries_at(p, &mut open).map_err(|(f, e)| format!("{}: {e}", f.display())).expect("the file is read");
+        assert!(good.is_empty());
+        bad.into_iter().map(|(f, _)| f).collect()
+    };
+    assert_eq!(rejected_as(&bad), vec![bad.clone()], "victim: one whose rejected file is named by a path they never gave");
+    #[cfg(unix)]
+    {
+        let link = at.join("latest");
+        std::os::unix::fs::symlink(&bad, &link).expect("a link");
+        assert_eq!(rejected_as(&link), vec![link.clone()], "a file handed in through a link is named by the link");
+    }
+    let _ = std::fs::remove_dir_all(&at);
+}

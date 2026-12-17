@@ -157,7 +157,7 @@ impl Win {
                         if !by_issuer {
                             cells.push(table::Cell::Text(issuer.clone()));
                         }
-                        cells.extend([table::Cell::Short(super::faces::window_short(h.window, chain_now)), if shell.held_anchored_at(&h.id).is_some() { table::Cell::Mono(anchored_say(&h.id)) } else { table::Cell::Text(anchored_say(&h.id)) }, table::Cell::Pill(verdict.clone(), *tone)]);
+                        cells.extend([table::Cell::Short(super::faces::window_short(h.window, chain_now, crate::when::zone())), if shell.held_anchored_at(&h.id).is_some() { table::Cell::Mono(anchored_say(&h.id)) } else { table::Cell::Text(anchored_say(&h.id)) }, table::Cell::Pill(verdict.clone(), *tone)]);
                         (table::Row { cells, click: true, gone: false, on: false }, h.id.clone())
                     })
                     .collect()
@@ -438,7 +438,7 @@ mod r36_tests {
     #[test]
     fn a_short_window_drops_the_years_only_within_this_year() {
         use super::super::faces::window_short;
-        crate::when::set(crate::when::Zone::Utc);
+        let utc = crate::when::Zone::Utc;
         let day = |y: u32, m: u32, d: u32| -> u64 {
             match (y, m, d) {
                 (2023, 11, 14) => 1_699_963_200,
@@ -452,8 +452,8 @@ mod r36_tests {
         let ten_years = Some((day(2023, 11, 14), day(2033, 1, 22)));
         let this_year = Some((day(2026, 2, 1), day(2026, 11, 30)));
         let now = Some(day(2026, 11, 21));
-        let both = |w, n| crate::lang::both_of(|| window_short(w, n));
-        let long = |w| crate::lang::both_of(|| super::super::faces::window_long(w));
+        let both = |w, n| crate::lang::both_of(|| window_short(w, n, utc));
+        let long = |w| crate::lang::both_of(|| super::super::faces::window_long(w, utc));
         assert_eq!(both(ten_years, now), long(ten_years), "ends in other years: both years said");
         assert_eq!(both(ten_years, None), long(ten_years));
         assert_eq!(both(this_year, None), long(this_year), "this year not known: the years said");

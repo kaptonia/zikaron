@@ -412,7 +412,8 @@ impl Settings {
         crate::chainx::sites_of(self.chain(chain), chain)
     }
 
-    pub fn put_chain(&mut self, c: zikaron_seal::ground::Chain) {
+    pub fn put_chain(&mut self, mut c: zikaron_seal::ground::Chain) {
+        crate::own::seed_log_indexes(&mut c);
         zikaron_seal::ground::put(&mut self.chains, c);
     }
 

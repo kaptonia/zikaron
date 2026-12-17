@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod unix;
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+mod musl;
 #[cfg(unix)]
 use unix as imp;
 
@@ -11,6 +13,8 @@ use windows as imp;
 pub mod cli_path;
 pub mod door;
 pub mod machine;
+#[cfg(windows)]
+pub mod msi;
 mod own;
 pub mod proxy;
 pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windows, place_of as proxy_place_of, Place as ProxyPlace, Proxies};

@@ -97,7 +97,13 @@ pub fn bare_record() -> Option<zikaron_send::checked::Record<zikaron_send::check
     if zikaron_anchor::action::keeper().is_some() {
         return None;
     }
-    let m = zikaron_send::sent::machine().ok()?;
+    let m = match zikaron_send::sent::machine() {
+        Ok(m) => m,
+        Err(_) => {
+            crate::out::tell(crate::out::Said::NoMachineKept);
+            return None;
+        }
+    };
     zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::checked::Logs(zikaron_send::checked::Plain(m.clone()))));
     Some(zikaron_send::checked::Record(zikaron_send::checked::Plain(m)))
 }

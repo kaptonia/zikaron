@@ -5,6 +5,12 @@ use zikaron::json::{self, Value};
 
 pub const MARGIN: u64 = 64;
 
+pub const MARGIN_MS: u64 = MARGIN * crate::deploy::BLOCK_MS_UNLISTED;
+
+pub fn margin_of(chain: u64) -> u64 {
+    crate::deploy::blocks_in(chain, MARGIN_MS)
+}
+
 pub const FORM: &str = "zikaron.settled-logs/2";
 
 pub const NOTES: &str = "notes";
@@ -479,6 +485,14 @@ pub struct Settling {
     pub entry: Option<Entry>,
     pub served_single: bool,
     pub base: Option<(u64, u64)>,
+    pub indexed: bool,
+}
+
+pub fn indexed(runs: &[Vec<Settling>]) -> Vec<u64> {
+    let mut out: Vec<u64> = runs.iter().flatten().filter(|s| s.indexed).map(|s| s.key.chain).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 pub fn served_single(runs: &[Vec<Settling>]) -> Vec<u64> {

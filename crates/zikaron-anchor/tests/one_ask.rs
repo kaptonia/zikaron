@@ -248,6 +248,9 @@ fn two_alike_receipts_answer_at_once_beside_a_node_hung_on_its_question() {
     let got = confirm_each(&mut [&mut first, &mut a, &mut b], &[1; 32], LONG, &[]);
     assert_eq!(got, Confirm::Included { status: 1, block_number: 0x11 }, "a sender whose first node hangs: the send is read as landed");
     assert!(began.elapsed() < ONE_ASK / 2, "the hung node's ask does not hold the answer: {:?}", began.elapsed());
+    for n in [&first, &a, &b] {
+        n.reached(Upon::Asked(1));
+    }
     assert_eq!((first.asked("receipt").len(), a.asked("receipt").len(), b.asked("receipt").len()), (1, 1, 1), "each node asked once, all at once");
 }
 

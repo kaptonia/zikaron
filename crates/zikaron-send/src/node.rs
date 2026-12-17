@@ -96,6 +96,64 @@ pub fn nodes_of(g: &zikaron_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
     out
 }
 
+pub fn log_index_in_use(c: &zikaron_seal::ground::Chain, url: &str) -> bool {
+    !c.log_indexes_seeded.iter().any(|s| s == url) || zikaron_anchor::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
+}
+
+pub fn log_indexes_of(g: &zikaron_seal::ground::Ground) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for c in g.all() {
+        for u in &c.log_indexes {
+            if log_index_in_use(c, u) && zikaron_net::parse(u).is_some() && !out.iter().any(|(x, y)| *x == c.chain_id && y == u) {
+                out.push((c.chain_id, u.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexTable {
+    pub nodes: Vec<(u64, String)>,
+    pub seeded: Vec<(u64, String)>,
+}
+
+pub fn index_table(g: &zikaron_seal::ground::Ground) -> IndexTable {
+    let mut t = IndexTable::default();
+    for c in g.all() {
+        for u in &c.log_indexes {
+            if zikaron_net::parse(u).is_none() || t.nodes.iter().any(|(x, y)| *x == c.chain_id && y == u) {
+                continue;
+            }
+            let seeded = c.log_indexes_seeded.iter().any(|s| s == u);
+            if seeded && !zikaron_anchor::deploy::preset_registry(c.chain_id, &c.registry) {
+                continue;
+            }
+            t.nodes.push((c.chain_id, u.clone()));
+            if seeded {
+                t.seeded.push((c.chain_id, u.clone()));
+            }
+        }
+    }
+    t
+}
+
+pub fn read_index_table(t: IndexTable) {
+    zikaron_anchor::action::read_logs_at(zikaron_anchor::action::LogIndexes { nodes: t.nodes, seeded: t.seeded, open: std::sync::Arc::new(index_at) });
+}
+
+pub fn index_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
+    zikaron_anchor::rest::of_lane(url).is_none().then(|| opened_at(url)).flatten()
+}
+
+pub fn read_logs_at(indexes: Vec<(u64, String)>) {
+    read_index_table(IndexTable { nodes: indexes, seeded: Vec::new() });
+}
+
+pub fn index_said(chain: u64) -> Vec<Why> {
+    zikaron_anchor::action::index_misses(chain).iter().map(|m| Why::AtChain { chain, why: Box::new(Why::Text(m.evidence())) }).collect()
+}
+
 pub fn written_of(g: &zikaron_seal::ground::Ground, chain: u64) -> Vec<String> {
     nodes_of(g, chain).into_iter().map(|e| e.url.for_transport().to_string()).collect()
 }
@@ -427,6 +485,36 @@ pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Readin
     ask_with(eps, method, params, true)
 }
 
+pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Trouble> {
+    use zikaron_anchor::judge::{self, NoReading};
+    let _read = OneRead::open();
+    if eps.is_empty() {
+        return Err(Trouble::text(Code::NoEndpoint, method));
+    }
+    let (answers, unread) = ask_all(eps, method, params);
+    let asked = answers.len() + unread.len();
+    match judge::judge_named(facts, answers) {
+        Ok(r) => {
+            let unanswered: Vec<Why> = unread.iter().cloned().chain(r.missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            let differed: Vec<Why> = r.differed.iter().map(|u| Why::Differs { node: zikaron_net::sayable(u) }).collect();
+            Ok(Reading { value: r.value, sources: r.sources.len(), single_source: r.single_source, unanswered, differed })
+        }
+        Err(NoReading::Differ(d)) => Err(Trouble::new(Code::Disagree, Why::Differ { count: d.sources.len(), sources: sayable_all(&d.sources) })),
+        Err(NoReading::NotYet { has, not_yet }) => Err(Trouble::new(Code::Disagree, Why::NotYetAt { has: sayable_all(&has), not_yet: sayable_all(&not_yet) })),
+        Err(NoReading::NoneAnswered(missing)) => {
+            let first = missing.iter().find_map(|(u, m)| match m {
+                judge::Missing::Trouble(t) => Some((u, t)),
+                _ => None,
+            });
+            let refused: Vec<Why> = unread.iter().cloned().chain(missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            if unread.len() == asked {
+                return Err(no_address_reads(refused));
+            }
+            Err(none_answered(first.map(|(u, t)| said_trouble(u, t)), missing.iter().any(|(_, m)| shapeless(m, false)), refused))
+        }
+    }
+}
+
 pub const TX_FACTS: [&str; 3] = zikaron_anchor::judge::TX_FACTS;
 
 pub const FEE_FACTS: [&str; 1] = zikaron_anchor::judge::BLOCK_FACTS;
@@ -652,6 +740,14 @@ impl Table {
     }
 }
 
+thread_local! {
+    static BROADCAST_HEARD: std::cell::RefCell<Vec<(String, rpc::Trouble)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn broadcast_heard() -> Vec<(String, rpc::Trouble)> {
+    BROADCAST_HEARD.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
 impl Table {
     fn ask_through(&mut self, method: &str, params: &Value, open: &Open<'_>) -> Result<wire::W, rpc::Trouble> {
         use zikaron_anchor::judge::{self, Missing, NoReading};
@@ -667,6 +763,12 @@ impl Table {
                 return Ok(w.clone());
             }
             missing.extend(answers.into_iter().filter_map(|(u, a)| a.err().map(|m| (u, m))));
+            let heard: Vec<(String, rpc::Trouble)> = missing.iter().filter_map(|(u, m)| match m {
+                zikaron_anchor::judge::Missing::Trouble(t) => Some((u.clone(), t.clone())),
+                zikaron_anchor::judge::Missing::Unreadable(_) => None,
+            }).collect();
+            let all = heard.len() == missing.len();
+            BROADCAST_HEARD.with(|h| *h.borrow_mut() = if all { heard } else { Vec::new() });
             return Err(Table::telling(method, &missing));
         }
         let found = |a: &Result<wire::W, Missing>| matches!(a, Ok(w) if !w.is_null());
@@ -752,6 +854,12 @@ impl rpc::Endpoint for Table {
 }
 
 pub const MAX_HEAD_LAG: u64 = 64;
+
+pub const HEAD_LAG_MS: u64 = 128_000;
+
+pub fn head_lag(chain: u64) -> u64 {
+    MAX_HEAD_LAG.max(zikaron_anchor::deploy::blocks_in(chain, HEAD_LAG_MS))
+}
 
 pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Trouble> {
     let _read = OneRead::open();
@@ -839,7 +947,7 @@ fn lowest_head(eps: &[Endpoint], chain: u64, floor: Option<u64>) -> Result<Heads
                 return Err(none_answered(first, !wide.is_empty() || j.missing.iter().any(|(_, m)| shapeless(m, false)), refused));
             };
             let high = heights.iter().map(|(_, h)| *h).max().unwrap_or(low);
-            if high - low > MAX_HEAD_LAG {
+            if high - low > head_lag(chain) {
                 return Err(Trouble::new(Code::Disagree, Why::Behind { node: zikaron_net::sayable(low_at), lag: high - low, high }));
             }
             Ok(Heads { low, n: heights.len(), low_at: low_at.clone(), high, heights: heights.clone() })
@@ -1191,6 +1299,72 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::sync::Arc;
+
+    #[test]
+    fn a_seeded_log_index_node_is_read_only_while_the_chain_still_reads_a_preset_node_and_one_added_by_hand_always() {
+        use zikaron_seal::ground::{Chain, Ground, Standing};
+        let row = zikaron_anchor::deploy::ROWS.iter().find(|r| r.name == "sepolia").expect("the row");
+        let registry: [u8; 20] = zikaron::hexfmt::decode(row.registry).and_then(|b| b.try_into().ok()).expect("an address");
+        let (seeded, own) = (row.log_indexes[0].to_string(), "http://127.0.0.1:9/logs".to_string());
+        let chain = |nodes: Vec<String>| Chain { nodes, log_indexes: vec![seeded.clone(), own.clone()], log_indexes_seeded: vec![seeded.clone()], ..Chain::new(row.chain_id, Standing::Write, registry, row.from_block) };
+        let read = |c: &Chain| log_indexes_of(&Ground { list: vec![c.clone()], ..Ground::default() }).into_iter().map(|(_, u)| u).collect::<Vec<_>>();
+        let preset: Vec<String> = row.nodes.iter().map(|u| u.to_string()).collect();
+        let forms = [
+            ("every public node a preset one", preset.clone(), vec![seeded.clone(), own.clone()]),
+            ("one preset node beside one of the owner's", vec![preset[1].clone(), "http://127.0.0.1:8545".into()], vec![seeded.clone(), own.clone()]),
+            ("every public node the owner's", vec!["http://127.0.0.1:8545".into()], vec![own.clone()]),
+            ("the owner's nodes put back to the preset ones", preset.clone(), vec![seeded.clone(), own.clone()]),
+        ];
+        for (form, nodes, want) in forms {
+            let c = chain(nodes);
+            assert_eq!(read(&c), want, "{form}; victim: one on a fork or a private network at the preset chain id whose own anchors would read as not on chain");
+            assert_eq!(log_index_in_use(&c, &own), true, "{form}: one added by hand is the owner's own");
+            assert_eq!(c.log_indexes.len(), 2, "{form}: the list keeps both");
+        }
+        let other = Chain { registry: [0x77; 20], ..chain(preset) };
+        assert_eq!(read(&other), vec![own.clone()], "a custom registry on the preset chain id keeps no preset node");
+    }
+
+    #[test]
+    fn a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_preset_node() {
+        use zikaron_seal::ground::{Chain, Ground, Standing};
+        let row = zikaron_anchor::deploy::ROWS.iter().find(|r| r.name == "sepolia").expect("the row");
+        let registry: [u8; 20] = zikaron::hexfmt::decode(row.registry).and_then(|b| b.try_into().ok()).expect("an address");
+        let (seeded, own) = (row.log_indexes[0].to_string(), "http://127.0.0.1:9/logs".to_string());
+        let kept = Chain { nodes: row.nodes.iter().map(|u| u.to_string()).collect(), log_indexes: vec![seeded.clone(), own.clone()], log_indexes_seeded: vec![seeded.clone()], ..Chain::new(row.chain_id, Standing::Write, registry, row.from_block) };
+        let table = |urls: &[&str]| zikaron_anchor::settled::nodes_of(urls.iter().map(|u| zikaron_anchor::endpoints::place_of(u)).collect::<Vec<_>>().iter().map(String::as_str));
+        let _a = zikaron_anchor::action::open(None);
+        read_index_table(index_table(&Ground { list: vec![kept.clone()], ..Ground::default() }));
+        let forms = [
+            ("a read on the preset nodes the settings keep", table(&[row.nodes[0], row.nodes[1]]), vec![seeded.clone(), own.clone()]),
+            ("a read on one preset node beside one of the owner's", table(&[row.nodes[1], "http://127.0.0.1:8545"]), vec![seeded.clone(), own.clone()]),
+            ("a read on inline nodes of the owner's while the settings keep the preset ones", table(&["http://127.0.0.1:8545", "http://127.0.0.1:8546"]), vec![own.clone()]),
+        ];
+        for (form, t, want) in forms {
+            assert_eq!(zikaron_anchor::action::log_indexes_of(row.chain_id, &t), want, "{form}; victim: one on a fork, a private network or a local stand-in at the preset chain id whose logs would come from the real chain");
+        }
+        let other = Chain { registry: [0x77; 20], ..kept };
+        let t = index_table(&Ground { list: vec![other], ..Ground::default() });
+        assert_eq!(t.nodes, vec![(row.chain_id, own.clone())], "a custom registry on the preset chain id takes no preset log index node");
+    }
+
+    #[test]
+    fn heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks() {
+        fn low(_: &str, _: usize) -> String {
+            r#""result":"0x1000""#.into()
+        }
+        fn high(_: &str, _: usize) -> String {
+            r#""result":"0x1064""#.into()
+        }
+        let (a, _) = node(low);
+        let (b, _) = node(high);
+        for (chain, apart) in [(42_161u64, false), (1, true), (31_337, true)] {
+            let eps = vec![Endpoint::at(chain, NodeAddr::new(a.clone())), Endpoint::at(chain, NodeAddr::new(b.clone()))];
+            let _action = zikaron_anchor::action::open(None);
+            let got = head_block(&eps, chain);
+            assert_eq!(got.is_err(), apart, "chain {chain}: two heads 100 blocks apart: {got:?}; victim: one on a chain of short blocks whose every read is called nodes apart");
+        }
+    }
 
     #[test]
     fn a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for() {

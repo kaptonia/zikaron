@@ -359,7 +359,7 @@ impl Win {
                         let undecided = v.seen.as_ref().and_then(|s| s.grant(&g.id)).and_then(|(_, u)| u);
                         let _ = f.line(ui, None, &name_of(&g.work), "", false, false, c(C::Ink), |ui| {
                             ui.label(egui::RichText::new(first_anchor_say(at)).font(Type::MonoSmall.font()).color(c(C::Ink3)));
-                            ui.label(egui::RichText::new(window_short(g.window, chain_now)).font(Type::Note.font()).color(c(C::Ink2)));
+                            ui.label(egui::RichText::new(window_short(g.window, chain_now, crate::when::zone())).font(Type::Note.font()).color(c(C::Ink2)));
                             if let Some(u) = &undecided {
                                 ui.label(egui::RichText::new(fill1(Key::WithdrawalUndecided, &u.words())).font(Type::Note.font()).color(c(C::WarnInk)));
                             }

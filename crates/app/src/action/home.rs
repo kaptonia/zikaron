@@ -254,6 +254,8 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         if took_network || retook {
             tail_if_due(shell);
         }
+        super::chain::fill_test_set(shell);
+        super::chain::fill_log_indexes(shell);
     }
     let _ = remeasure(shell);
     shell.held = None;

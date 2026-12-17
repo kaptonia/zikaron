@@ -35,9 +35,26 @@ pub struct Opened {
 pub const TAKE_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const TAKE_BACK_STEP: std::time::Duration = std::time::Duration::from_millis(100);
 
+const UNFOUND: &str = "\u{0}machine unfound\u{0}";
+
+fn unfound(e: &zikaron_os::machine::Unread) -> String {
+    let (token, detail) = unread_word(e);
+    format!("{UNFOUND}{token}\u{0}{detail}")
+}
+
 pub fn refused(t: &Trouble) -> Answer {
+    if let (Code::CredentialMissing, Some(rest)) = (t.code, t.tail.strip_prefix(UNFOUND)) {
+        let (token, detail) = rest.split_once('\u{0}').unwrap_or((rest, ""));
+        let token = ["NO_HOME", "NOT_ABSOLUTE", "POINTER_SHAPE", "POINTER_UNREAD"].into_iter().find(|w| *w == token).unwrap_or("NO_HOME");
+        return no_machine((token, detail.to_string()));
+    }
     if let Some(a) = crate::named::credential(t) {
         return a;
+    }
+    if let Some(said) = passcode_said(t.code) {
+        if let Some((reason, _)) = crate::codes_own::desk_reason(&word(t.code)) {
+            return out::denied(reason, vec![(Key::Detail, s(&t.tail))]).telling(said.text().to_string());
+        }
     }
     let members = vec![(Key::Token, s(&word(t.code))), (Key::Detail, s(&t.tail))];
     match t.code {
@@ -61,6 +78,46 @@ pub fn word(c: Code) -> String {
         out.push(ch.to_ascii_uppercase());
     }
     out
+}
+
+fn passcode_said(c: Code) -> Option<Said> {
+    match c {
+        Code::PinWrong => Some(Said::PinWrong),
+        Code::LockedOut => Some(Said::LockedOut),
+        Code::KeyboxMissing => Some(Said::NoVault),
+        _ => None,
+    }
+}
+
+static PASSCODE: std::sync::OnceLock<crate::secretfile::Secret> = std::sync::OnceLock::new();
+
+pub fn hold_passcode(p: crate::secretfile::Secret) {
+    let _ = PASSCODE.set(p);
+}
+
+pub fn passcode() -> Option<&'static str> {
+    PASSCODE.get().map(|p| p.expose())
+}
+
+pub fn vault_account(machine: &Path) -> Result<String, Trouble> {
+    let listing = std::fs::read_dir(machine).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Trouble::new(Code::KeyboxMissing, machine.display().to_string()),
+        _ => Trouble::io(&e, &machine.display().to_string()),
+    })?;
+    let mut found: Vec<String> = listing.filter_map(Result::ok).filter_map(|e| e.file_name().to_str().and_then(zikaron_seal::places::keybox_file_account).map(str::to_string)).collect();
+    found.sort();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(Trouble::new(Code::KeyboxMissing, machine.display().to_string())),
+        _ => Err(Trouble::new(Code::KeyboxShape, found.join(" "))),
+    }
+}
+
+fn opened_by_passcode(machine: &Path, pin: &str) -> Result<String, Trouble> {
+    let account = vault_account(machine)?;
+    let vault = Vault::new(machine.to_path_buf(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
+    keybox::unlock(&vault, pin)?;
+    Ok(account)
 }
 
 struct Unlocked {
@@ -88,26 +145,85 @@ pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result
     got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
 }
 
-fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
-    let machine = zikaron_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
-    let account = zikaron_seal::credential::find(&machine)?;
-    let mk = by_credential(now, |now, pass| zikaron_seal::credential::open(&machine, &account, now, pass))?;
-    let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
-    keybox::hold_master(&mk);
+fn unlocked(now: u64, home: &Path) -> Result<Unlocked, Trouble> {
+    let machine = crate::desk::machine_of(home).map_err(|e| Trouble::new(Code::CredentialMissing, unfound(&e)))?;
+    let account = match passcode() {
+        Some(pin) => opened_by_passcode(&machine, pin)?,
+        None => {
+            let account = zikaron_seal::credential::find(&machine)?;
+            let mk = by_credential(now, |now, pass| zikaron_seal::credential::open(&machine, &account, now, pass))?;
+            let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
+            keybox::hold_master(&mk);
+            let vault = Vault::new(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
+            if !keybox::master_is_this(&vault)? {
+                zikaron_seal::credential::remove(&machine, &account)?;
+                return Err(Trouble::new(Code::CredentialShape, format!("{} master", zikaron_seal::credential::path(&machine, &account).display())));
+            }
+            account
+        }
+    };
     let vault = Vault::new(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
-    if !keybox::master_is_this(&vault)? {
-        zikaron_seal::credential::remove(&machine, &account)?;
-        return Err(Trouble::new(Code::CredentialShape, format!("{} master", zikaron_seal::credential::path(&machine, &account).display())));
-    }
     let local = keybox::local_key()?;
     let names = keybox::name_key()?;
     zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::checked::Logs(zikaron_send::checked::Sealed(machine.clone()))));
     Ok(Unlocked { machine, account, vault, local, names })
 }
 
-pub fn machine_here() -> Result<PathBuf, Trouble> {
-    let (m, _) = zikaron_os::machine::here().map_err(|_| Trouble::new(Code::MachineShape, String::new()))?;
-    std::fs::create_dir_all(&m).map_err(|e| Trouble::io(&e, &m.display().to_string()))?;
+pub struct EntryOpener {
+    now: u64,
+    keys: Option<(LocalKey, NameKey)>,
+    pub locked: Option<Trouble>,
+}
+
+impl EntryOpener {
+    pub fn new(now: u64) -> EntryOpener {
+        EntryOpener { now, keys: None, locked: None }
+    }
+
+    pub fn open(&mut self, at: &Path, raw: &[u8]) -> Result<Vec<u8>, Trouble> {
+        if let Some(t) = &self.locked {
+            return Err(t.clone());
+        }
+        let ledger = at.parent().unwrap_or(at);
+        let home = ledger.parent().unwrap_or(ledger);
+        let (local, names) = match self.keys.take() {
+            Some(k) => k,
+            None => match unlocked(self.now, home) {
+                Ok(u) => (u.local, u.names),
+                Err(t) => {
+                    self.locked = Some(t.clone());
+                    return Err(t);
+                }
+            },
+        };
+        let name = at.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let opened = env::read_label(home, &local).and_then(|label| env::open_with(&local, &Expect { owner: label.map(|l| Owner::Home(l.number)), doc: Doc::Entry, rel: None }, raw, &name, Some(&names)));
+        self.keys = Some((local, names));
+        opened
+    }
+}
+
+fn unread_word(e: &zikaron_os::machine::Unread) -> (&'static str, String) {
+    use zikaron_os::machine::Unread;
+    match e {
+        Unread::NoHome => ("NO_HOME", zikaron_os::HOME_VAR.to_string()),
+        Unread::NotAbsolute(p) => ("NOT_ABSOLUTE", p.display().to_string()),
+        Unread::PointerShape(p) => ("POINTER_SHAPE", p.display().to_string()),
+        Unread::Pointer(p, err) => ("POINTER_UNREAD", format!("{}: {err}", p.display())),
+    }
+}
+
+fn no_machine((token, detail): (&'static str, String)) -> Answer {
+    out::denied(Reason::NoMachine, vec![(Key::Token, s(token)), (Key::Detail, s(&detail))]).telling(Said::NoMachine.text().to_string())
+}
+
+pub fn machine_dir() -> Result<PathBuf, Answer> {
+    zikaron_os::machine::here().map(|(m, _)| m).map_err(|e| no_machine(unread_word(&e)))
+}
+
+pub fn machine_here() -> Result<PathBuf, Answer> {
+    let m = machine_dir()?;
+    std::fs::create_dir_all(&m).map_err(|e| refused(&Trouble::io(&e, &m.display().to_string())))?;
     Ok(m)
 }
 
@@ -119,7 +235,7 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     crate::seam();
     let ledger_dir = PathBuf::from(ledger);
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now, &home)?;
     let lock = take_lock(&home, &machine)?;
     if let Ok(folder) = zikaron_os::data_dir() {
         let _ = zikaron_os::machine::settle_pointer(&folder, &machine);
@@ -213,7 +329,7 @@ pub struct Reading {
 pub fn read(ledger: &str, now: u64) -> Result<Reading, Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, local, names, .. } = unlocked(now)?;
+    let Unlocked { machine, account, local, names, .. } = unlocked(now, &home)?;
     this_machines(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let items = zikaron_seal::ledger::Ledger::open(Path::new(ledger))?.pile(&keys(&local, &names, &label.number))?.items;
@@ -253,7 +369,7 @@ fn key_in(vault: &Vault, account: &str, author: &str) -> Result<Option<[u8; 32]>
 pub fn identity_keys(ledger: &str, now: u64) -> Result<(Vec<[u8; 32]>, Option<Trouble>), Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now, &home)?;
     this_machines(&home, &machine)?;
     let book = register_of(&machine, &account, &local, &names)?;
     let (mut keys, mut passed) = (Vec::new(), None);
@@ -310,6 +426,9 @@ fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str, machi
             let rows = if zikaron_seal::ground::has_chains(&v) { Vec::new() } else { zikaron_seal::readnets::read(machine).unwrap_or_default() };
             let g = zikaron_seal::ground::of_settings_on(&v, &rows);
             zikaron_anchor::action::take_asks_cap(g.log_asks.unwrap_or(zikaron_anchor::action::ASKS_DEFAULT));
+            if !zikaron_anchor::action::reads_logs_set() {
+                zikaron_send::node::read_index_table(zikaron_send::node::index_table(&g));
+            }
             Ok(g)
         }
     }

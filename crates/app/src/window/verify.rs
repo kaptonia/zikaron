@@ -231,6 +231,7 @@ impl Win {
             let review = match &x.review {
                 Ok(_) => (Mark::Ok, String::new()),
                 Err(_) if x.not_added.is_some() => (Mark::Warn, t(Key::VerifyNotAdded).to_string()),
+                Err(_) if crate::verifyx::needs_ledger(&x.records, &x.on_chain) => (Mark::Todo, t(Key::VerifyNeedsLedger).to_string()),
                 Err(_) => (Mark::Todo, t(Key::U4AnchorsUnread).to_string()),
             };
             let (title, title_mark) = verified_head(x);
@@ -340,6 +341,7 @@ impl Win {
                                     OnChain::Anchored { .. } => (t(Key::LampAnchored), Mark::Ok),
                                     OnChain::NotAnchored => (t(Key::V2StateLanded), Mark::Warn),
                                     OnChain::Unread => (t(Key::U4ChainUnread), Mark::Todo),
+                                    OnChain::NeedsLedger => (t(Key::VerifyNeedsLedger), Mark::Todo),
                                 };
                                 let (sub, m) = match r.original {
                                     Original::Match => (String::new(), m),

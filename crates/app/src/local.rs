@@ -408,6 +408,7 @@ pub fn home_doc(rel: &str) -> Option<Doc> {
         [s, f] if *s == settings && *f == crate::restorex::FILE => Some(Doc::Unfetched),
         [s, f] if *s == settings && *f == crate::restorex::READ_ON => Some(Doc::Unfetched),
         [s, f] if *s == settings && *f == LABEL_FILE => Some(Doc::HomeLabel),
+        [s, f] if *s == settings && *f == crate::bridge::FILE => Some(Doc::Flows),
         [l, f] if *l == Slot::Ledger.as_str() && zikaron_store::layout::parse_entry_file(f).is_some() => Some(Doc::Entry),
         [g, f] if *g == Slot::GrantsHeld.as_str() && crate::lastread::is_cache(f) => Some(Doc::Verdict),
         [g, rest @ ..] if *g == Slot::GrantsHeld.as_str() => crate::vaultx::held_doc(&rest.join("/")),

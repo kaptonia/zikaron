@@ -113,10 +113,10 @@ fn a_record_kit_row_found_on_no_chain_read_is_unread_only_while_a_chain_went_unr
     let missed = vec![app::widex::Missed { chain_id: WATCHED, registry: app::key::Address([0x13; 20]), from_block: 0, name: "看".into(), reading: app::widex::Reading::Down, nodes: 1 }];
     let review = || -> Result<app::verifyx::AnchorReview, String> { Ok(app::verifyx::AnchorReview { anchors: 1, asked: 1, unanchored: vec!["0xab".into()], anchored: 1, unread: Vec::new() }) };
     let mut all_read = review();
-    app::verifyx::unread_where_missed(false, &mut all_read, &mut []);
+    app::verifyx::unread_where_missed(false, &mut all_read, &mut [], &mut []);
     assert_eq!(all_read.as_ref().map(|r| (r.anchored, r.unanchored.len(), r.unread.len())), Ok((1, 1, 0)), "every chain read: not anchored stays not anchored");
     let mut one_unread = review();
-    app::verifyx::unread_where_missed(!missed.is_empty(), &mut one_unread, &mut []);
+    app::verifyx::unread_where_missed(!missed.is_empty(), &mut one_unread, &mut [], &mut []);
     assert_eq!(one_unread.as_ref().map(|r| (r.anchored, r.unanchored.len(), r.unread.len())), Ok((1, 0, 1)), "a chain went unread: the row found nowhere is unread, the anchored one stays anchored");
 }
 
@@ -136,7 +136,7 @@ fn the_chain_readings_land_for_each_chain_of_the_home() {
     });
     let closed = node(|_, _| Reply::Close);
     shell.settings.put_write(FAST, app::key::Address([0x11; 20]), 0, vec![answering.url.clone()]);
-    shell.settings.put_chain(zikaron_seal::ground::Chain { chain_id: WATCHED, standing: zikaron_seal::ground::Standing::Watch, name: None, registry: [0x13; 20], from_block: 0, revocations: Some([0x44; 20]), book: Some([0x55; 20]), nodes: vec![closed.url.clone()], rest: Vec::new() });
+    shell.settings.put_chain(zikaron_seal::ground::Chain { chain_id: WATCHED, standing: zikaron_seal::ground::Standing::Watch, name: None, registry: [0x13; 20], from_block: 0, revocations: Some([0x44; 20]), book: Some([0x55; 20]), nodes: vec![closed.url.clone()], rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new() });
     assert_eq!(app::action::apply(&mut shell, app::action::Action::ReadChains), app::action::Applied::Started(app::task::Kind::ChainReads));
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !shell.drain().iter().any(|o| o.kind == app::task::Kind::ChainReads && !o.part) {

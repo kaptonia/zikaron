@@ -252,6 +252,7 @@ impl Win {
         self.publish_edit_sheet(ctx, now);
         self.chain_add_sheet(ctx, now);
         self.chain_move_sheet(ctx, now);
+        self.bridge_sheet(ctx, now);
         self.extract_sheet(ctx, now);
         self.clean_sheet(ctx, now);
         self.dir_sheet(ctx, now);

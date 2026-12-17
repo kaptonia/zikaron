@@ -52,6 +52,7 @@ sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.pl
 "$PACK" notices --target "$(rustc -vV | sed -n 's/^host: //p')" --root app --root zikaron-cli \
   --with crates/zikaron-ui/fonts/OFL-Inter.txt --with crates/zikaron-ui/fonts/OFL-JetBrainsMono.txt \
   --out "$APP/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+"$PACK" own-licences --into "$APP/Contents/Resources"
 xattr -cr "$APP"
 
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/zikaron"

@@ -484,7 +484,7 @@ impl Win {
     }
 
     pub(super) fn window_days(&self, w: Option<(u64, u64)>) -> String {
-        window_long(w)
+        window_long(w, crate::when::zone())
     }
 }
 

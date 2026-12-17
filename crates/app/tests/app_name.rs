@@ -83,6 +83,7 @@ fn the_sentences_that_name_the_app_say_its_name() {
         assert!(!spelled_as_before(zh) && !spelled_as_before(en), "{k:?}: {zh} / {en}");
     }
     for k in app::fault::Known::ALL {
-        assert!(!spelled_as_before(app::fault::translate(k)), "{k:?}: {}", app::fault::translate(k));
+        let (zh, en) = app::fault::translate(k);
+        assert!(!spelled_as_before(zh) && !spelled_as_before(en), "{k:?}: {zh} / {en}");
     }
 }

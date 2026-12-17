@@ -592,6 +592,43 @@ fn a_new_toast_enters_once_the_one_it_replaces_has_left() {
 }
 
 #[test]
+fn a_staying_toast_is_reworded_by_its_id_in_place() {
+    use zikaron_ui::egui;
+    use zikaron_ui::toast::{Act, Toasts, Tone, LIFE_NOTE};
+    let ctx = egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let mut t = Toasts::new();
+    t.set_labels("详情", "收起详情", "关闭");
+    let run = |ctx: &egui::Context, t: &mut Toasts, time: f64| {
+        let mut rects = Vec::new();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 800.0))), time: Some(time), ..Default::default() };
+        let _ = ctx.run_ui(input, |root| rects = t.draw(root.ctx(), 216.0).rects);
+        rects
+    };
+    let keys = |w: &str| vec![(w.to_string(), Act::Tag(7))];
+    let id = t.say_staying("新版可以更新", Tone::Note, 0.0, keys("下载更新"));
+    assert_eq!(run(&ctx, &mut t, 1.0).len(), 1);
+    assert_eq!(run(&ctx, &mut t, 30.0).len(), 1, "a staying toast stays");
+    assert!(t.reword(id, "An update is available", keys("Download update")));
+    assert_eq!((t.showing(), t.showing_keys(), t.showing_stays()), (Some("An update is available"), keys("Download update"), true));
+    assert_eq!(run(&ctx, &mut t, 30.02).len(), 1, "reworded in place: drawn at once, not entering again");
+    assert_eq!(t.say_staying("An update is available", Tone::Note, 31.0, keys("Download update")), id, "the same words said again are the same toast");
+    t.say("另一条提示", Tone::Note, 32.0);
+    assert_eq!((t.showing(), t.waiting()), (Some("另一条提示"), 1));
+    assert!(t.reword(id, "新版可以更新", keys("下载更新")), "a staying toast waiting behind another is reworded too");
+    assert_eq!(t.showing(), Some("另一条提示"), "the one on screen is not touched");
+    let _ = run(&ctx, &mut t, 32.5);
+    let _ = run(&ctx, &mut t, 32.5 + LIFE_NOTE + 1.0);
+    let _ = run(&ctx, &mut t, 32.5 + LIFE_NOTE + 2.0);
+    assert_eq!((t.showing(), t.showing_keys()), (Some("新版可以更新"), keys("下载更新")), "it comes back with its new words");
+    let other = t.say_staying("另一条留着的提示", Tone::Note, 40.0, Vec::new());
+    assert_ne!(other, id);
+    assert!(!t.reword(id, "gone", Vec::new()), "a toast no longer here: nothing to reword");
+    assert!(!t.reword(other + 100, "never", Vec::new()), "an id never given: nothing to reword");
+    assert_eq!((t.showing(), t.waiting()), (Some("另一条留着的提示"), 0), "and nothing changes");
+}
+
+#[test]
 fn a_scrolling_full_window_column_keeps_its_right_edge_clear_of_the_bar() {
     use zikaron_ui::egui;
     let ctx = egui::Context::default();

@@ -27,7 +27,29 @@ struct Inner {
     split: Mutex<BTreeMap<String, usize>>,
     heard: Mutex<BTreeMap<String, String>>,
     asks: Mutex<Option<u64>>,
+    log_indexes: Mutex<Option<LogIndexes>>,
+    indexed: Mutex<BTreeMap<(u64, String, u64), Indexed>>,
+    indexed_out: std::sync::Condvar,
+    index_missed: Mutex<Vec<crate::scan::IndexMiss>>,
+    lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
+    borrowing: Mutex<Vec<u64>>,
     behind: bool,
+}
+
+pub type OpenNode = Arc<dyn Fn(&str) -> Option<Box<dyn crate::rpc::Endpoint + Send>> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct LogIndexes {
+    pub nodes: Vec<(u64, String)>,
+    pub seeded: Vec<(u64, String)>,
+    pub open: OpenNode,
+}
+
+#[derive(Clone)]
+enum Indexed {
+    Asking,
+    Read(Arc<crate::scan::FromIndex>),
+    Unread,
 }
 
 #[derive(Default)]
@@ -286,6 +308,132 @@ pub fn within<R>(action: Option<Action>, work: impl FnOnce() -> R) -> R {
     let before = NOW.with(|n| std::mem::replace(&mut *n.borrow_mut(), action));
     let _back = Opened { before };
     work()
+}
+
+pub fn read_logs_at(x: LogIndexes) {
+    if let Some(a) = current() {
+        *a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
+    }
+}
+
+pub fn reads_logs_set() -> bool {
+    current().is_some_and(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+}
+
+pub fn log_indexes_of(chain: u64, table: &str) -> Vec<String> {
+    let Some(a) = current() else { return Vec::new() };
+    let held = a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner());
+    let preset = crate::deploy::preset_in(chain, table);
+    held.as_ref()
+        .map(|x| x.nodes.iter().filter(|(c, u)| *c == chain && (preset || !x.seeded.iter().any(|(sc, su)| sc == c && su == u))).map(|(_, u)| u.clone()).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn log_index_opener() -> Option<OpenNode> {
+    current().and_then(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|x| x.open.clone()))
+}
+
+pub fn log_index_serves(chain: u64, table: &str) -> bool {
+    !log_indexes_of(chain, table).is_empty() && index_misses(chain).is_empty()
+}
+
+pub(crate) fn index_missed(m: crate::scan::IndexMiss) {
+    if let Some(a) = current() {
+        let mut held = a.0.index_missed.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.contains(&m) {
+            held.push(m);
+        }
+    }
+}
+
+pub fn index_misses(chain: u64) -> Vec<crate::scan::IndexMiss> {
+    current().map(|a| a.0.index_missed.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|m| m.chain == chain).cloned().collect()).unwrap_or_default()
+}
+
+pub(crate) fn lend_logs(chain: u64, filter: &str, from: u64, to: u64, logs: &[W]) {
+    let Some(a) = current() else { return };
+    if a.0.borrowing.lock().unwrap_or_else(|e| e.into_inner()).contains(&chain) {
+        return;
+    }
+    let mut lent = a.0.lent.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (chain, filter.to_string(), from);
+    if lent.get(&key).is_none_or(|(through, _)| *through < to) {
+        lent.insert(key, (to, Arc::new(logs.to_vec())));
+    }
+}
+
+pub(crate) fn lent_logs(chain: u64, filter: &str, from: u64) -> Option<(u64, Arc<Vec<W>>)> {
+    let Some(a) = current() else { return None };
+    if !a.0.borrowing.lock().unwrap_or_else(|e| e.into_inner()).contains(&chain) {
+        return None;
+    }
+    a.0.lent.lock().unwrap_or_else(|e| e.into_inner()).get(&(chain, filter.to_string(), from)).cloned()
+}
+
+#[must_use]
+pub struct Borrowing {
+    action: Option<Action>,
+    chains: Vec<u64>,
+}
+
+impl Borrowing {
+    pub fn borrows(&self) -> bool {
+        self.action.is_some() && !self.chains.is_empty()
+    }
+}
+
+impl Drop for Borrowing {
+    fn drop(&mut self) {
+        if let Some(a) = &self.action {
+            let mut held = a.0.borrowing.lock().unwrap_or_else(|e| e.into_inner());
+            for c in &self.chains {
+                if let Some(i) = held.iter().position(|x| x == c) {
+                    held.remove(i);
+                }
+            }
+        }
+    }
+}
+
+pub fn borrow_logs(chains: &[u64]) -> Borrowing {
+    let action = current();
+    if let Some(a) = &action {
+        a.0.borrowing.lock().unwrap_or_else(|e| e.into_inner()).extend(chains.iter().copied());
+    }
+    Borrowing { action, chains: chains.to_vec() }
+}
+
+pub(crate) fn indexed_once(chain: u64, filter: &str, from: u64, ask: impl FnOnce() -> Option<crate::scan::FromIndex>) -> Option<Arc<crate::scan::FromIndex>> {
+    let Some(a) = current() else { return ask().map(Arc::new) };
+    let key = (chain, filter.to_string(), from);
+    {
+        let mut held = a.0.indexed.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            match held.get(&key).cloned() {
+                Some(Indexed::Read(r)) => return Some(r),
+                Some(Indexed::Unread) => return None,
+                Some(Indexed::Asking) => held = a.0.indexed_out.wait(held).unwrap_or_else(|e| e.into_inner()),
+                None => {
+                    held.insert(key.clone(), Indexed::Asking);
+                    break;
+                }
+            }
+        }
+    }
+    struct Done<'a>(&'a Inner, (u64, String, u64), Indexed);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.indexed.lock().unwrap_or_else(|e| e.into_inner()).insert(self.1.clone(), self.2.clone());
+            self.0.indexed_out.notify_all();
+        }
+    }
+    let mut done = Done(&a.0, key, Indexed::Unread);
+    let got = ask().map(Arc::new);
+    if let Some(r) = &got {
+        done.2 = Indexed::Read(r.clone());
+    }
+    drop(done);
+    got
 }
 
 pub fn keep_in(k: Arc<dyn Keep>) {
@@ -851,6 +999,35 @@ mod tests {
             assert!(defined.contains(r), "a reader the pin names is no function: {r}");
         }
         assert!(red.is_empty(), "reads of logs by several nodes not through `cut_and_ask`: {red:?}");
+    }
+
+    #[test]
+    fn every_read_of_logs_by_a_node_asks_the_log_index_node_through_the_one_entry() {
+        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scan.rs")).expect("scan.rs");
+        let code: String = text.split("\n#[cfg(test)]").next().unwrap_or("").lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+        let mut bodies: Vec<(String, String)> = Vec::new();
+        for line in code.lines() {
+            let t = line.trim_start();
+            match ["pub(crate) fn ", "pub fn ", "fn "].iter().find_map(|p| t.strip_prefix(p)) {
+                Some(rest) => bodies.push((rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect(), String::new())),
+                None => {
+                    if let Some((_, b)) = bodies.last_mut() {
+                        b.push_str(line);
+                        b.push('\n');
+                    }
+                }
+            }
+        }
+        let body = |name: &str| bodies.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no function {name}"));
+        assert!(body("paged").contains("by_index("), "a read kept by node table asks the log index node first");
+        for name in ["judged_form", "accessions_under"] {
+            let b = body(name);
+            assert!(b.contains("index_or_asked("), "{name} asks the log index node first");
+            assert_eq!(b.matches("asked(").count(), b.matches("index_or_asked(").count(), "{name} asks a public node for logs only through the one entry");
+        }
+        let mut asking: Vec<&str> = bodies.iter().filter(|(_, b)| b.contains("\"eth_getLogs\"")).map(|(n, _)| n.as_str()).collect();
+        asking.sort_unstable();
+        assert_eq!(asking, ["asked", "index_read", "pieces", "refused_log", "whole_ask"], "logs are asked of a node in these alone");
     }
 
     #[test]

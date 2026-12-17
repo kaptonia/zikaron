@@ -68,6 +68,8 @@ mod key {
     pub const STANDING: &str = "standing";
     pub const REGISTRY: &str = "registry";
     pub const NODES: &str = "nodes";
+    pub const LOG_INDEXES: &str = "logIndexes";
+    pub const LOG_INDEXES_IDLE: &str = "logIndexesIdle";
     pub const QUEUED: &str = "queued";
     pub const BASE: &str = "base";
     pub const LEFT: &str = "left";
@@ -96,6 +98,7 @@ mod key {
     pub const NOW: &str = "now";
     pub const SAID: &str = "said";
     pub const FAILED: &str = "failed";
+    pub const DATA: &str = "data";
     pub const REJECTED: &str = "rejected";
     pub const FROM: &str = "from";
     pub const LEVEL: &str = "level";
@@ -132,6 +135,51 @@ fn role_of(word: &str) -> Option<Role> {
 
 fn whole(path: &str) -> String {
     std::path::absolute(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string())
+}
+
+fn secret_of(args: &[(String, String)], f: &'static str) -> Result<crate::secret::Secret, Misuse> {
+    let path = args_one(args, f).ok_or((f, Reason::Args, Said::Missing))?;
+    zikaron_cli::secretfile::read(std::path::Path::new(path)).map(|s| crate::secret::Secret::of(s.expose())).map_err(|why| {
+        let (reason, said) = why.reason();
+        (f, reason, said)
+    })
+}
+
+fn network_named(name: &str) -> Result<String, Misuse> {
+    match action_of("network-choose", &[("name".to_string(), name.to_string())])? {
+        Action::ChooseNetwork { name } => Ok(name),
+        _ => Err(("name", Reason::Args, Said::NetworkWord)),
+    }
+}
+
+pub enum Words {
+    Given(crate::secret::Secret),
+    Out(String),
+}
+
+pub struct Build {
+    pub words: Option<Words>,
+    pub label: String,
+    pub network: String,
+    pub statement: String,
+}
+
+pub fn build_of(args: &[(String, String)]) -> Result<Build, Misuse> {
+    let one = |f: &'static str| args_one(args, f);
+    let words = match (one("mnemonic-out"), one("mnemonic-file")) {
+        (Some(out), None) => {
+            let out = whole(out);
+            if std::fs::symlink_metadata(&out).is_ok() {
+                return Err(("mnemonic-out", Reason::Args, Said::SecretExists));
+            }
+            Some(Words::Out(out))
+        }
+        (None, Some(_)) => Some(Words::Given(secret_of(args, "mnemonic-file")?)),
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err(("mnemonic-file", Reason::Args, Said::OneOf)),
+    };
+    let network = network_named(one("name").unwrap_or(crate::deploy::DEFAULT))?;
+    Ok(Build { words, label: one("label").unwrap_or_default().to_string(), network, statement: one("statement").unwrap_or_default().to_string() })
 }
 
 pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse> {
@@ -271,6 +319,28 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
         }
         "chain-remove" => Action::RemoveChain { chain: need("chain")?.to_string() },
         "chain-move" => Action::MoveChain { chain: need("chain")?.to_string() },
+        "chain-bridge" => Action::Bridge {
+            from: None,
+            to: match one("to-chain") {
+                Some(_) => Some(count("to-chain")?),
+                None => None,
+            },
+            amount: need("amount")?.to_string(),
+            estimate: match one("estimate") {
+                Some(_) => on_off("estimate")?,
+                None => false,
+            },
+        },
+        "chain-bridge-list" => Action::ReadBridges {
+            scan: match one("scan") {
+                Some(_) => on_off("scan")?,
+                None => false,
+            },
+            find: match one("tx") {
+                Some(_) => Some((count("chain")?, hex32("tx", Said::Not32)?)),
+                None => None,
+            },
+        },
         "rest-add" => Action::AddRest {
             chain: need("chain")?.to_string(),
             base: need("base")?.to_string(),
@@ -280,6 +350,8 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
             },
         },
         "rest-remove" => Action::RemoveRest { chain: need("chain")?.to_string(), base: need("base")?.to_string() },
+        "log-index-add" => Action::AddLogIndex { chain: need("chain")?.to_string(), url: need("url")?.to_string() },
+        "log-index-remove" => Action::RemoveLogIndex { chain: need("chain")?.to_string(), url: need("url")?.to_string() },
         "rest-mode" => Action::SetRestMode { on: on_off("state")? },
         "log-asks" => Action::SetLogAsks { n: count("asks")? },
         "face-consent" => Action::FaceConsent { identity: need("identity")?.trim().to_string(), role: need("role")?.trim().to_string(), pin: crate::secret::Secret::default() },
@@ -376,6 +448,9 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
             if zikaron_glue::doorverbs::is_address(&kit) && !then_to.trim().is_empty() {
                 return Err(("originals-to", Reason::Args, Said::AddressNoOriginals));
             }
+            if zikaron_glue::recordcheck::loose_at(&kit) && !then_to.trim().is_empty() {
+                return Err(("originals-to", Reason::Args, Said::LooseNoOriginals));
+            }
             Action::VerifyWork { path: kit, work: one("work").unwrap_or_default().to_string(), file: one("file").unwrap_or_default().to_string(), then_to }
         }
         "migrate" => match one("estimate") {
@@ -452,7 +527,7 @@ fn chain_cells(args: &[(String, String)]) -> Result<Vec<String>, Misuse> {
             let typed = one("chain").unwrap_or_default().trim().to_string();
             let mut c = vec![String::new(); crate::chainpages::CONTRACTS];
             c[crate::chainpages::CHAIN] = typed.clone();
-            c.extend(crate::own::Contract::ALL.iter().map(|k| crate::own::prefilled(*k, typed.parse().ok())));
+            c.extend(crate::own::Contract::ALL.iter().map(|k| crate::own::prefilled(*k, &typed)));
             c
         }
     };
@@ -546,8 +621,12 @@ pub fn writes_home(verb: &str) -> bool {
             | "tail-check"
             | "chain-add"
             | "chain-remove"
+            | "chain-bridge"
+            | "chain-bridge-list"
             | "rest-add"
             | "rest-remove"
+            | "log-index-add"
+            | "log-index-remove"
             | "rest-mode"
             | "log-asks"
             | "publish-set"
@@ -582,6 +661,10 @@ fn cli_state(s: &zikaron_os::cli_path::State) -> &'static str {
 
 fn obj(members: Vec<(&str, Value)>) -> Value {
     Value::Obj(members.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn canon(v: &Value) -> Reply {
+    Reply::Done { answer: String::from_utf8_lossy(&zikaron::json::canon_bytes(v)).into_owned() }
 }
 
 fn done(members: Vec<(&str, Value)>) -> Reply {
@@ -626,7 +709,46 @@ pub fn status(locked: bool, wrong: u64, listed: Option<Value>) -> Reply {
     done(m)
 }
 
+pub const AWAITS_TAIL: &str = "awaitsTailCheck";
+
+pub const ROOTED: &str = "rooted";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BuildLeft {
+    Rooted,
+    TailUnchecked,
+    NewerElsewhere,
+}
+
+pub fn build_left(unfetched: Option<&crate::restorex::State>) -> BuildLeft {
+    match unfetched {
+        None => BuildLeft::Rooted,
+        Some(crate::restorex::State::Unfetched) => BuildLeft::TailUnchecked,
+        Some(crate::restorex::State::NewerElsewhere { .. }) => BuildLeft::NewerElsewhere,
+    }
+}
+
+pub fn built(shell: &Shell, id: &str, seats: &[(Role, crate::key::Address)], network: &str, entry: Option<&str>, left: BuildLeft, data: &std::path::Path) -> Reply {
+    let mut m = made_members(shell, zikaron_cli::verbs_own::BUILD, id, seats, false);
+    m.push((key::NETWORK, word(network)));
+    if let Some(e) = entry {
+        m.push((key::ENTRY_ID, word(e)));
+    }
+    let state = match left {
+        BuildLeft::Rooted => ROOTED,
+        BuildLeft::TailUnchecked => AWAITS_TAIL,
+        BuildLeft::NewerElsewhere => TAIL_NEWER,
+    };
+    m.push((key::STATE, word(state)));
+    m.push((key::DATA, word(&data.display().to_string())));
+    done(m)
+}
+
 fn made(shell: &Shell, verb: &str, id: &str, seats: &[(Role, crate::key::Address)], restored: bool) -> Reply {
+    done(made_members(shell, verb, id, seats, restored))
+}
+
+fn made_members(shell: &Shell, verb: &str, id: &str, seats: &[(Role, crate::key::Address)], restored: bool) -> Vec<(&'static str, Value)> {
     let role = shell.settings.role;
     let row = shell.identities.as_ref().and_then(|r| r.find(id));
     let address = seats.iter().find(|(s, _)| *s == role).or(seats.first()).map(|(_, a)| a.hex()).unwrap_or_default();
@@ -645,7 +767,7 @@ fn made(shell: &Shell, verb: &str, id: &str, seats: &[(Role, crate::key::Address
         m.push((key::SOURCE, word(source)));
         m.push((key::RESTORED, Value::Bool(restored)));
     }
-    done(m)
+    m
 }
 
 pub fn reply(shell: &Shell, verb: Option<&str>, args: &[(String, String)], got: &Applied) -> Option<Reply> {
@@ -698,6 +820,8 @@ pub fn reply(shell: &Shell, verb: Option<&str>, args: &[(String, String)], got: 
         Applied::RestAdded { base } => done(vec![(key::CHAIN, chain_given(args)), (key::BASE, word(base)), (key::ADDED, Value::Bool(true))]),
         Applied::RestKeyed { base } => done(vec![(key::CHAIN, chain_given(args)), (key::BASE, word(base)), (key::ADDED, Value::Bool(false))]),
         Applied::RestRemoved { left } => done(vec![(key::CHAIN, chain_given(args)), (key::BASE, word(args_one(args, "base").unwrap_or_default())), (key::LEFT, Value::Int(*left as u64))]),
+        Applied::LogIndexAdded { url, added } => done(vec![(key::CHAIN, chain_given(args)), (key::URL, word(&zikaron_net::sayable(url))), (key::ADDED, Value::Bool(*added))]),
+        Applied::LogIndexRemoved { left } => done(vec![(key::CHAIN, chain_given(args)), (key::LEFT, Value::Int(*left as u64))]),
         Applied::RestMode(on) => done(vec![(key::STATE, word(if *on { ON } else { OFF }))]),
         Applied::LogAsks(n) => done(vec![(key::ASKS, Value::Int(*n))]),
         Applied::Consented { text } => done(vec![(key::CONSENT, word(text))]),
@@ -823,6 +947,8 @@ fn chains(settings: &crate::settings::Settings) -> Value {
                     (key::STANDING, word(c.standing.word())),
                     (key::REGISTRY, word(&zikaron::hexfmt::encode(&c.registry))),
                     (key::NODES, Value::Int(c.nodes.len() as u64)),
+                    (key::LOG_INDEXES, Value::Arr(c.log_indexes.iter().map(|u| word(&zikaron_net::sayable(u))).collect())),
+                    (key::LOG_INDEXES_IDLE, Value::Arr(c.log_indexes.iter().filter(|u| !crate::chainx::log_index_in_use(c, u)).map(|u| word(&zikaron_net::sayable(u))).collect())),
                 ])
             })
             .collect(),
@@ -922,6 +1048,15 @@ pub fn landed(got: &Result<Done, Fault>) -> Option<Reply> {
             })
         }
         Ok(Done::Submitted { .. } | Done::Anchored { .. }) => crate::door::sent_reply(got),
+        Ok(Done::BridgeTried(trial)) => Some(done(trial.face())),
+        Ok(Done::Bridged(sent)) => Some(canon(&sent.face())),
+        Ok(Done::Bridges { shown, found, scanned }) => {
+            let (answer, unread) = crate::bridge::listed(shown, found.as_deref(), scanned);
+            Some(match canon(&answer) {
+                Reply::Done { answer } if unread => Reply::Unchecked { answer, unread: 1 },
+                other => other,
+            })
+        }
         Ok(Done::Held { held, rejected }) => Some(held_rows(held, rejected)),
         Ok(Done::Reviewed { cards: c, now }) => Some(cards(c, *now)),
         Ok(Done::Others(r)) => Some(others(r)),
@@ -1082,8 +1217,12 @@ mod tests {
             ("chain-add", a(&[("preset", "op-mainnet")])),
             ("chain-remove", a(&[("chain", "10")])),
             ("chain-move", a(&[("chain", "10")])),
+            ("chain-bridge", a(&[("amount", "0.1")])),
+            ("chain-bridge-list", a(&[])),
             ("rest-add", a(&[("chain", "10"), ("base", "https://api.example.org/v2/api"), ("rest-key-file", &pass)])),
             ("rest-remove", a(&[("chain", "10"), ("base", "https://api.example.org/v2/api")])),
+            ("log-index-add", a(&[("chain", "10"), ("url", "https://logs.example.org/optimism")])),
+            ("log-index-remove", a(&[("chain", "10"), ("url", "https://logs.example.org/optimism")])),
             ("rest-mode", a(&[("state", "on")])),
             ("log-asks", a(&[("asks", "3")])),
             ("face-consent", a(&[("identity", "0xabababababababababababababababababababab"), ("role", "reviewer")])),
@@ -1206,8 +1345,17 @@ mod tests {
         assert_eq!((nodes.as_str(), rest.as_str()), ("http://a http://b", "https://r"), "this chain's own prefix, or none");
         assert_eq!(bad("chain-add", &[("chain", "42"), ("endpoint", "43=http://a")]), Some(("endpoint", Reason::Args, Said::EndpointOtherChain)));
         assert_eq!(bad("chain-test", &[("preset", "arbitrum-one")]), Some(("preset", Reason::Args, Said::PresetWord)), "a legacy row is no preset");
+        for test in ["sepolia", "op-sepolia"] {
+            assert_eq!(bad("chain-add", &[("preset", test)]), Some(("preset", Reason::Args, Said::PresetWord)), "{test}: a test row is no preset");
+        }
+        assert!(matches!(action_of("chain-bridge", &a(&[("amount", "0.1"), ("to-chain", "11155420"), ("estimate", "on")])), Ok(Action::Bridge { from: None, to: Some(11_155_420), estimate: true, ref amount }) if amount == "0.1"));
+        assert_eq!(bad("chain-bridge", &[]), Some(("amount", Reason::Args, Said::Missing)));
+        assert_eq!(bad("chain-bridge", &[("amount", "1"), ("estimate", "maybe")]), Some(("estimate", Reason::Args, Said::OnOff)));
+        assert_eq!(bad("chain-bridge-list", &[("tx", &*format!("0x{}", "ab".repeat(32)))]), Some(("chain", Reason::Args, Said::Missing)), "a hash is found on a named chain");
+        assert_eq!(bad("chain-bridge-list", &[("chain", "1"), ("tx", "0xab")]), Some(("tx", Reason::Args, Said::Not32)));
+        assert!(matches!(action_of("chain-bridge-list", &a(&[("scan", "on")])), Ok(Action::ReadBridges { scan: true, find: None })));
         let (_, _, _, registry, _) = cells(&[("chain", "424242")]);
-        assert_eq!(registry, crate::own::prefilled(crate::own::Contract::Registry, None), "a chain off the table takes the addresses prefilled");
+        assert_eq!(registry, crate::own::prefilled(crate::own::Contract::Registry, ""), "a chain off the table takes the addresses prefilled");
         assert_eq!(bad("rest-mode", &[("state", "yes")]), Some(("state", Reason::Args, Said::OnOff)));
         assert_eq!(bad("log-asks", &[("asks", "-1")]), Some(("asks", Reason::Args, Said::NotInt)));
         assert_eq!(bad("face-consent", &[("role", "reviewer")]), Some(("identity", Reason::Args, Said::Missing)));

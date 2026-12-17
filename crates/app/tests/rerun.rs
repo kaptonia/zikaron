@@ -178,7 +178,8 @@ fn a_rerun_asks_about_what_was_sent_before_signing_anything_new() {
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let r = anchor(&h, &n);
-    assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
+    assert_eq!((r.code, r.text("reason"), r.text("token")), (1, "E_SEND_REFUSED".to_string(), "BROADCAST_REFUSED".to_string()), "victim: one whose every node refused the transaction itself, told it is unknown and to run again: {}", r.err);
+    assert!(r.text("detail").contains("insufficient funds"), "each node's own words: {}", r.text("detail"));
     let first = hex(&n.raws.lock().unwrap()[0]);
     assert_eq!(r.text("tx"), first, "the broadcast's trouble carries the hash");
     assert_eq!(read_record(&h).expect("the record").len(), 1, "landed");
@@ -223,7 +224,7 @@ fn a_void_then_a_send_refused_again_answers_with_the_new_hash() {
     n.set(Scene { refuse: true, latest: 1, pending: 1, ..Scene::default() });
     let r = anchor(&h, &n);
     let second = hex(&n.raws.lock().unwrap()[1]);
-    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), second), "{}", r.err);
+    assert_eq!((r.code, r.text("reason"), r.text("tx")), (1, "E_SEND_REFUSED".to_string(), second), "{}", r.err);
     assert_eq!(read_record(&h).expect("the record").len(), 1);
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -302,7 +303,7 @@ fn a_machine_folder_that_does_not_read_signs_nothing() {
     std::fs::create_dir_all(ptr.parent().expect("a parent")).expect("the pointer's folder");
     std::fs::write(&ptr, "../not a path inside\n").expect("a pointer that does not read");
     let r = anchor(&h, &n);
-    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{}", r.err);
+    assert_eq!((r.code, r.text("reason"), r.text("token"), r.text("tx")), (1, "E_NO_MACHINE".to_string(), "POINTER_SHAPE".to_string(), String::new()), "{}", r.err);
     assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -416,7 +417,7 @@ fn no_home_sends_nothing() {
             c.env(zikaron_os::HOME_VAR, "");
         })),
     ] {
-        assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{form}: {}", r.err);
+        assert_eq!((r.code, r.text("reason"), r.text("token"), r.text("tx")), (1, "E_NO_MACHINE".to_string(), "NO_HOME".to_string(), String::new()), "{form}: {}", r.err);
     }
     assert_eq!(n.broadcasts(), 0, "nothing broadcast");
 }
@@ -455,7 +456,7 @@ fn a_data_folder_named_holds_what_is_sent_and_the_home_is_left_alone() {
     let r = anchor_where(&n, |c| {
         c.env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, &d);
     });
-    assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
+    assert_eq!((r.code, r.text("reason")), (1, "E_SEND_REFUSED".to_string()), "{}", r.err);
     assert_eq!(n.broadcasts(), 1, "sent");
     assert_eq!(record_in(&d).expect("the record in the named folder").len(), 1, "landed in the named folder, made where it was not");
     assert_eq!(entries(&h), Vec::<PathBuf>::new(), "the system's place for this home: not a byte");
@@ -491,7 +492,7 @@ fn a_data_folder_named_as_a_file_is_refused_where_it_is_read() {
     let r = anchor_where(&n, |c| {
         c.env(zikaron_os::HOME_VAR, &h).env(zikaron_os::DATA_VAR, &f);
     });
-    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_UNREACHABLE".to_string(), String::new()), "{}", r.err);
+    assert_eq!((r.code, r.text("reason"), r.text("token"), r.text("tx")), (1, "E_NO_MACHINE".to_string(), "POINTER_UNREAD".to_string(), String::new()), "{}", r.err);
     assert_eq!(n.broadcasts(), 0, "nothing signed or sent");
     assert_eq!(std::fs::read(&f).expect("the file"), b"not a folder", "the file left as it was");
     assert_eq!(entries(&h), Vec::<PathBuf>::new(), "not the system's place instead");
@@ -531,7 +532,7 @@ fn no_home_with_a_data_folder_named_sends_and_keeps_its_record_there() {
     let r = anchor_where(&n, |c| {
         c.env_remove(zikaron_os::HOME_VAR).env(zikaron_os::DATA_VAR, &d);
     });
-    assert_eq!((r.code, r.text("reason")), (4, "E_UNREACHABLE".to_string()), "{}", r.err);
+    assert_eq!((r.code, r.text("reason")), (1, "E_SEND_REFUSED".to_string()), "{}", r.err);
     assert_eq!(n.broadcasts(), 1, "sent: the home is not asked");
     assert_eq!(record_in(&d).expect("the record").len(), 1, "kept in the named folder");
     let _ = std::fs::remove_dir_all(&d);
@@ -551,5 +552,28 @@ fn a_node_of_another_chain_is_refused_before_anything_is_signed() {
     n.set(Scene { serves: Some(31337), ..Scene::default() });
     let r = anchor(&h, &n);
     assert_eq!((r.code, r.text("reason"), n.broadcasts()), (4, "E_TX_NOT_YET".to_string(), 1), "{}", r.err);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn every_node_refusing_the_transaction_itself_is_a_named_refusal_and_one_that_takes_it_sends_it() {
+    let h = home("two-refuse");
+    let (a, b) = (node(), node());
+    a.set(Scene { refuse: true, ..Scene::default() });
+    b.set(Scene { refuse: true, ..Scene::default() });
+    let two = |h: &Path| {
+        let mut c = Command::new(BIN);
+        c.args(["anchor", "--endpoint", &format!("31337={}", a.url), "--endpoint", &format!("31337={}", b.url), "--key", KEY, "--form", "registry", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--hash", &zikaron::hexfmt::encode(&HASH), "--wait-secs", "0"]);
+        c.env(zikaron_os::HOME_VAR, h);
+        let o = c.output().expect("zikaron runs");
+        Ran { code: o.status.code().unwrap_or(-1), out: zikaron::json::parse(&o.stdout).unwrap_or(zikaron::json::Value::Null), err: String::from_utf8_lossy(&o.stderr).to_string() }
+    };
+    let r = two(&h);
+    assert_eq!((r.code, r.text("reason"), r.text("token")), (1, "E_SEND_REFUSED".to_string(), "BROADCAST_REFUSED".to_string()), "victim: one whose every node refused the transaction itself, told it is unknown: {}", r.err);
+    assert_eq!(r.text("detail").matches("insufficient funds").count(), 2, "each node's own words: {}", r.text("detail"));
+    assert!(!r.text("tx").is_empty() && read_record(&h).expect("the record").len() == 1, "the transaction named and its record kept");
+    b.set(Scene::default());
+    let r = two(&h);
+    assert_ne!(r.text("reason"), "E_SEND_REFUSED", "one node took it: not a refusal: {}", r.err);
     let _ = std::fs::remove_dir_all(&h);
 }

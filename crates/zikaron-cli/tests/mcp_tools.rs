@@ -100,12 +100,12 @@ fn every_verb_is_a_tool_but_the_three_kinds_and_a_local_verb_goes_by_the_credent
         assert!(groups <= 1 || schema.member("allOf").is_some(), "{:?}: one group or all of them", t.member("name"));
     }
     let withheld: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| !names.contains(v)).collect();
-    let mut by_kind: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| zikaron_cli::verbs_own::at_desk(v) || *v == "mcp" || *v == "keygen").collect();
+    let mut by_kind: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| zikaron_cli::verbs_own::at_desk(v) || *v == "mcp" || *v == "keygen" || *v == zikaron_cli::verbs_own::BUILD).collect();
     by_kind.sort();
     let mut left_out = withheld.clone();
     left_out.sort();
-    assert_eq!(left_out, by_kind, "the verbs left out are the credential's own at-the-desktop ones, the server and keygen");
-    assert_eq!(T.withheld, ["keygen"]);
+    assert_eq!(left_out, by_kind, "the verbs left out are the credential's own at-the-desktop ones, the server, keygen and the build");
+    assert_eq!(T.withheld, ["keygen", zikaron_cli::verbs_own::BUILD]);
     names.sort();
     names.dedup();
     assert_eq!(names.len() + withheld.len(), verbs::VERBS.len());
@@ -147,4 +147,23 @@ fn every_verb_is_a_tool_but_the_three_kinds_and_a_local_verb_goes_by_the_credent
     assert!(matches!(zikaron_cli::mcp::argv_of(&T, "mirror-export", &relative, true), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text())), "the folder whole only");
     let secret = vec![("home".to_string(), Value::Str(home.display().to_string())), ("chain".to_string(), Value::Str("10".into())), ("base".to_string(), Value::Str("https://x".into())), ("rest-key-file".to_string(), Value::Str("rel".into()))];
     assert!(matches!(zikaron_cli::mcp::argv_of(&T, "rest-add", &secret, true), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text())), "a secret file whole only");
+}
+
+#[test]
+fn the_key_road_takes_the_signing_writes_and_the_reads_a_ledger_and_nodes_answer() {
+    use zikaron_cli::mcp::{key_road, KeyRoad};
+    let on_key_road = |t: &zikaron_cli::mcp::Table, v: &str| key_road(t, v).is_some();
+    let on: Vec<&str> = T.door_reads.iter().copied().filter(|v| key_road(&T, v) == Some(KeyRoad::ReadsAPlainFolder)).collect();
+    assert_eq!(on, ["face-table", "face-joined", "vault-backup-peek"], "the reads a plain ledger folder and the road's nodes answer");
+    for v in T.door_reads.iter().filter(|v| !on.contains(v)) {
+        let needs_machine = verbs::required(v, false).iter().any(|n| n.flags().iter().all(|f| *f == "data" || *f == "home"));
+        assert!(needs_machine, "{v} stays off the road only for the machine's data it needs");
+    }
+    for v in verbs::VERBS.iter().filter(|v| !T.door_reads.contains(v)) {
+        let signs = row(v, false).iter().filter(|f| verbs::WRITE.contains(f)).count() == verbs::WRITE.len() || verbs::KEYED_TOO.contains(v);
+        assert_eq!(on_key_road(&T, v), signs, "{v}: a write is on the road exactly when it signs entries");
+    }
+    for v in ["kit-export", "grant-package", "clean", "migrate", "kit-verify"] {
+        assert!(!on_key_road(&T, v), "{v} keeps its road");
+    }
 }

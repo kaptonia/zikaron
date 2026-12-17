@@ -624,7 +624,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     let (_, fees) = zikaron_send::one::estimate(&mine, &from, &call)?;
                     let limit = fees.gas_limit;
                     let pass = crate::exitgate::pass(&ask)?;
-                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &call, &secret, fees, wait)?;
+                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &call, &secret, fees, wait)?;
                     let read = read_after(eps, basis, &books, root, before, fund, old, &kept, None);
                     let (left, settled, left_unread) = match &read {
                         Ok((_, l, s, u)) => (l.clone(), s.clone(), u.clone()),
@@ -686,7 +686,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         }
                     };
                     let pass = crate::exitgate::pass(&ask)?;
-                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &call, &secret, fees, wait).map_err(its)?;
+                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &call, &secret, fees, wait).map_err(its)?;
                     let reverted = reverted_of(chain, "sweep", &fell, fees.gas_limit);
                     let mut settled = Vec::new();
                     if fell.status == 1 {
@@ -814,13 +814,13 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                             let lack = need.saturating_add(need / 4).saturating_sub(have);
                             let fund = zikaron_send::one::Call::transfer(chain, root.0, lack);
                             let (_, ff) = zikaron_send::one::estimate(&mine, &office.0, &fund)?;
-                            let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &fund, &current, ff, wait)?;
+                            let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &fund, &current, ff, wait)?;
                             if fell.status != 1 {
                                 return Err(failed_in_block(&fell, ff.gas_limit));
                             }
                             said.push(fell_said(&fell));
                         }
-                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &declare, &root_key, fees, wait)?;
+                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &declare, &root_key, fees, wait)?;
                         if fell.status != 1 {
                             return Err(failed_in_block(&fell, fees.gas_limit));
                         }
@@ -829,7 +829,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     if plan != crate::rotatex::Enrol::Held {
                         let accede = zikaron_send::one::Call::book(chain, at, B::Accede, &root.0);
                         let (_, fees) = zikaron_send::one::estimate(&mine, &office.0, &accede)?;
-                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &urls, &accede, &current, fees, wait)?;
+                        let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &accede, &current, fees, wait)?;
                         if fell.status != 1 {
                             return Err(failed_in_block(&fell, fees.gas_limit));
                         }

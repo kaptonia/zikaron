@@ -216,7 +216,7 @@ fn every_scroll_area_goes_in_through_the_librarys_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 3, "the scan reaches the app's three scroll areas");
+    assert_eq!(seen, 4, "the scan reaches the app's four scroll areas");
 }
 
 #[test]
@@ -381,10 +381,27 @@ fn the_known_table_is_closed_and_each_member_has_a_sentence() {
     use app::fault::{translate, Known};
     let mut said: Vec<&str> = Vec::new();
     for k in Known::ALL {
-        let s = translate(k);
-        assert!(!s.is_empty(), "{} 没有人话", k.as_str());
-        assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
-        said.push(s);
+        let (zh, en) = translate(k);
+        for s in [zh, en] {
+            assert!(!s.is_empty(), "{} 没有人话", k.as_str());
+            assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
+            said.push(s);
+        }
+    }
+}
+
+#[test]
+fn an_english_fault_says_no_chinese_in_its_details() {
+    use app::fault::{Fault, Known};
+    let cjk = |s: &str| s.chars().any(|c| ('\u{3000}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c));
+    for k in Known::ALL {
+        let (zh, en) = app::fault::translate(k);
+        assert!(!cjk(en), "{}: the English sentence holds Chinese: {en}", k.as_str());
+        assert!(cjk(zh), "{}: the Chinese sentence: {zh}", k.as_str());
+    }
+    for k in Known::ALL {
+        let s = app::lang::both_of(|| Fault::known(k, String::new()).evidence()).en;
+        assert!(!cjk(&s), "{}: an English window's details hold Chinese; victim: one who reads no Chinese: {s}", k.as_str());
     }
 }
 
@@ -458,7 +475,8 @@ fn there_is_no_system_keychain_interface_anywhere() {
         assert!(!hits(zh) && !hits(en), "话册 {k:?} 的人话还说钥匙串");
     }
     for k in app::fault::Known::ALL {
-        assert!(!hits(app::fault::translate(k)), "拒因 {} 的人话还说钥匙串", k.as_str());
+        let (zh, en) = app::fault::translate(k);
+        assert!(!hits(zh) && !hits(en), "拒因 {} 的人话还说钥匙串", k.as_str());
     }
     let platform = code_only(&read_src_file("platform.rs").expect("平台接口那一处"));
     assert_eq!(platform.matches("pub fn ask_path(").count(), 1, "选档框只此一处");
@@ -3641,7 +3659,7 @@ fn every_exit_effect_takes_the_gates_pass() {
 
 #[test]
 fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
-    let wiring = ["chainx.rs", "sendx.rs", "exitgate.rs", "queue.rs", "auditx.rs", "action.rs", "sign.rs", "task.rs", "fault.rs", "lib.rs"];
+    let wiring = ["chainx.rs", "sendx.rs", "exitgate.rs", "queue.rs", "auditx.rs", "action.rs", "sign.rs", "task.rs", "fault.rs", "lib.rs", "bridge.rs"];
     for (name, text) in shipped() {
         let code = code_only(&text);
         if code.contains("zikaron_send::") {
@@ -4606,6 +4624,8 @@ mod gaps_r20b2;
 mod a8_gates;
 #[path = "checks_more/a8_send.rs"]
 mod a8_send;
+#[path = "checks_more/bridge.rs"]
+mod bridge;
 #[path = "checks_more/venue.rs"]
 mod venue;
 #[path = "checks_more/a8_skeleton.rs"]
@@ -4682,6 +4702,10 @@ mod r34b4;
 mod r34b7;
 #[path = "checks_more/r34n10.rs"]
 mod r34n10;
+#[path = "checks_more/update_turn.rs"]
+mod update_turn;
+#[path = "checks_more/lang_turn.rs"]
+mod lang_turn;
 
 #[test]
 fn a_broken_way_is_said_in_the_desktops_words_with_machine_evidence() {

@@ -73,7 +73,7 @@ pub fn source() -> Source {
         repo: crate::own::UPDATE_REPO.to_string(),
         root: crate::own::UPDATE_PUBLISHER.to_string(),
         chain: row.map(|d| d.chain_id).unwrap_or(0),
-        registry: row.map(|d| d.registry.to_string()).unwrap_or_default(),
+        registry: crate::own::UPDATE_REGISTRY.to_string(),
         nodes: row.map(|d| d.nodes.iter().map(|n| n.to_string()).collect()).unwrap_or_default(),
     }
 }
@@ -89,7 +89,16 @@ pub fn tag_version(tag: &str) -> Option<Version> {
     version_of(tag.strip_prefix('v')?)
 }
 
+static HERE: std::sync::Mutex<Option<Version>> = std::sync::Mutex::new(None);
+
+pub fn set_here(v: Option<Version>) {
+    *HERE.lock().unwrap_or_else(|e| e.into_inner()) = v;
+}
+
 pub fn here() -> Version {
+    if let Some(v) = *HERE.lock().unwrap_or_else(|e| e.into_inner()) {
+        return v;
+    }
     version_of(crate::about::VERSION).unwrap_or((0, 0, 0))
 }
 
@@ -557,7 +566,6 @@ pub fn on_chain(src: &Source, kit: &[u8], name: &str, digest: &str) -> Chain {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Phase {
     Unknown,
-    Checking,
     Current,
     Unreached,
     NoPackage(Version),
@@ -602,10 +610,15 @@ impl State {
         if !self.auto || !check_on || !unlocked || busy || !self.restored {
             return false;
         }
-        if matches!(self.phase, Phase::Checking | Phase::Fetching(_)) {
+        if matches!(self.phase, Phase::Fetching(_)) {
             return false;
         }
         !self.checked_run || self.checked_at.is_none_or(|at| now >= at.saturating_add(EVERY))
+    }
+
+    pub fn fresh_stop(&mut self) -> Arc<AtomicBool> {
+        self.stop = Arc::new(AtomicBool::new(false));
+        self.stop.clone()
     }
 
     pub fn start(&mut self, window: bool) {

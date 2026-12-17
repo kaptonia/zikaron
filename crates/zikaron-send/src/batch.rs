@@ -273,6 +273,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], sites: zikar
         return Err(Trouble::new(Code::OnChain, Why::OnChain { names, agreed, tx: zikaron::hexfmt::encode(&earliest.tx), block: earliest.block }));
     }
     if !heard {
+        said.extend(node::index_said(chain));
         return Err(match (first, over.is_empty()) {
             (_, false) => Trouble::new(Code::ScanRefused, Why::Scan { unanswered: said, refused: over }),
             (Some(t), true) => t.retold(Why::Each(said)),
@@ -394,6 +395,9 @@ pub fn before_of(b: &Batch, pile: &[Vec<u8>], queue: &Queue, key: Option<&str>, 
                     said.push(Why::Text(format!("{} {}", u.said(), not.evidence())));
                 }
             }
+        }
+        if !heard {
+            said.extend(node::index_said(lane.chain));
         }
         if !heard && !over.is_empty() {
             return Err(Trouble::new(Code::ScanRefused, Why::Scan { unanswered: said, refused: over }));

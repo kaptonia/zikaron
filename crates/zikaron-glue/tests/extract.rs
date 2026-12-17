@@ -261,16 +261,71 @@ fn a_kit2_name_is_restored_as_written_never_rewritten() {
 }
 
 #[test]
-fn two_originals_under_one_name_in_any_case_are_refused() {
+fn two_originals_whose_names_differ_only_in_case_clash_only_where_the_system_folds_them() {
     let _one = one_at_a_time();
     let w = scratch("clash");
     let (a, b) = (b"one".to_vec(), b"two".to_vec());
     let kit = w.0.join("k");
-    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[hex(&a), hex(&b)]), &[("Notes.txt", vec![("", a)]), ("notes.txt", vec![("", b)])]);
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[hex(&a), hex(&b)]), &[("Notes.txt", vec![("", a.clone())]), ("notes.txt", vec![("", b.clone())])]);
     let to = w.0.join("out");
     std::fs::create_dir_all(&to).expect("a folder");
-    assert!(matches!(extract::take(&kit, &to), Err(Refused::Clash(n)) if n.len() == 1));
-    assert!(tree(&to).is_empty());
+    assert!(extract::plan(&kit).is_ok_and(|p| p.take.len() == 2), "the plan does not judge names: the system they land on does");
+    match extract::take(&kit, &to) {
+        Err(Refused::Clash(names)) => {
+            assert!(folds_case(&w.0), "a clash only where the system folds");
+            assert_eq!(names, vec!["notes.txt".to_string()]);
+            assert!(tree(&to).is_empty(), "nothing landed");
+        }
+        Ok(_) => {
+            assert!(!folds_case(&w.0), "both land only where the system holds them apart");
+            assert_eq!(std::fs::read(to.join("Notes.txt")).expect("one"), a);
+            assert_eq!(std::fs::read(to.join("notes.txt")).expect("two"), b);
+        }
+        Err(other) => panic!("neither: {other:?}"),
+    }
+}
+
+#[test]
+fn two_paths_in_one_folder_differing_only_in_case_clash_only_where_the_system_folds_them() {
+    let _one = one_at_a_time();
+    let w = scratch("case-paths");
+    let files = vec![("Data/x.txt", b"x".to_vec()), ("data/x.txt", b"y".to_vec())];
+    let rows: Vec<zikaron_glue::recording::DirRow> = files.iter().map(|(n, b)| (n.to_string(), hex(b))).collect();
+    let content = zikaron::hexfmt::encode(&zikaron_glue::recording::dir_content(&rows).0);
+    let kit = w.0.join("k");
+    package(&kit, zikaron_glue::pack::Form::Folder, entries(&[content]), &[("Tree", files)]);
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    match extract::take(&kit, &to) {
+        Err(Refused::Clash(names)) => {
+            assert!(folds_case(&w.0), "a clash only where the system folds");
+            assert_eq!(names, vec!["data".to_string()]);
+            assert!(tree(&to).is_empty(), "nothing landed");
+        }
+        Ok(_) => {
+            assert!(!folds_case(&w.0), "both land only where the system holds them apart");
+            assert_eq!(std::fs::read(to.join("Tree/Data/x.txt")).expect("x"), b"x");
+            assert_eq!(std::fs::read(to.join("Tree/data/x.txt")).expect("y"), b"y");
+        }
+        Err(other) => panic!("neither: {other:?}"),
+    }
+}
+
+#[test]
+fn two_originals_of_one_name_spelt_alike_clash_on_every_system() {
+    let _one = one_at_a_time();
+    let w = scratch("clash-alike");
+    let (a, b) = (b"one".to_vec(), b"two".to_vec());
+    let kit = w.0.join("k");
+    let mut bundle = zikaron_glue::pack::Bundle { entries: entries(&[hex(&a), hex(&b)]), note: String::new(), ..Default::default() };
+    zikaron_glue::kitnames::put_original("same.txt", a, &mut bundle).expect("kit-legal");
+    let inside = zikaron_glue::kitnames::put_original("same-again.txt", b, &mut bundle).expect("kit-legal");
+    bundle.names.push((inside, "same.txt".to_string()));
+    zikaron_glue::pack::export_as(&kit, bundle, zikaron_glue::pack::Form::Folder).expect("exports");
+    let to = w.0.join("out");
+    std::fs::create_dir_all(&to).expect("a folder");
+    assert_eq!(extract::take(&kit, &to).err(), Some(Refused::Clash(vec!["same.txt".to_string()])));
+    assert!(tree(&to).is_empty(), "nothing landed");
 }
 
 #[test]
@@ -647,4 +702,9 @@ fn a_name_already_taken_in_the_package_takes_the_next_number_and_the_same_origin
     assert_eq!(got(&[("a.txt", 1), ("a (2).txt", 2), ("a.txt", 3)], &[]), [s("a.txt", false), s("a (2).txt", false), s("a (3).txt", false)], "a number already taken is passed over");
     assert_eq!(got(&[("src", 1), ("src", 2)], &[]), [s("src", false), s("src (2)", false)], "a folder takes its number after its name");
     assert_eq!(got(&[("terms", 1)], &["terms"]), [s("terms (2)", false)], "a name the package keeps for itself is taken");
+    for own in zikaron_glue::kitnames::kit_own() {
+        let (n, again) = &got(&[(own, 1)], &[])[0];
+        assert!(n != own && !again, "{own}: a name every package carries for itself is never an original's: {n}");
+    }
+    assert_eq!(got(&[("verify.md", 1), ("verify.md", 2)], &[]), [s("verify (2).md", false), s("verify (3).md", false)], "an original named as the package's own note takes the next number");
 }

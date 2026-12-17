@@ -43,11 +43,12 @@ pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
     ids
 }
 
-pub const DEPLOYMENTS: [crate::deploy::Deployment; 4] = [
+pub const DEPLOYMENTS: [crate::deploy::Deployment; 5] = [
     deploy_row("mainnet", crate::lang::Key::DeployMainnet, crate::deploy::Kind::Wizard),
     deploy_row("sepolia", crate::lang::Key::DeploySepolia, crate::deploy::Kind::TestOnly),
     deploy_row("arbitrum-one", crate::lang::Key::ChainArbitrumOne, crate::deploy::Kind::Legacy),
     deploy_row("op-mainnet", crate::lang::Key::ChainOpMainnet, crate::deploy::Kind::Preset),
+    deploy_row("op-sepolia", crate::lang::Key::ChainOpSepolia, crate::deploy::Kind::TestOnly),
 ];
 
 pub const UPDATE_PAGE: &str = "https://api.github.com";
@@ -57,6 +58,8 @@ pub const UPDATE_REPO: &str = "kaptonia/zikaron";
 pub const UPDATE_PUBLISHER: &str = "0x3be672658efa08b9820bbebaf7c4f0e77433f878";
 
 pub const UPDATE_DEPLOY: &str = "mainnet";
+
+pub const UPDATE_REGISTRY: &str = registry_of(UPDATE_DEPLOY);
 
 pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
     update_row(crate::update::Form::Dmg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.dmg"),
@@ -87,6 +90,14 @@ const fn same(a: &str, b: &str) -> bool {
     true
 }
 
+const fn registry_of(name: &str) -> &'static str {
+    let mut i = 0;
+    while !same(DEPLOYMENTS[i].name, name) {
+        i += 1;
+    }
+    DEPLOYMENTS[i].registry
+}
+
 const fn deploy_row(name: &str, label: crate::lang::Key, kind: crate::deploy::Kind) -> crate::deploy::Deployment {
     let rows = zikaron_anchor::deploy::ROWS;
     let mut i = 0;
@@ -94,7 +105,7 @@ const fn deploy_row(name: &str, label: crate::lang::Key, kind: crate::deploy::Ki
         i += 1;
     }
     let r = rows[i];
-    crate::deploy::Deployment { name: r.name, label, kind, chain_id: r.chain_id, registry: r.registry, from_block: r.from_block, nodes: r.nodes, own: zikaron_anchor::revoke::row(r.chain_id) }
+    crate::deploy::Deployment { name: r.name, label, kind, chain_id: r.chain_id, registry: r.registry, from_block: r.from_block, nodes: r.nodes, log_indexes: r.log_indexes, own: zikaron_anchor::revoke::row(r.chain_id) }
 }
 
 pub type DeployOwn = Option<zikaron_anchor::revoke::Row>;
@@ -217,15 +228,72 @@ pub fn check_said(v: &Verdicts) -> Option<crate::fault::Fault> {
     Some(if known == crate::fault::Known::Unreachable && other { f.worded(Some(crate::lang::Key::FaultWhatWrongChain), Some(crate::lang::Key::FaultNextWrongChain)) } else { f })
 }
 
-pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
+pub fn prefilled(k: Contract, typed_chain: &str) -> String {
     let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
-    chain.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
+    typed_chain.trim().parse::<u64>().ok().and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
+}
+
+pub fn refill(cells: &mut [String], was_chain: &str) {
+    let now = cells.get(crate::chainpages::CHAIN).cloned().unwrap_or_default();
+    for (i, k) in Contract::ALL.iter().enumerate() {
+        if let Some(cell) = cells.get_mut(crate::chainpages::CONTRACTS + i) {
+            if cell.trim() == prefilled(*k, was_chain) {
+                *cell = prefilled(*k, &now);
+            }
+        }
+    }
 }
 
 pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
     let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new()];
     cells.extend(Contract::ALL.iter().map(|k| k.table(d.chain_id).map(|a| a.hex()).unwrap_or_default()));
     cells
+}
+
+static ROW_NODES: std::sync::Mutex<Vec<(u64, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_row_nodes(chain: u64, nodes: Option<Vec<String>>) {
+    let mut held = ROW_NODES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(c, _)| *c != chain);
+    if let Some(n) = nodes {
+        held.push((chain, n));
+    }
+}
+
+pub fn row_nodes(d: &crate::deploy::Deployment) -> Vec<String> {
+    let held = ROW_NODES.lock().unwrap_or_else(|e| e.into_inner());
+    match held.iter().find(|(c, _)| *c == d.chain_id) {
+        Some((_, n)) => n.clone(),
+        None => d.nodes.iter().map(|u| u.to_string()).collect(),
+    }
+}
+
+pub fn test_watch(d: &crate::deploy::Deployment) -> zikaron_seal::ground::Chain {
+    zikaron_seal::ground::Chain {
+        nodes: row_nodes(d),
+        revocations: Contract::Revocations.table(d.chain_id).map(|a| a.0),
+        book: Contract::Book.table(d.chain_id).map(|a| a.0),
+        ..zikaron_seal::ground::Chain::new(d.chain_id, zikaron_seal::ground::Standing::Watch, d.registry_address().0, d.from_block)
+    }
+}
+
+pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
+    let Some(row) = crate::deploy::of_chain(Some(c.chain_id), Some(crate::key::Address(c.registry))) else { return false };
+    if !zikaron_anchor::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes) {
+        return false;
+    }
+    let mut changed = false;
+    for u in row.log_indexes {
+        if c.log_indexes_seeded.iter().any(|x| x == u) {
+            continue;
+        }
+        if !c.log_indexes.iter().any(|x| x == u) {
+            c.log_indexes.push(u.to_string());
+        }
+        c.log_indexes_seeded.push(u.to_string());
+        changed = true;
+    }
+    changed
 }
 
 pub fn online(v: &Verdicts) -> bool {
@@ -248,7 +316,7 @@ impl NetPick {
     pub fn of_name(name: &str) -> NetPick {
         if name == crate::deploy::CUSTOM {
             NetPick::Custom
-        } else if crate::deploy::test_row().is_some_and(|d| d.name == name) {
+        } else if crate::deploy::is_test_row(name) {
             NetPick::Test
         } else {
             NetPick::Main
@@ -302,6 +370,37 @@ mod deploy_own {
             let r = named(name).and_then(|d| d.own).unwrap_or_else(|| panic!("{name}'s row names the revocation contract"));
             assert_eq!((r.at, r.from_block), ("0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", block), "{name}");
         }
+    }
+
+    #[test]
+    fn the_prefilled_contracts_follow_the_chain_typed_and_keep_a_cell_the_user_changed() {
+        use crate::chainpages::{blank, CHAIN, CONTRACTS};
+        let row = |id: u64| zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == id).map(|r| r.registry.to_ascii_lowercase()).expect("a deployed row");
+        let own = |name: &str| named(name).and_then(|d| d.own).map(|o| o.at.to_ascii_lowercase()).expect("a revocation contract");
+        let pair = |cells: &[String]| (cells[CONTRACTS].to_ascii_lowercase(), cells[CONTRACTS + 1].to_ascii_lowercase());
+        let defaults: Vec<String> = super::Contract::ALL.iter().map(|k| super::prefilled(*k, "")).collect();
+        let mut cells = blank(&defaults);
+        assert_eq!(pair(&cells), (row(1), own("mainnet")), "an empty chain cell: the wizard's row");
+        let typed = |cells: &mut Vec<String>, text: &str| {
+            for n in 1..=text.len() {
+                let was = cells[CHAIN].clone();
+                cells[CHAIN] = text[..n].to_string();
+                super::refill(cells, &was);
+            }
+        };
+        typed(&mut cells, "11155111");
+        assert_eq!(pair(&cells), (row(11_155_111), own("sepolia")), "Sepolia typed key by key: Sepolia's pair");
+        let mut kept = blank(&defaults);
+        kept[CONTRACTS + 1] = "0x00000000000000000000000000000000000000aa".to_string();
+        typed(&mut kept, "11155111");
+        assert_eq!(pair(&kept), (row(11_155_111), "0x00000000000000000000000000000000000000aa".to_string()), "a cell the user changed stays as the user left it");
+        let mut off = blank(&defaults);
+        typed(&mut off, "424242");
+        assert_eq!(pair(&off), (row(1), own("mainnet")), "a chain off the table keeps the wizard's row");
+        let was = cells[CHAIN].clone();
+        cells[CHAIN].clear();
+        super::refill(&mut cells, &was);
+        assert_eq!(pair(&cells), (row(1), own("mainnet")), "the chain cleared: back to the wizard's row");
     }
 }
 

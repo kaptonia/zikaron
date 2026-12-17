@@ -60,7 +60,7 @@ impl Own {
     }
 }
 
-pub const DESK: [(&str, &str, Option<&str>); 262] = [
+pub const DESK: [(&str, &str, Option<&str>); 276] = [
     ("FONT_MISSING", "E_FONT_MISSING", None),
     ("FILE_MISSING", "E_FILE_MISSING", None),
     ("DENIED", "E_DENIED", None),
@@ -204,6 +204,20 @@ pub const DESK: [(&str, &str, Option<&str>); 262] = [
     ("PRICE_UNREAD", "E_PRICE_UNREAD", None),
     ("RESENDS_SPENT", "E_RESENDS_SPENT", None),
     ("NOTHING_TO_FETCH", "E_NOTHING_TO_FETCH", None),
+    ("BRIDGE_NO_LANE", "E_BRIDGE_NO_LANE", None),
+    ("BRIDGE_NOT_HOME", "E_BRIDGE_NOT_HOME", None),
+    ("BRIDGE_NO_BRIDGE", "E_BRIDGE_NO_BRIDGE", None),
+    ("BRIDGE_IN_FLIGHT", "E_BRIDGE_IN_FLIGHT", None),
+    ("BRIDGE_UNREAD", "E_BRIDGE_UNREAD", None),
+    ("BRIDGE_UNSAVED", "E_BRIDGE_UNSAVED", None),
+    ("BRIDGE_SHORT", "E_BRIDGE_SHORT", None),
+    ("BRIDGE_ALL_UNSETTLED", "E_BRIDGE_ALL_UNSETTLED", None),
+    ("BRIDGE_ZERO", "E_BRIDGE_ZERO", None),
+    ("BRIDGE_AMOUNT", "E_BRIDGE_AMOUNT", None),
+    ("BRIDGE_FIND_PENDING", "E_BRIDGE_FIND_PENDING", None),
+    ("BRIDGE_FIND_OTHER", "E_BRIDGE_FIND_OTHER", None),
+    ("BRIDGE_FIND_KIND", "E_BRIDGE_FIND_KIND", None),
+    ("BRIDGE_REVERTED", "E_BRIDGE_REVERTED", None),
     ("PHRASE_WORDS", "E_PHRASE_WORDS", None),
     ("PHRASE_INVALID", "E_PHRASE_INVALID", None),
     ("PHRASE_CONFIRM", "E_PHRASE_CONFIRM", None),

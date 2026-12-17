@@ -10,7 +10,7 @@ differ, the answer holds.
 1. stdout is one canonical JSON value (no whitespace, members in byte order), no trailing newline; `mcp` aside.
 2. Misuse (exit 2) writes zero bytes to stdout; its first stderr line is `<REASON> <subject>`.
 3. A shell answer starts `{"ok":…}`: `true` when affirmed; otherwise `false` with `reason`.
-4. `audit`, `check-grant`, `chain-check` (and `grant-package --package`'s `check`) pass the core's object through unchanged; only the exit code is chosen.
+4. `audit`, `check-grant`, `chain-check` (and `grant-package --package`'s `check`) pass the core's object through unchanged; only the exit code is chosen. `grant-package --package` is a shell answer: `ok` is `true` exactly at exit 0, with no `reason` (its `check` says why).
 5. A ledger verb writes a file only by `--out` (or `--originals-to`): written whole beside its place, then moved in; an existing name is refused, nothing overwritten. A local verb writes only where its flag names (`--out`, `--mnemonic-out`, `--dir`, `--snapshot`).
 6. Every flag is a long flag taking a value; each verb's flag list is closed; a flag outside it is misuse.
 7. Time: deadlines and windows are judged by `--now` or the chain's time; a grant check given `--endpoint` and no `--now` takes the latest block's time on the chain it reads; neither, and a window's check is `UNKNOWN`.
@@ -18,8 +18,8 @@ differ, the answer holds.
 9. A grant check with a check `UNKNOWN` for a missing piece adds `gaps`.
 10. Lines for people go to stderr, in Chinese when the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` is `zh…`, English otherwise; they are not part of the contract.
 11. A secret is never echoed: a misuse subject names a typed value by its place and length (`#3 (12 bytes)`), a flag by `--name`.
-12. Secrets come from files only (`--key-file`, `--mnemonic-file`, `--keystore-passphrase-file`, `--backup-password-file`, `--rest-key-file`, `--rest-keys`); a file written with a secret (`--mnemonic-out`) is owner-only.
-13. A local verb (section 5, second list) is done by the desktop's own action, through the running desktop (`--home`) or by the credential (`--data`), and answered when that action lands.
+12. Secrets come from files (`--key-file`, `--passcode-file`, `--mnemonic-file`, `--keystore-passphrase-file`, `--backup-password-file`, `--rest-key-file`, `--rest-keys`); `--key` also takes a private key typed on the command line, which other users of the machine can see in its process list; the program key comes from `ZIKARON_CLI_PASS`. A file written with a secret (`--mnemonic-out`) is owner-only.
+13. A local verb (section 5, second list) is done by the desktop's own action, through the running desktop (`--home`) or by the credential or the passcode file (`--data`), and answered when that action lands.
 
 ## 2 · Exit codes
 
@@ -59,9 +59,9 @@ Each line: reason, exit, when.
 - `E_TX_VOID` 1: what was sent will never be included; its nonce went to another transaction.
 - `E_KIT` 1: the kit law judged the package invalid (`state`).
 - `E_NOT_A_RECORD` 1: `kit-verify --kit` given something that is neither a record package nor a record file, such as an original (`detail` the path).
-- `E_KIT_PATH` 1: `kit-export --file` path breaks the package naming rule (`path`, `token`).
+- `E_KIT_PATH` 1: `kit-export --file` path breaks the package naming rule (`path`, `token`; `OWN_NAME` for a name the kit keeps for itself, `verify.md` or `zikaron-names.json`).
 - `E_BADGE` 1: badge encode or decode refused.
-- `E_FRAGMENT` 1: a fragment lacks anchors or basis.
+- `E_FRAGMENT` 1: a fragment lacks anchors or basis, or cannot be read with the entries given (`token` `NO_LABEL`, `detail`).
 - `E_ALREADY_ROOTED` 1: `init` on a ledger with a root (`author`, `count`).
 - `E_NOT_EMPTY` 1: `init` on a ledger that is not empty.
 - `E_RETRACTION` 1: `retract` refused by the retraction rule (`token`).
@@ -78,12 +78,13 @@ Each line: reason, exit, when.
 - `E_HOME_HELD` 1: the desktop is writing the home now; try again.
 - `E_HOME_OTHER_MACHINE` 1: the home's writer mark names another machine.
 - `E_ADOPTED` 1: a plain folder this machine's desktop adopted; written through the desktop.
+- `E_NO_MACHINE` 1: this machine's data folder cannot be found (no `HOME` and no `ZIKARON_DATA`, or the pointer in the home does not read); `token` `NO_HOME`, `POINTER_SHAPE`, `POINTER_UNREAD`; a plain folder's write (`hand-over`, `take-over` included), a direct `anchor`, a revocation notice, `vault-init` and opening a vault need it. A home inside a machine folder, and a `--data` folder, is that machine folder whatever `HOME` says; with no credential there the answer is `E_CREDENTIAL_MISSING`.
 - `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
 - `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue first; a queue that cannot be written answers `E_UNREADABLE` (`token`) instead.
 - `E_TOO_EARLY` 4: the head is not yet later in time than the last anchor (`detail` `chainId= headTime= after=`).
-- `E_SEND_REFUSED` 1 or 4: refused before anything went out (`token`, e.g. `INSUFFICIENT_FUNDS`, `QUEUE_EMPTY`, `GAS_NOT_ESTIMATED`; `CHAIN_SHAPE` for an L1 data fee that does not read); 4 for a network refusal.
+- `E_SEND_REFUSED` 1 or 4: refused before anything went out (`token`, e.g. `INSUFFICIENT_FUNDS`, `QUEUE_EMPTY`, `GAS_NOT_ESTIMATED`; `CHAIN_SHAPE` for an L1 data fee that does not read); 4 for a network refusal; 1 with `token` `BROADCAST_REFUSED` when every node given refused the transaction itself (`tx`, `detail` each node's words; the record is kept, and a run again asks by its hash first).
 - `E_READ_ONLY` 1: the home is read-only (`token` `READ_ONLY`, `LEDGER_NOT_FETCHED`, `NEWER_ELSEWHERE`, `BROKEN`).
 - `E_GRANT_WITHHELD` 1: `grant` refused by the gate before signing (`token`, `names`).
 - `E_REVOCATION` 1: `revoke` names no grant of this ledger (`token`, `entryId`).
@@ -97,7 +98,7 @@ Each line: reason, exit, when.
 - `E_CREDENTIAL_PASS_UNKNOWN` 1: the program key opens no row (`detail` `FORM` or `NONE`).
 - `E_UNCHECKED` 4: a grant whose check cannot be made on the logs it reads; a local verb with rows not checked (`tail-check`, `publish-check`, `held-import`).
 - `E_FAILED` 1 or 4: a local verb's action failed with a cause that has no name of its own (`detail`).
-- `E_<code>` 1 or 4: a cause of the desktop's own (e.g. `E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_HOME_NOT_OPEN`, `E_CLI_QUEUE_ONLY`, `E_IDENTITY_AMBIGUOUS`, `E_CONTRACT_CHECK`, `E_CLI_PATH_UNSUPPORTED`); `contract` lists all.
+- `E_<code>` 1 or 4: a cause of the desktop's own (e.g. `E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_HOME_NOT_OPEN`, `E_BRIDGE_IN_FLIGHT`, `E_CLI_QUEUE_ONLY`, `E_IDENTITY_AMBIGUOUS`, `E_CONTRACT_CHECK`, `E_CLI_PATH_UNSUPPORTED`); `contract` lists all.
 
 ## 5 · Verbs
 
@@ -120,12 +121,13 @@ Ledger verbs:
 - `chain-check`: check a chain of grants (`--hop`, repeatable); base answer, `gaps?`.
 - `badge`: encode or decode a badge; needs one of `--encode`, `--decode`; `payload` or `count`, `entries`; `state`.
 - `kit-export`: export a record package; needs `--ledger`, `--out`; `dropped`, `entries`, `files`, `kitId`, `path`, `state`, `originals?`, `leftOut?`, `companion?`.
-- `kit-verify`: verify a record package (a path, or an address through a home); needs `--kit`; `entries`, `kitId`, `records` (each `entryId`, `content`, `original`, `anchored`, `firstAt?`, `deleted?`), `taken?`, `path?`, `workFound?`, `fileFound?`, `fileDigest?`, `fileEntryId?`, `mismatches?`.
+- `kit-verify`: verify a record package (a path, or an address through a home); needs `--kit`; `entries`, `kitId`, `records` (each `entryId`, `content`, `original`, `anchored`, `firstAt?`, `deleted?`), `taken?`, `path?`, `workFound?`, `fileFound?`, `fileDigest?`, `fileEntryId?`, `mismatches?`. Given one record file or a ledger folder: `entries`, `rejected` (each `path`, `why`), `records` (each `entryId`, `anchored`, `firstAt?`), `unanswered?`; exit 0 all anchored, 1 a file rejected, 3 otherwise; a single file that is a link is read where it points; `--originals-to` is misuse there.
 - `grant-package`: export (`--out`) or verify (`--package`) a grant package; needs one of them; with `--out` `files`, `kitId`, `leftOut`, `originals`, `path`, `sealed`; with `--package` `check` (base answer), `package`, `gaps?`, `path?`, `taken?`.
 - `clean`: list (`planned`) or, with `--yes yes`, remove (`removed`) this machine's plain exports; needs one of `--home`, `--ledger`; `kept`, `unlisted`; rows `kind`, `path`, `link?`, `why?`.
 - `hand-over`: hand a plain ledger to another place; needs `--ledger`, `--out`; `entries`, `handoff`, `path`.
 - `take-over`: take a handoff; needs `--ledger`, `--handoff`; `count`, `entries`, `handoff`, `ledger`.
 - `show`: read one entry; needs one of `--path`, `--entry`; `author`, `entryId`, `entryType`, `prev`, `seq`, `value`.
+- `vault-init`: build this machine's vault, as the desktop's first run does, or go on with a first run not finished (section 12b); needs `--passcode-file`, and where no vault is one of `--mnemonic-file`, `--mnemonic-out`; `id`, `address`, `role`, `label`, `path`, `network`, `state` (`rooted` with `entryId` when this run wrote it; `awaitsTailCheck`; `newerElsewhere`), `data`.
 - `contract`: the contract; `exits`, `reasons`, `standsFor`, `verbs` (each `name`, `flags`, `homeFlags?`, `required`).
 - `mcp`: the Model Context Protocol on stdin and stdout (section 13).
 - `face-table`: read a root's face table; needs one of `--root`, `--ledger`, `--home`; `table`, `moment`, `omitted`.
@@ -146,13 +148,13 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `key-label`: name an identity; needs `--id`; `id`, `label`.
 - `identity-switch`: switch identity (`--id`: label, address or id); `id`, `role`, `kept`.
 - `role-switch`: switch role; needs `--role`; `role`, `id`, `kept`.
-- `key-export`: the current key as a keystore; needs `--keystore-passphrase-file`, `--dir`; by the credential only; `address`, `id`, `role`, `path`.
-- `key-delete`: delete an identity; needs `--id`; by the credential only; `id`, `deleted`, `ledgerKept`.
+- `key-export`: the current key as a keystore; needs `--keystore-passphrase-file`, `--dir`; with `--data` only; `address`, `id`, `role`, `path`.
+- `key-delete`: delete an identity; needs `--id`; with `--data` only; `id`, `deleted`, `ledgerKept`.
 - `key-words`, `key-primary`, `vault-reseal`: `E_ON_DESKTOP`.
 - `vault-backup-peek`: what a machine backup holds; needs `--file`, `--backup-password-file`; `path`, `summary` (`created`, `identities`, `entries`, `records`, `held`).
-- `vault-status`: the vault's state, unopened; by the credential only; `locked`, `wrongCount`, `identities?`.
-- `vault-backup`: a machine backup; needs `--backup-password-file`, `--dir`; by the credential only; `path`, `summary`.
-- `vault-reset`: delete a vault with no identity, and its credential; by the credential only; no keys.
+- `vault-status`: the vault's state, unopened; with `--data` only; `locked`, `wrongCount`, `identities?`.
+- `vault-backup`: a machine backup; needs `--backup-password-file`, `--dir`; with `--data` only; `path`, `summary`.
+- `vault-reset`: delete a vault with no identity, and its credential; with `--data` only; no keys.
 - `network-choose`: the network of a home with no ledger; needs `--name` (a deployment name or `custom`); `network`, `filled`.
 - `home-measure`: this home's size; `bytes`, `entries`, `records`.
 - `home-cap`: size cap; needs `--bytes`; `bytes`.
@@ -169,13 +171,17 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `reconcile`: reconcile the ledger with the chain; `state`, `entries`.
 - `tail-check`: each role's home against the chain's tail; `homes` (each `role`, `path`, `state` `pass` or `newerElsewhere`, `anchors`, `missing`; or `reason`, `detail`).
 - `self-check`: a self-check; `faces`, `missing`, `sink`, `traceLines`, `marks`.
-- `chain-list`: the home's chains; `chains` (each `chain`, `name`, `standing` `write`, `earlier` or `watch`, `registry`, `nodes`).
+- `chain-list`: the home's chains; `chains` (each `chain`, `name`, `standing` `write`, `earlier` or `watch`, `registry`, `nodes`, `logIndexes` as `scheme://host:port`, `logIndexesIdle` those not used now: preset ones on a chain whose nodes hold no preset node).
 - `chain-test`: check a chain's three contracts, nothing saved; needs `--preset` or `--chain` (with `--name`, `--from-block`, `--endpoint`, `--rest`, `--registry`, `--revocations`, `--book-address`); `chain`, `contracts` (each `contract`, `verdict`, `served?`).
 - `chain-add`: add a chain to watch once its three contracts pass; as `chain-test`, plus `name`.
 - `chain-remove`: remove a watched chain; needs `--chain`; `chain`.
 - `chain-move`: make an added chain the writing chain; needs `--chain`; `chain`, `queued`.
+- `chain-bridge`: deposit ETH from Ethereum Mainnet (Sepolia in test mode) to an L2 by its official bridge; needs `--amount` (`all`, or ETH with at most 18 decimals); `--to-chain`; `--estimate on` prices only: `amount`, `bridge`, `expectSecs`, `feeCap`, `fromChain`, `held`, `toChain`; sent: `id`, `tx`, `fromChain`, `toChain`, `amount` (wei); a route with a deposit not yet arrived `E_BRIDGE_IN_FLIGHT`.
+- `chain-bridge-list`: the home's deposits in flight; `--scan on` takes them back from the chain, `--tx` with `--chain` by hash; `flows` (each `id`, `from`, `to`, `amount`, `key`, `state` `signing`, `sent`, `arriving`, `late`, `unfinished` or `failed`, `tx`, `arriveTx`, `began`, `expectAt`, `unread`), `scanned` (each `chain`, `to`, `fromBlock`, `toBlock`, `found`, `added`), `found?`, `unread?`; a row not read `E_UNCHECKED` 4.
 - `rest-add`: a REST row on a chain (`--rest-key-file` its key); needs `--chain`, `--base`; `chain`, `base`, `added`.
 - `rest-remove`: remove a REST row; needs `--chain`, `--base`; `chain`, `base`, `left`.
+- `log-index-add`: a log index node on a chain, asked for logs alone; needs `--chain`, `--url`; `chain`, `url`, `added`.
+- `log-index-remove`: remove a log index node; needs `--chain`, `--url`; `chain`, `left`.
 - `rest-mode`: REST API mode; needs `--state on|off`; `state`.
 - `log-asks`: most asks a node gets in one read (1 to 1000); needs `--asks`; `asks`.
 - `face-consent`: a consent signed with the role's key, printed, nothing written; needs `--identity`, `--role`; `consent`.
@@ -222,8 +228,8 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `path`: a path written or named.
 - `fragment`: the scan fragment.
 - `sources`: the places a reading came from.
-- `singleSource`, `singleSourceChains`, `singleSourceHistory`: readings fewer than two places gave (now, by chain, from kept history).
-- `unanswered`: nodes that did not answer, with why.
+- `singleSource`, `singleSourceChains`, `singleSourceHistory`: facts asked of nodes (heads, code, receipts, transactions, blocks, balances, calls) that fewer than two places gave (now, by chain, among facts kept from before); a read of logs one place gave stands and is not counted.
+- `unanswered`: nodes that did not answer, with why; a log index node not used is named `LOG_INDEX`.
 - `unproven`, `differed`: readings not proved, readings that differed.
 - `book`, `bookUnread`: succession book rows read (`root`, `key`), places not read.
 - `unkept`: parts of the reading this machine could not keep.
@@ -235,7 +241,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `written`: whether the entry was newly written.
 - `names`: names (hashes, findings, items).
 - `records`: per record of a package, or a count of records.
-- `content`, `original`, `anchored`, `firstAt`, `deleted`: a record's content, original match, anchoring, first anchor time, deleting entry.
+- `content`, `original`, `anchored`, `firstAt`, `deleted`: a record's content, original match, anchoring (`anchored`, `notAnchored`, `unread`, `needsLedger` when a reading was given and the files hold no ledger-creation entry), first anchor time, deleting entry.
 - `originals`, `leftOut`, `companion`: originals taken into a package, places not taken, the package for 0.1.x written beside it.
 - `workFound`, `mismatches`: whether the work given was found, and what did not match.
 - `fileFound`, `fileDigest`, `fileEntryId`: `kit-verify --file`: whether the file given matches a record, its fingerprint computed as when signed, the matching record; `mismatches` holds `file absent` when it does not.
@@ -264,11 +270,11 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 Each line: flag, value. `--key-file` stands for `--key`.
 
 - `--ledger`: a ledger folder (plain, or a home's; a home's data folder names its `ledger` folder; relative from where the command runs); with `--data`, the home that must be open.
-- `--key`: private key, 64 hex digits (`0x` allowed); `kit-verify`: the key that opens a sealed package.
+- `--key`: private key, 64 hex digits (`0x` allowed), typed on the command line and so visible in the machine's process list; `kit-verify`: the key that opens a sealed package.
 - `--key-file`: a file holding the key (at most 4096 bytes).
 - `--root`: hex20 root.
 - `--seq`, `--prev`: the position and link, given together or not at all.
-- `--statement`: genesis statement (`migrate`: of the closing succession and the genesis).
+- `--statement`: genesis statement (`migrate`: of the closing succession and the genesis; `vault-init`: of the home's genesis).
 - `--content`: hex32 content digest.
 - `--mark`, `--toolchain`: a `history` mode (token, hex32).
 - `--note`: prose; `held-note`: the note on a held grant.
@@ -285,6 +291,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--estimate`: `migrate` on a home, `on` estimates the fee only.
 - `--subject`: the entry named (`annotate`, `retract`, `face-release`).
 - `--endpoint`: `<chain id>=<url>`, repeatable.
+- `--log-index`: `<chain id>=<url>`, repeatable; `scan`, `check-grant`, `chain-check` and `anchor` ask it for logs (with its head and chain id) and the rest from `--endpoint`; when it fails they read as without it.
 - `--form`: `registry`.
 - `--registry`: hex20 registry address.
 - `--hash`: hex32, repeatable.
@@ -314,25 +321,26 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--as`: `file` (default) or `folder`.
 - `--kit`: a record package (`kit-verify` through a home: also an address); `publish-check` the local kit.
 - `--originals`: `none` (`kit-export`), `all` (`grant-package`).
-- `--originals-to`: an existing folder for originals taken out.
+- `--originals-to`: an existing folder for originals taken out; a kit only (a single record file or a ledger folder: `E_ARGS`, exit 2).
 - `--package`: a grant package to verify.
 - `--yes`: the word `yes`.
 - `--to-key`: a public key to seal a package to.
 - `--handoff`: a handoff file.
 - `--home`: the desktop's data folder (section 11).
-- `--data`: this machine's folder whose vault the credential opens (section 12).
+- `--data`: this machine's folder whose vault the credential or the passcode file opens (section 12).
+- `--passcode-file`: a file holding this machine's vault passcode (8 letters or digits), readable by its owner only, at most 4096 bytes, one line end taken off (section 12).
 - `--chain`: a chain id (`face-home`, `chain-*`, `rest-*`).
 - `--platform`, `--handle`: `face-account`.
 - `--address`: `face-key` the address bound; `book-read`, `diligence`, `address-*` another's address.
 - `--role`: `face-key`, `face-consent` the role in the consent; `key-new`, `key-import`, `key-list`, `role-switch` `author` or `grantee`.
 - `--sig`: `face-key` the consent signature.
-- `--name`: `face-name` the display name; `network-choose` a deployment name or `custom`; `chain-test`, `chain-add` the chain's name.
+- `--name`: `face-name` the display name; `network-choose`, `vault-init` a deployment name or `custom` (`vault-init` without it: `mainnet`); `chain-test`, `chain-add` the chain's name.
 - `--from`: `face-origin` the root the faces came from.
 - `--auto`, `--open`, `--state`: `on` or `off` (`auto-anchor`, `cli-path`, `rest-mode`).
 - `--secs`: an interval in seconds (`audit-every`, `review-every`).
 - `--zone`: `utc` or `system`.
 - `--way`: `system`, `none` or a proxy address.
-- `--mnemonic-out`: the file `key-new` writes the words to (must not exist).
+- `--mnemonic-out`: the file `key-new` or `vault-init` writes the new words to (must not exist).
 - `--mnemonic-file`, `--keystore`, `--keystore-passphrase-file`: `key-import`'s words, keystore and its passphrase; the passphrase file also `key-export`'s.
 - `--label`: an identity's name.
 - `--id`: an identity by label, address or id.
@@ -386,14 +394,23 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `kit-export`, `grant-package --out`, `mirror-export` from a home pass the exit gate first, judged alike on every chain an entry may be anchored on: `E_UNREACHABLE` for a chain not read, `E_ENDPOINTS_DISAGREE` (`token` `DISAGREE`) for a chain whose nodes disagree; `E_SCAN`, `E_READ_ONLY` `NEWER_ELSEWHERE`.
 - `hand-over`, `take-over` move a plain ledger between places; a plain folder the desktop adopted answers `E_ADOPTED`.
 
+## 12b · With the passcode file
+
+- A machine with no window builds its vault with `vault-init`, from the home folder alone (`HOME`, or `ZIKARON_DATA`): the passcode from `--passcode-file`, the 12 words from `--mnemonic-file`, or 12 new words written to `--mnemonic-out` (readable by its owner only, never printed), `--label`, `--name` (a deployment name, its test network for test mode, or `custom`), `--statement`. It sets the passcode, imports or makes the identity, opens its home on that network and writes the home's genesis, as the desktop's first run does (imported words: once the chain's tail is checked, as on the desktop); no credential and no program key. `data` is the machine folder for `--data`.
+- Imported words whose chain tail cannot be checked yet (no chain, nodes not answering) leave the vault and the identity built and the home shut: `state` `awaitsTailCheck`. Run `vault-init --passcode-file` again (only `--statement` beside it; another flag `E_ARGS`) once a chain reads: it checks the tail and writes the genesis; `newerElsewhere` means the chain holds a newer ledger of this identity, fetched with `ledger-fetch`. A first run already finished answers `E_PIN_SET`.
+- Refused before anything is written: a passcode not 8 letters or digits, or too plain, `E_PIN_SHAPE`; words that are not 12 valid words `E_PHRASE`; a secret file others can read or past 4096 bytes `E_KEY` 2.
+- Afterwards every verb that opens the vault takes `--passcode-file` in place of the credential: the ledger verbs with `--ledger <home>/ledger`, the local verbs with `--data <machine folder>`, and `mcp`. The master key is derived from the passcode each time (about 256 MiB of memory).
+- A wrong passcode answers `E_PIN_WRONG` (`detail` the tries left); five wrong in a row lock the vault, `E_LOCKED_OUT`, and only its words or a key file recover it, on the desktop. A service retrying with a wrong passcode file locks the vault. No vault here: `E_KEYBOX_MISSING`.
+- Settings only the window changes have no verb here either; test mode is chosen once, by `vault-init --name`.
+
 ## 13 · `mcp`
 
 - `zikaron mcp`: JSON-RPC 2.0 on stdin and stdout, one message a line; versions `2025-11-25`, `2025-06-18`; capability `tools`.
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; others `-32601`; malformed `-32600`, not JSON `-32700`; unknown tool `-32602`.
-- Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`.
+- Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`; `--passcode-file`, given to each call that opens the vault (section 12b).
 - Each call runs the verb as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
-- Tools: every verb but `mcp`, `keygen` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home` (so `kit-verify` takes `file`).
-- `home`: with the credential a ledger verb gets `--ledger <home>/ledger` and a local verb `--data <this machine's folder> --ledger <home>/ledger`; else `--home <home>`; on the key road a plain folder with `--key-file`.
+- Tools: every verb but `mcp`, `keygen`, `vault-init` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home` (so `kit-verify` takes `file`).
+- `home`: with the credential of the machine `home` lies in (this machine's, for a home under none) or `--passcode-file` a ledger verb gets `--ledger <home>/ledger` and a local verb `--data <this machine's folder> --ledger <home>/ledger`; else `--home <home>`; on the key road a plain folder as `--ledger <home>`: the entry writes and `anchor` with `--key-file` whatever `home` is; when `home` is a plain folder (not a desktop home) also `face-table` and `face-joined` with `--endpoint` and `--proxy`, and `vault-backup-peek`, which reads the backup file given.
 - No tool takes a private key; a secret is a file path; a path parameter is an absolute path on this machine.
 - Cancelling stops a read; a write runs to its end and is answered.
 - Configuration from "Connect an AI app": `{"mcpServers":{"zikaron":{"args":["mcp"],"command":"<full path of zikaron>"}}}`, with `env` `ZIKARON_CLI_PASS` while the credential is on and `ZIKARON_DATA` when the window was started with it.

@@ -1,0 +1,13 @@
+<WixLocalization Culture="en-US" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="OptionsDlgTitle" Value="{\WixUI_Font_Title}Additional Tasks" />
+  <String Id="OptionsDlgDescription" Value="Select the additional tasks you want setup to perform." />
+  <String Id="OptionsDlgPath" Value="Add to PATH, so the command line runs by name in a new terminal" />
+  <String Id="OptionsDlgDesktop" Value="Create a desktop shortcut" />
+  <String Id="WelcomeDescriptionPerMachine" Value="Click Next to choose additional tasks and install for all users. Click Advanced to change installation options." />
+  <String Id="WelcomeDescriptionPerUser" Value="Click Next to choose additional tasks and install just for you. Click Advanced to change installation options." />
+  <String Id="DowngradeRefused" Value="A newer version of [ProductName] is already installed." />
+  <String Id="PathFeatureTitle" Value="Add to PATH" />
+  <String Id="PathFeatureDescription" Value="Adds the installation folder to PATH, so the command line runs by name in a new terminal." />
+  <String Id="DesktopFeatureTitle" Value="Desktop shortcut" />
+  <String Id="DesktopFeatureDescription" Value="Creates a shortcut on the desktop." />
+</WixLocalization>

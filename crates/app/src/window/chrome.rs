@@ -64,14 +64,19 @@ impl Win {
             }
         }
         self.settle_seat();
-        if !self.ux.lang_applied {
-            self.ux.lang_applied = true;
+        let here = self.shell.home.as_ref().map(|h| h.root().to_path_buf());
+        if self.ux.lang_for.as_ref() != Some(&here) && (here.is_some() || self.ux.lang_for.is_none()) {
+            self.ux.lang_for = Some(here);
+            let was = super::common::spoken();
             if let Some(l) = self.shell.speaks() {
                 if l != crate::lang::lang() {
                     crate::lang::set(l);
                 }
             }
             crate::when::set(crate::when::chosen(self.shell.settings.zone));
+            if super::common::spoken() != was {
+                self.shell.moved += 1;
+            }
         }
         self.follow_page(now);
         let absent = self.shell.vault.absent();

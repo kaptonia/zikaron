@@ -2,6 +2,7 @@ use super::*;
 
 impl Win {
     pub(super) fn set_network(&mut self, ui: &mut egui::Ui, now: f64) {
+        self.bridge_auto(ui.ctx(), now);
         self.chain_page(ui, now);
         stagger(ui, 5, |ui| self.net_global(ui, now));
         stagger(ui, 6, |ui| self.set_publish(ui));

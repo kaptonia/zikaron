@@ -30,6 +30,10 @@ pub enum Kind {
     ChainCheck,
     ChainReads,
     ChainGas,
+    TestChains,
+    BridgeTrial,
+    BridgeSend,
+    BridgeRead,
     Gas,
     Take,
     Record,
@@ -81,6 +85,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -126,6 +134,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Extract
@@ -177,6 +189,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -200,7 +216,66 @@ impl Kind {
         }
     }
 
-    pub const ALL: [Kind; 51] = [
+    pub fn reads_logs_by_index(self) -> bool {
+        match self {
+            Kind::UpdateCheck | Kind::UpdateFetch => false,
+            Kind::SelfCheck
+            | Kind::Archive
+            | Kind::Chain
+            | Kind::Reconcile
+            | Kind::Audit
+            | Kind::Ledger
+            | Kind::Anchor
+            | Kind::Kit
+            | Kind::Grants
+            | Kind::Book
+            | Kind::Diligence
+            | Kind::Verify
+            | Kind::Delivery
+            | Kind::Review
+            | Kind::Held
+            | Kind::Badge
+            | Kind::Check
+            | Kind::Keystore
+            | Kind::Vault
+            | Kind::Publish
+            | Kind::Fetch
+            | Kind::Vet
+            | Kind::Fingerprint
+            | Kind::Peek
+            | Kind::Backup
+            | Kind::Gate
+            | Kind::ChainCheck
+            | Kind::ChainReads
+            | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
+            | Kind::Gas
+            | Kind::Take
+            | Kind::Record
+            | Kind::Migrate
+            | Kind::Path
+            | Kind::CliPath
+            | Kind::Seat
+            | Kind::Extract
+            | Kind::ChainTime
+            | Kind::Rotate
+            | Kind::RerootFee
+            | Kind::CleanList
+            | Kind::Clean
+            | Kind::Persona
+            | Kind::FaceJoined
+            | Kind::FaceBooks
+            | Kind::Behind
+            | Kind::Look
+            | Kind::Regain
+            | Kind::Keep => true,
+        }
+    }
+
+    pub const ALL: [Kind; 55] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -230,6 +305,10 @@ impl Kind {
         Kind::ChainCheck,
         Kind::ChainReads,
         Kind::ChainGas,
+        Kind::TestChains,
+        Kind::BridgeTrial,
+        Kind::BridgeSend,
+        Kind::BridgeRead,
         Kind::Gas,
         Kind::Take,
         Kind::Record,
@@ -272,6 +351,10 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::TestChains
+            | Kind::BridgeTrial
+            | Kind::BridgeSend
+            | Kind::BridgeRead
             | Kind::Gas
             | Kind::Take
             | Kind::Record
@@ -316,6 +399,10 @@ impl Kind {
             Kind::ChainCheck => "chaincheck",
             Kind::ChainReads => "chain-reads",
             Kind::ChainGas => "chain-gas",
+            Kind::TestChains => "test-chains",
+            Kind::BridgeTrial => "bridge-trial",
+            Kind::BridgeSend => "bridge-send",
+            Kind::BridgeRead => "bridge-read",
             Kind::Gas => "gas",
             Kind::Take => "take",
             Kind::Record => "record",

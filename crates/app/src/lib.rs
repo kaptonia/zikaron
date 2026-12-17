@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 pub mod action;
 pub mod anchorx;
@@ -10,6 +11,7 @@ pub mod exitgate;
 pub mod exports;
 pub mod backup;
 pub mod badgex;
+pub mod bridge;
 pub mod chainpages;
 pub mod chainx;
 pub mod cli_local;
@@ -18,6 +20,7 @@ pub mod checkx;
 pub mod cryptx;
 pub mod deliveryx;
 pub mod deploy;
+pub mod ethbridge;
 pub mod door;
 pub mod diligx;
 pub mod entryx;
@@ -94,6 +97,7 @@ pub mod verifiedx;
 pub mod verifyx;
 pub mod watchx;
 pub mod widex;
+#[cfg(feature = "desktop")]
 pub mod window;
 pub mod when;
 pub mod zlibx;

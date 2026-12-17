@@ -94,6 +94,19 @@ fn refusal_at(status: u16, said: &str) -> Refusal {
     }
 }
 
+pub fn refused_outright(t: &Trouble) -> bool {
+    if rpc::status_of(t).is_some() {
+        return false;
+    }
+    match refusal(t) {
+        None | Some(Refusal::Pending | Refusal::NonceUsed) => false,
+        Some(Refusal::Coded(said)) => !said.contains(INTERNAL),
+        Some(r) => r.about_the_call(),
+    }
+}
+
+const INTERNAL: &str = "-32603";
+
 pub fn refusal(t: &Trouble) -> Option<Refusal> {
     match t {
         Trouble::Node(e) => Some(refusal_of(e)),

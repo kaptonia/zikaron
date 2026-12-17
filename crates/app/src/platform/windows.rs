@@ -81,6 +81,7 @@ const DIALOG_KIND: u32 = 0x0000_0010 | 0x0001_0000;
 
 pub(super) const ONE_DIALOG_TAKES_BOTH: bool = false;
 
+#[cfg(feature = "desktop")]
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     Ok(Box::new(move || {
         let d = rfd::FileDialog::new();
@@ -106,10 +107,12 @@ pub(super) fn window_backend() -> super::Backend {
     super::Backend::Default
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn watch_drops(_window: super::drops::Window, _wake: super::drops::Wake) -> Option<super::drops::Watcher> {
     None
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn pointer_at(window: super::drops::Window) -> Option<super::drops::At> {
     let super::drops::Window::Win32 { hwnd } = window else { return None };
     let mut p = Point::default();
@@ -228,6 +231,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub(super) fn menu_bar(_words: &super::menubar::Words) {}
 
 pub(super) fn menu_takes_key(_chars: &str) -> bool {

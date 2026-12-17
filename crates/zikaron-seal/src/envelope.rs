@@ -57,10 +57,11 @@ pub enum Doc {
     BackupIndex,
     MachineSealed,
     Exports,
+    Flows,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 21] = [
+    pub const ALL: [Doc; 22] = [
         Doc::Registry,
         Doc::KitLinks,
         Doc::Records,
@@ -82,6 +83,7 @@ impl Doc {
         Doc::BackupIndex,
         Doc::MachineSealed,
         Doc::Exports,
+        Doc::Flows,
     ];
 
     pub fn tag(self) -> &'static str {
@@ -107,6 +109,7 @@ impl Doc {
             Doc::BackupIndex => "backup-index",
             Doc::MachineSealed => "machine-sealed",
             Doc::Exports => "exports",
+            Doc::Flows => "flows",
         }
     }
 
@@ -129,7 +132,7 @@ impl Doc {
     pub fn canonical_shape(self) -> Option<Code> {
         match self {
             Doc::Registry => Some(Code::IdentitiesShape),
-            Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Settings | Doc::FirstWindow | Doc::LastAudit | Doc::Unfetched | Doc::Verdict | Doc::TermsRecord | Doc::HomeLabel | Doc::BackupIndex | Doc::Exports => Some(Code::SettingsShape),
+            Doc::KitLinks | Doc::Records | Doc::Checked | Doc::Settings | Doc::FirstWindow | Doc::LastAudit | Doc::Unfetched | Doc::Verdict | Doc::TermsRecord | Doc::HomeLabel | Doc::BackupIndex | Doc::Exports | Doc::Flows => Some(Code::SettingsShape),
             Doc::Queue => Some(Code::QueueShape),
             Doc::Held | Doc::Entry => Some(Code::ContentShape),
             Doc::Machine | Doc::MachineSealed => Some(Code::MachineShape),

@@ -99,6 +99,13 @@ pub fn revoke(
     if let Err(t) = zikaron_send::issue::check(&eps, chain, sites, &seat) {
         return refused(&t);
     }
+    let machine = match road {
+        Road::Folder => match crate::sealed::machine_dir() {
+            Ok(m) => m,
+            Err(answer) => return answer,
+        },
+        Road::Home(home) => home.machine().to_path_buf(),
+    };
     let body = |grant: &str| {
         let mut m = vec![("grant".to_string(), s(grant))];
         if let Some(c) = &case {
@@ -140,11 +147,13 @@ pub fn revoke(
         }
     };
     let urls: Vec<zikaron_send::node::NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
-    if let (Road::Folder, Ok(m), Some(at), Some(from)) = (road, zikaron_send::sent::machine(), sites.revocations, zikaron::cryptox::address_of_privkey(key)) {
-        zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::sent::logs_at(&m, chain, &from, &at, key)));
+    if let Road::Folder = road {
+        if let (Some(at), Some(from)) = (sites.revocations, zikaron::cryptox::address_of_privkey(key)) {
+            zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::sent::logs_at(&machine, chain, &from, &at, key)));
+        }
     }
     let signer = Signing(*key);
-    let noticed = match zikaron_send::withdraw::notice(through, &eps, &urls, chain, sites, &pair.grant, &entry_b, &signer, std::time::Duration::from_secs(a.u64_of("wait-secs").unwrap_or(90))) {
+    let noticed = match zikaron_send::withdraw::notice(through, &machine, &eps, &urls, chain, sites, &pair.grant, &entry_b, &signer, std::time::Duration::from_secs(a.u64_of("wait-secs").unwrap_or(90))) {
         Ok(n) => n,
         Err(t) if t.code == Code::NotIncluded => return not_noticed(&entry, Some(&crate::sealedsend::said(&t.why)), zikaron_send::withdraw::NOT_INCLUDED),
         Err(t) => return crate::sealedsend::send_refused(t.code.as_str(), &crate::sealedsend::said(&t.why), t.network(), out::Said::SendRefused.text().to_string()),

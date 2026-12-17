@@ -93,27 +93,39 @@ impl Toasts {
     }
 
     pub fn say_keys(&mut self, text: impl Into<String>, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>) {
-        self.say_slip(text.into(), next, raw, tone, now, keys, false);
+        let _ = self.say_slip(text.into(), next, raw, tone, now, keys, false);
     }
 
-    pub fn say_staying(&mut self, text: impl Into<String>, tone: Tone, now: f64, keys: Vec<(String, Act)>) {
-        self.say_slip(text.into(), "", "", tone, now, keys, true);
+    pub fn say_staying(&mut self, text: impl Into<String>, tone: Tone, now: f64, keys: Vec<(String, Act)>) -> u64 {
+        self.say_slip(text.into(), "", "", tone, now, keys, true)
+    }
+
+    pub fn reword(&mut self, id: u64, text: impl Into<String>, keys: Vec<(String, Act)>) -> bool {
+        match self.cur.iter_mut().chain(self.queued.iter_mut()).find(|s| s.id == id) {
+            Some(s) => {
+                s.text = text.into();
+                s.keys = keys;
+                true
+            }
+            None => false,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn say_slip(&mut self, text: String, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>, stays: bool) {
+    fn say_slip(&mut self, text: String, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>, stays: bool) -> u64 {
         if let Some(cur) = self.cur.as_mut() {
             if cur.text == text {
                 cur.born = now;
                 cur.bumped = now;
-                return;
+                return cur.id;
             }
             if cur.said == now {
-                if !self.queued.iter().any(|q| q.text == text) {
-                    self.minted += 1;
-                    self.queued.push_back(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: now, entered: now, bumped: f64::NEG_INFINITY, open: false, keys, said: now, stays });
+                if let Some(q) = self.queued.iter().find(|q| q.text == text) {
+                    return q.id;
                 }
-                return;
+                self.minted += 1;
+                self.queued.push_back(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: now, entered: now, bumped: f64::NEG_INFINITY, open: false, keys, said: now, stays });
+                return self.minted;
             }
         }
         self.queued.retain(|q| q.stays);
@@ -125,6 +137,7 @@ impl Toasts {
         let enter = self.leaving.iter().map(|(_, at)| at + OUT as f64).fold(now, f64::max);
         self.minted += 1;
         self.cur = Some(Slip { id: self.minted, text, next: next.to_string(), raw: raw.to_string(), tone, born: enter, entered: enter, bumped: f64::NEG_INFINITY, open: false, keys, said: now, stays });
+        self.minted
     }
 
     fn next_in(&mut self, now: f64) {

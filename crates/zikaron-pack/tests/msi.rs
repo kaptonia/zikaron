@@ -98,27 +98,56 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     let at = laid("args");
     let out = at.parent().expect("out").to_path_buf();
     let mut seen: Vec<Vec<String>> = Vec::new();
+    let mut added: Vec<(PathBuf, String, PathBuf, String)> = Vec::new();
     let mut pictures: Vec<Vec<u8>> = Vec::new();
-    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |a| {
-        seen.push(a.to_vec());
-        for k in ["DialogBmp=", "BannerBmp="] {
-            let p = a.iter().find_map(|x| x.strip_prefix(k)).ok_or_else(|| k.to_string())?;
-            pictures.push(std::fs::read(p).map_err(|e| e.to_string())?);
+    let mut fragments: Vec<String> = Vec::new();
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |s| match s {
+        w::Step::Wix(a) => {
+            seen.push(a.to_vec());
+            if a[0] == "build" {
+                fragments.push(std::fs::read_to_string(&a[2]).map_err(|e| e.to_string())?);
+                for k in ["DialogBmp=", "BannerBmp="] {
+                    let p = a.iter().find_map(|x| x.strip_prefix(k)).ok_or_else(|| k.to_string())?;
+                    pictures.push(std::fs::read(p).map_err(|e| e.to_string())?);
+                }
+            }
+            let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
+            std::fs::write(&o, b"made").map_err(|e| e.to_string())
         }
-        let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
-        std::fs::write(&o, b"msi").map_err(|e| e.to_string())
+        w::Step::AddLanguage { package, storage, transform, template } => {
+            added.push((package.to_path_buf(), storage.to_string(), transform.to_path_buf(), template.to_string()));
+            Ok(())
+        }
     })
     .expect("made");
     let msi = out.join(w::msi_name(&WINDOWS, "0.2.2"));
     assert_eq!(made, Made::Msi(msi.clone()));
-    assert_eq!(seen.len(), 1);
+    assert_eq!(std::fs::read(&msi).ok(), Some(b"made".to_vec()), "the package made is in the output folder under its name");
+    assert_eq!(seen.len(), 3, "the English build, the Chinese build and the transform between them");
+    let after = |a: &[String], flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].clone());
+    let base = PathBuf::from(after(&seen[0], "-o").expect("-o"));
+    assert_eq!(base.file_name(), msi.file_name(), "the English base carries the package's name");
+    assert_ne!(base, msi, "the English base is built aside, not in the output folder");
+    assert!(!base.exists(), "the base is moved into the output folder once whole");
+    let chinese = PathBuf::from(after(&seen[1], "-o").expect("-o"));
+    assert_ne!(chinese, msi);
+    assert!(!chinese.exists(), "the Chinese build is made for the transform and gone after it");
+    let transform = PathBuf::from(after(&seen[2], "-o").expect("-o"));
+    assert_eq!(seen[2], ["msi", "transform", "-t", "language", "-o", &transform.display().to_string(), &base.display().to_string(), &chinese.display().to_string()]);
+    assert_eq!(added, vec![(base.clone(), w::CHINESE.id.to_string(), transform.clone(), "x64;1033,2052".to_string())]);
+    assert!(!transform.exists());
+    let defined_of = |a: &[String]| -> Vec<(String, String)> { a.windows(2).filter(|p| p[0] == "-d").filter_map(|p| p[1].split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect() };
+    assert_eq!(defined_of(&seen[0]), defined_of(&seen[1]), "both languages are built of the same values, the product code among them");
+    for (i, l) in [w::BASE, w::CHINESE].iter().enumerate() {
+        let a = &seen[i];
+        assert_eq!(a[0], "build");
+        assert_eq!(Path::new(&a[1]), root().join(w::DEFINITION));
+        assert_eq!((after(a, "-culture").as_deref(), after(a, "-loc").map(PathBuf::from)), (Some(l.culture), Some(root().join(l.localization))));
+        assert_eq!((after(a, "-arch").as_deref(), after(a, "-pdbtype").as_deref(), after(a, "-ext").as_deref()), (Some("x64"), Some("none"), Some(w::UI_EXTENSION)));
+    }
     let a = &seen[0];
-    assert_eq!(a[0], "build");
-    assert_eq!(Path::new(&a[1]), root().join(w::DEFINITION));
     assert!(root().join(w::DEFINITION).is_file());
-    let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
-    assert_eq!((after("-arch"), after("-pdbtype"), after("-ext"), after("-o")), (Some("x64"), Some("none"), Some(w::UI_EXTENSION), Some(msi.to_str().expect("utf-8"))));
-    assert_eq!((after("-culture"), after("-loc").map(PathBuf::from)), (Some(w::CULTURE), Some(root().join(w::LOCALIZATION))));
+    assert_eq!(after(a, "-o").map(PathBuf::from), Some(base.clone()));
     let defined: Vec<(String, String)> = a.windows(2).filter(|p| p[0] == "-d").filter_map(|p| p[1].split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect();
     let value = |k: &str| defined.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
     for (k, v) in [
@@ -135,7 +164,6 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
         ("Url", WINDOWS.url),
         ("WindowExe", WINDOWS.window_exe),
         ("CliExe", WINDOWS.cli_exe),
-        ("LicenceFile", w::LICENCE),
         ("NoticesFile", w::NOTICES),
         ("RecordValue", w::RECORD_VALUE),
         ("PathProperty", w::PATH_PROPERTY),
@@ -150,8 +178,16 @@ fn the_installer_build_is_handed_each_of_this_products_values_and_the_one_defini
     assert!(value("Icon").is_some_and(|p| p.ends_with("icon.ico")) && value("LicenceRtf").is_some_and(|p| p.ends_with("licence.rtf")));
     assert!(!Path::new(value("Icon").unwrap_or("")).exists(), "the icon and the RTF are made for the build and gone after it");
     let (dialog, banner) = zikaron_pack::art::wizard(&root().join(w::ICONS)).expect("pictures");
-    assert_eq!(pictures, vec![dialog, banner], "the wizard's two pictures are the ones made from this product's icons");
+    assert_eq!(pictures, vec![dialog.clone(), banner.clone(), dialog, banner], "the wizard's two pictures in each language are the ones made from this product's icons");
+    let code = value("ProductCode").unwrap_or("");
+    assert!(code.len() == 38 && code.starts_with('{') && code.ends_with('}') && code[1..37].chars().all(|c| c == '-' || c.is_ascii_hexdigit()), "{code}");
     assert!(value("DialogBmp").is_some_and(|p| !Path::new(p).exists()) && value("BannerBmp").is_some_and(|p| !Path::new(p).exists()));
+    assert_eq!(fragments, vec![w::licence_fragment(&WINDOWS); 2], "both languages install the same licence files");
+    for n in WINDOWS.licences {
+        assert!(fragments[0].contains(&format!("$(var.Laid)\\{n}.txt")), "{n}");
+    }
+    assert!(!Path::new(&seen[0][2]).exists(), "the licence fragment is made for the build and gone after it");
+    assert!(std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition").contains(&format!("<ComponentGroupRef Id=\"{}\" />", w::LICENCE_GROUP)), "the definition installs the licence group");
     let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
     let mut used: Vec<String> = definition.split("$(var.").skip(1).filter_map(|r| r.split(')').next()).map(str::to_string).collect();
     used.sort();
@@ -331,11 +367,21 @@ const STOCK_STRINGS: &[&str] = &[
 ];
 
 #[test]
-fn the_wizard_is_chinese_only_and_every_sentence_of_the_definition_comes_from_the_chinese_strings() {
-    use zikaron_pack::installcheck::{localization, CHINESE, OWN_TEXT, DOWNGRADE_TEXT};
-    let wxl = std::fs::read_to_string(root().join(w::LOCALIZATION)).expect("localization");
-    assert!(wxl.contains(&format!("Culture=\"{}\"", w::CULTURE)) && wxl.contains(&format!("Codepage=\"{CHINESE}\"")));
-    let own = localization(&wxl);
+fn the_wizard_is_written_in_english_and_in_chinese_and_every_sentence_of_the_definition_comes_from_the_strings() {
+    use zikaron_pack::installcheck::{localization, OWN_TEXT, DOWNGRADE_TEXT};
+    let english = localization(&std::fs::read_to_string(root().join(w::BASE.localization)).expect("english"));
+    let ids_of = |l: &w::Language| {
+        let wxl = std::fs::read_to_string(root().join(l.localization)).expect("localization");
+        assert!(wxl.contains(&format!("Culture=\"{}\"", l.culture)) && wxl.contains(&format!("Codepage=\"{}\"", l.codepage)), "{}", l.culture);
+        let mut ids: Vec<String> = localization(&wxl).into_iter().map(|(k, _)| k).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids_of(&w::BASE), ids_of(&w::CHINESE), "both languages write the same sentences");
+    for (id, v) in &english {
+        assert!(v.is_ascii() && !v.is_empty(), "{id} is English: {v}");
+    }
+    let own = localization(&std::fs::read_to_string(root().join(w::CHINESE.localization)).expect("chinese"));
     let definition = std::fs::read_to_string(root().join(w::DEFINITION)).expect("definition");
     let mut used: Vec<String> = definition.split("!(loc.").skip(1).filter_map(|r| r.split(')').next()).map(str::to_string).collect();
     used.sort();
@@ -354,6 +400,7 @@ fn the_wizard_is_chinese_only_and_every_sentence_of_the_definition_comes_from_th
     }
     for (id, v) in &own {
         assert!(v.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)), "{id} is Chinese: {v}");
+        assert!(english.iter().any(|(k, e)| k == id && e != v), "{id} has its own English");
     }
     for attr in ["Text=\"", "Title=\"", "Description=\"", "DowngradeErrorMessage=\""] {
         for v in definition.split(attr).skip(1).filter_map(|r| r.split('"').next()) {
@@ -571,4 +618,121 @@ fn the_name_check_reads_what_it_should() {
     let (defined, referenced) = defined_and_referenced(r#"<UI Id="Wizard"><CustomAction Id="WixSetPerUserFolder" Property="A" Value="[B]" /><Custom Action="WixSetPerUserFolder" After="AppSearch" /><Publish Dialog="InstallDirDlg" Control="Next" Event="DoAction" Value="WixUIValidatePath_$(sys.BUILDARCHSHORT)" /><Publish Event="NewDialog" Value="OptionsDlg" /><Publish Property="X" Value="WixUI_Font_Normal" /><Property Id="$(var.PathProperty)" Secure="yes" /><Control Id="C" Type="CheckBox" CheckBoxPropertyRef="DefaultUIFont" /><SetProperty Action="P" Id="Q" Value="1" After="CostFinalize" Sequence="both" /></UI>"#);
     assert_eq!(defined, vec![("UI".to_string(), "Wizard".to_string()), ("CustomAction".into(), "WixSetPerUserFolder".into()), ("Property".into(), w::PATH_PROPERTY.into()), ("CustomAction".into(), "P".into())]);
     assert_eq!(referenced, vec!["WixSetPerUserFolder", "AppSearch", "InstallDirDlg", "WixUIValidatePath_X64", "OptionsDlg", "DefaultUIFont", "CostFinalize"]);
+}
+
+#[test]
+fn an_installer_build_that_fails_after_the_base_leaves_no_package_under_the_products_name() {
+    for (tag, fails) in [("transform", true), ("embed", false)] {
+        for older in [false, true] {
+            let at = laid(&format!("fails-{tag}-{older}"));
+            let out = at.parent().expect("out").to_path_buf();
+            let msi = out.join(w::msi_name(&WINDOWS, "0.2.2"));
+            if older {
+                std::fs::write(&msi, b"an older build").expect("an older package");
+            }
+            let got = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |s| match s {
+                w::Step::Wix(a) if fails && a[0] == "msi" => Err("the transform failed".to_string()),
+                w::Step::Wix(a) => {
+                    let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
+                    std::fs::write(&o, b"made").map_err(|e| e.to_string())
+                }
+                w::Step::AddLanguage { .. } if !fails => Err("the language was not added".to_string()),
+                w::Step::AddLanguage { .. } => Ok(()),
+            });
+            assert!(got.is_err(), "{tag} {older}: {got:?}");
+            assert!(!msi.exists(), "{tag}, an older one there {older}: guards no package left under the product's name when a later step fails; victim: one who ships the half-made package");
+            let left: Vec<String> = std::fs::read_dir(&out).expect("out").filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".msi")).collect();
+            assert!(left.is_empty(), "{tag} {older}: {left:?}");
+        }
+    }
+    let at = laid("over-older");
+    let out = at.parent().expect("out").to_path_buf();
+    let msi = out.join(w::msi_name(&WINDOWS, "0.2.2"));
+    std::fs::write(&msi, b"an older build").expect("an older package");
+    let made = w::finish(&root(), &at, &out, "0.2.2", &WINDOWS, w::TARGET, true, &mut |s| match s {
+        w::Step::Wix(a) => {
+            let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
+            std::fs::write(&o, b"made").map_err(|e| e.to_string())
+        }
+        w::Step::AddLanguage { .. } => Ok(()),
+    });
+    assert_eq!(made, Ok(Made::Msi(msi.clone())));
+    assert_eq!(std::fs::read(&msi).ok(), Some(b"made".to_vec()), "an older package of the same name is replaced once the new one is whole");
+}
+
+fn licence_root(tag: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    let d = scratch(tag);
+    for (n, b) in files {
+        std::fs::write(d.join(n), b).expect("licence file");
+    }
+    d
+}
+
+#[test]
+fn one_licence_file_makes_the_page_and_the_package_file_of_before() {
+    let licence = std::fs::read_to_string(root().join("LICENSE")).expect("LICENSE");
+    let parts = zikaron_pack::notices::own_licences(&root(), &["LICENSE"]).expect("read");
+    let page = zikaron_pack::notices::own_licence_page(&parts);
+    assert_eq!(page, licence, "one file is the page as it is");
+    assert_eq!(w::rtf(&page), w::rtf(&licence), "the installer's licence page is the one made from LICENSE alone");
+    let into = scratch("one-licence");
+    let laid = zikaron_pack::notices::lay_own_licences(&root(), &["LICENSE"], &into).expect("laid");
+    assert_eq!(laid, vec![into.join("LICENSE.txt")], "the one file the package held before, under its name of before");
+    assert_eq!(std::fs::read(&laid[0]).ok(), std::fs::read(root().join("LICENSE")).ok());
+}
+
+#[test]
+fn the_products_licence_files_are_carried_whole_in_its_order() {
+    let names = zikaron_pack::own::LICENCES;
+    assert_eq!(names, &["LICENSE-NOTICE", "LICENSE", "LICENSE-CC0"]);
+    assert_eq!(WINDOWS.licences, names, "the installer reads the product's one list");
+    let parts = zikaron_pack::notices::own_licences(&root(), names).expect("every named file is there");
+    let page = zikaron_pack::notices::own_licence_page(&parts);
+    let mut from = 0;
+    for n in names {
+        let text = std::fs::read_to_string(root().join(n)).expect("file");
+        let at = page[from..].find(&text).map(|i| i + from).unwrap_or_else(|| panic!("{n} is on the page after the one before it"));
+        from = at + text.len();
+    }
+    assert_eq!(page.matches(zikaron_pack::notices::OWN_SEPARATOR).count(), names.len() - 1, "one line between each two");
+    let r = w::rtf(&page);
+    assert!(r.is_ascii(), "the Chinese of the notice goes into the page escaped");
+    assert!(r.contains("\\u20961?"), "凡 is carried");
+    let into = scratch("three-licences");
+    let laid = zikaron_pack::notices::lay_own_licences(&root(), names, &into).expect("laid");
+    assert_eq!(laid.len(), names.len());
+    for (n, at) in names.iter().zip(&laid) {
+        assert_eq!(at.file_name().and_then(|x| x.to_str()), Some(format!("{n}.txt").as_str()));
+        assert_eq!(std::fs::read(at).ok(), std::fs::read(root().join(n)).ok(), "{n} byte for byte");
+    }
+}
+
+#[test]
+fn a_named_licence_file_missing_stops_the_package_and_is_named() {
+    let d = licence_root("licence-missing", &[("LICENSE", b"MIT\n")]);
+    let said = zikaron_pack::notices::own_licences(&d, &["LICENSE-NOTICE", "LICENSE", "LICENSE-CC0"]).expect_err("refused");
+    assert!(said.contains("LICENSE-NOTICE") && said.contains("LICENSE-CC0"), "{said}");
+    let into = d.join("laid");
+    assert!(zikaron_pack::notices::lay_own_licences(&d, &["LICENSE", "LICENSE-CC0"], &into).is_err());
+    assert!(!into.join("LICENSE.txt").exists(), "nothing is laid when one is missing");
+    assert!(zikaron_pack::notices::own_licences(&d, &[]).is_err(), "an empty list is refused");
+    let own = w::Own { licences: &["LICENSE", "LICENSE-CC0"], ..WINDOWS };
+    let at = laid("licence-missing-msi");
+    let out = at.parent().expect("out").to_path_buf();
+    let mut called = false;
+    let made = w::finish(&d, &at, &out, "0.2.2", &own, w::TARGET, true, &mut |_| {
+        called = true;
+        Ok(())
+    });
+    assert!(made.as_ref().is_err_and(|e| e.contains("LICENSE-CC0")), "{made:?}");
+    assert!(!called, "no installer is built without every licence file");
+}
+
+#[test]
+fn a_licence_file_without_a_last_line_end_is_still_set_apart() {
+    let d = licence_root("licence-no-end", &[("A", b"first"), ("B", "第二\n".as_bytes())]);
+    let page = zikaron_pack::notices::own_licence_page(&zikaron_pack::notices::own_licences(&d, &["A", "B"]).expect("read"));
+    assert_eq!(page, format!("first\n\n{}\n\n第二\n", zikaron_pack::notices::OWN_SEPARATOR));
+    let page = zikaron_pack::notices::own_licence_page(&zikaron_pack::notices::own_licences(&d, &["B", "A"]).expect("read"));
+    assert_eq!(page, format!("第二\n\n{}\n\nfirst", zikaron_pack::notices::OWN_SEPARATOR), "the last file is kept as it ends");
 }

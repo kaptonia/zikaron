@@ -56,6 +56,7 @@ impl Win {
             self.ux.u3.ck_source_open = None;
         }
         self.sync_landed(&landed, now);
+        self.bridge_landed(&landed, now);
         for o in &landed {
             if let (OnErr::Back(Back::Gate), false, Err(f)) = (landing::of(o.kind).err, o.stale, &o.result) {
                 self.ux.u4.grant_in_gate = false;
@@ -130,9 +131,10 @@ impl Win {
                 Ok(Done::GatePassed { .. }) | Ok(Done::Issued { .. }) | Ok(Done::Withdrew { .. }) | Ok(Done::FaceCleared { .. }) => continue,
                 Ok(Done::Vetted(_)) | Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) | Ok(Done::Updated(_)) => continue,
                 Ok(Done::Rotation { .. }) | Ok(Done::RotateVetted { .. }) | Ok(Done::UpgradeCost { .. }) => continue,
+                Ok(Done::Bridged(b)) => (fill2(Key::SaidBridged, &self.gas_words(Some(b.from), &crate::bridge::eth_text(b.amount)), &crate::readnets::chain_name(b.to, self.shell.settings.chain(b.to).and_then(|c| c.name.as_deref()))), Tone::Note),
                 Ok(Done::ChainTime(_)) => continue,
                 Ok(Done::Persona(..)) | Ok(Done::FaceBooks(_)) | Ok(Done::RerootFee(_)) | Ok(Done::FaceJoined(_)) | Ok(Done::Behind { .. }) => continue,
-                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) | Ok(Done::FileDigests { .. }) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::TestChain { .. }) | Ok(Done::BridgeTried(_)) | Ok(Done::Bridges { .. }) | Ok(Done::ChainsGas { .. }) | Ok(Done::FileDigests { .. }) => continue,
                 Ok(Done::Book { anchors, entries, .. }) => (fill2(Key::SaidBook, &anchors.to_string(), &entries.to_string()), if entries == 0 { Tone::Bad } else { Tone::Note }),
                 Ok(Done::Grants { rows, .. }) => (fill1(Key::SaidGrants, &rows.len().to_string()), Tone::Note),
                 Ok(Done::Diligence(r)) => (diligence_said(&r), if r.double_sold() { Tone::Bad } else { Tone::Note }),

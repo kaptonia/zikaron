@@ -41,6 +41,15 @@ pub struct Sweep {
     pub kept: Vec<String>,
 }
 
+#[derive(Debug)]
+pub struct Held(Option<fs::File>);
+
+impl Held {
+    pub fn holds(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Layout {
     pub entries: usize,
@@ -71,6 +80,23 @@ impl LedgerDir {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn hold(&self) -> Held {
+        let root = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        if let Ok(f) = fs::File::open(&root) {
+            if zikaron_os::lock_wait(&f) {
+                return Held(Some(f));
+            }
+        }
+        let Some(at) = layout::lock_beside(&root) else { return Held(None) };
+        let mut o = zikaron_os::Options::new();
+        o.read(true).write(true).create(true);
+        zikaron_os::owner_only(&mut o);
+        match o.open(&at) {
+            Ok(f) if zikaron_os::lock_wait(&f) => Held(Some(f)),
+            _ => Held(None),
+        }
     }
     pub fn cap(&self) -> usize {
         self.cap

@@ -417,15 +417,15 @@ fn the_verification_note_says_the_same_in_both_languages_and_its_row_is_its_dige
     let bundle = || Bundle { files: vec![("a.txt".into(), b"a".to_vec()), ("b/c.txt".into(), b"c".to_vec())], note: "n".into(), ..Default::default() };
     let text = String::from_utf8(verification_note(&bundle())).expect("text");
     let (zh, en) = text.split_once("# How to verify this kit").expect("an English section");
-    assert!(zh.starts_with("# 怎么核这一包"), "{zh}");
+    assert!(zh.starts_with("# 如何核验此记录包"), "{zh}");
     let steps = |x: &str| x.lines().filter(|l| l.len() > 2 && l.as_bytes()[0].is_ascii_digit() && l.as_bytes()[1] == b'.').count();
     assert_eq!((steps(zh), steps(en)), (4, 4), "four steps in each");
     let counts = |x: &str, head: &str| -> Vec<u64> {
         let line = x.lines().find(|l| l.starts_with(head)).unwrap_or_else(|| panic!("no counts line {head}"));
         line.split(|c: char| !c.is_ascii_digit()).filter(|w| !w.is_empty()).map(|w| w.parse().expect("a count")).collect()
     };
-    assert_eq!(counts(zh, "本束"), vec![0, 3], "entries, files (the note too)");
-    assert_eq!(counts(en, "This kit"), counts(zh, "本束"), "the same counts in both");
+    assert_eq!(counts(zh, "本记录包"), vec![0, 3], "entries, files (the note too)");
+    assert_eq!(counts(en, "This kit"), counts(zh, "本记录包"), "the same counts in both");
     let (pairs, _) = enumerate(bundle()).expect("a kit");
     let note = pairs.iter().find(|(p, _)| p.ends_with("verify.md")).map(|(_, b)| b.clone()).expect("the note is in the kit");
     assert_eq!(note, text.as_bytes(), "the note as written is the note");

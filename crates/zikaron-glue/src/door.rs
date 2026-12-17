@@ -78,6 +78,7 @@ mod member {
     pub const READ_TO: &str = "readTo";
     pub const ROOT_OF: &str = "root";
     pub const ANSWER: &str = "answer";
+    pub const REJECTED: &str = "rejected";
 }
 
 pub use crate::doorrules::{desk_reason, Own, Rule, DESK, RETRACT_NOT_AUDITED, TIP_NOT_MOVED};
@@ -134,6 +135,7 @@ pub enum Reply {
     Kit { kit_id: String, path: String, entries: u64, files: u64, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, companion: Option<String> },
     Verified { kit_id: String, entries: u64, records: Vec<Record>, taken: Option<Taken>, unanswered: Vec<String>, work: Option<WorkSeen> },
     KitRefused { verdict: String, subject: Option<String> },
+    Entries { entries: u64, rejected: Vec<RejectedFile>, records: Vec<EntryOn>, unanswered: Vec<String>, work: Option<WorkSeen> },
     Queued { count: u64 },
     OnDesktop,
     Refused { code: String, tail: String, network: bool, zh: String, en: String, own: Option<Own> },
@@ -173,6 +175,18 @@ pub struct Record {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RejectedFile {
+    pub file: String,
+    pub why: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryOn {
+    pub entry_id: String,
+    pub chain: crate::recordcheck::OnChain,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkSeen {
     pub found: Option<bool>,
     pub file: Option<FileSeen>,
@@ -204,6 +218,7 @@ mod kind {
     pub const KIT: &str = "kit";
     pub const VERIFIED: &str = "verified";
     pub const KIT_REFUSED: &str = "kitRefused";
+    pub const ENTRIES: &str = "entries";
     pub const QUEUED: &str = "queued";
     pub const ON_DESKTOP: &str = "onDesktop";
     pub const REFUSED: &str = "refused";
@@ -216,6 +231,50 @@ mod kind {
     pub const DONE: &str = "done";
     pub const UNCHECKED: &str = "unchecked";
     pub const JUDGED: &str = "judged";
+}
+
+fn work_value(w: &WorkSeen) -> Value {
+    let s = |x: &str| Value::Str(x.to_string());
+    let mut m = Vec::new();
+    if let Some(found) = w.found {
+        m.push((member::FOUND.to_string(), Value::Bool(found)));
+    }
+    if let Some(f) = &w.file {
+        let mut fm = vec![(member::DIGEST.to_string(), s(&f.digest)), (member::FOUND.to_string(), Value::Bool(f.found))];
+        if let Some(e) = &f.entry {
+            fm.push((member::ENTRY_ID.to_string(), s(e)));
+        }
+        m.push((member::FILE.to_string(), Value::Obj(fm)));
+    }
+    m.push((member::MISMATCHES.to_string(), Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
+    Value::Obj(m)
+}
+
+fn work_of(w: &Value) -> Option<WorkSeen> {
+    let strs = |v: &Value| v.as_arr().and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>());
+    Some(WorkSeen {
+        found: match w.member(member::FOUND) {
+            None => None,
+            Some(Value::Bool(b)) => Some(*b),
+            Some(_) => return None,
+        },
+        file: match w.member(member::FILE) {
+            None => None,
+            Some(f) => Some(FileSeen {
+                found: match f.member(member::FOUND)? {
+                    Value::Bool(b) => *b,
+                    _ => return None,
+                },
+                digest: f.member(member::DIGEST)?.as_str()?.to_string(),
+                entry: match f.member(member::ENTRY_ID) {
+                    None => None,
+                    Some(Value::Str(e)) => Some(e.clone()),
+                    Some(_) => return None,
+                },
+            }),
+        },
+        mismatches: strs(w.member(member::MISMATCHES)?)?,
+    })
 }
 
 impl Reply {
@@ -306,19 +365,7 @@ impl Reply {
                 }
                 put(member::UNANSWERED, Value::Arr(unanswered.iter().map(|x| s(x)).collect()));
                 if let Some(w) = work {
-                    let mut m = Vec::new();
-                    if let Some(found) = w.found {
-                        m.push((member::FOUND.to_string(), Value::Bool(found)));
-                    }
-                    if let Some(f) = &w.file {
-                        let mut fm = vec![(member::DIGEST.to_string(), s(&f.digest)), (member::FOUND.to_string(), Value::Bool(f.found))];
-                        if let Some(e) = &f.entry {
-                            fm.push((member::ENTRY_ID.to_string(), s(e)));
-                        }
-                        m.push((member::FILE.to_string(), Value::Obj(fm)));
-                    }
-                    m.push((member::MISMATCHES.to_string(), Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
-                    put(member::WORK, Value::Obj(m));
+                    put(member::WORK, work_value(w));
                 }
             }
             Reply::KitRefused { verdict, subject } => {
@@ -326,6 +373,23 @@ impl Reply {
                 put(member::VERDICT, s(verdict));
                 if let Some(x) = subject {
                     put(member::SUBJECT, s(x));
+                }
+            }
+            Reply::Entries { entries, rejected, records, unanswered, work } => {
+                put(member::REPLY, s(kind::ENTRIES));
+                put(member::ENTRIES, Value::Int(*entries));
+                put(member::REJECTED, Value::Arr(rejected.iter().map(|r| Value::Obj(vec![(member::FILE.to_string(), s(&r.file)), (member::WHY.to_string(), s(&r.why))])).collect()));
+                let row = |r: &EntryOn| {
+                    let mut m = vec![(member::ANCHORED.to_string(), s(r.chain.word())), (member::ENTRY_ID.to_string(), s(&r.entry_id))];
+                    if let Some(t) = r.chain.first_at() {
+                        m.push((member::FIRST_AT.to_string(), Value::Int(t)));
+                    }
+                    Value::Obj(m)
+                };
+                put(member::RECORDS, Value::Arr(records.iter().map(row).collect()));
+                put(member::UNANSWERED, Value::Arr(unanswered.iter().map(|x| s(x)).collect()));
+                if let Some(w) = work {
+                    put(member::WORK, work_value(w));
                 }
             }
             Reply::Queued { count } => {
@@ -503,33 +567,33 @@ impl Reply {
                     unanswered: strs(v.member(member::UNANSWERED)?)?,
                     work: match v.member(member::WORK) {
                         None => None,
-                        Some(w) => Some(WorkSeen {
-                            found: match w.member(member::FOUND) {
-                                None => None,
-                                Some(Value::Bool(b)) => Some(*b),
-                                Some(_) => return None,
-                            },
-                            file: match w.member(member::FILE) {
-                                None => None,
-                                Some(f) => Some(FileSeen {
-                                    found: match f.member(member::FOUND)? {
-                                        Value::Bool(b) => *b,
-                                        _ => return None,
-                                    },
-                                    digest: f.member(member::DIGEST)?.as_str()?.to_string(),
-                                    entry: match f.member(member::ENTRY_ID) {
-                                        None => None,
-                                        Some(Value::Str(e)) => Some(e.clone()),
-                                        Some(_) => return None,
-                                    },
-                                }),
-                            },
-                            mismatches: strs(w.member(member::MISMATCHES)?)?,
-                        }),
+                        Some(w) => Some(work_of(w)?),
                     },
                 }
             }
             kind::KIT_REFUSED => Reply::KitRefused { verdict: s(member::VERDICT)?, subject: s(member::SUBJECT) },
+            kind::ENTRIES => {
+                let strs = |v: &Value| v.as_arr().and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>());
+                let rejected = |r: &Value| -> Option<RejectedFile> { Some(RejectedFile { file: r.member(member::FILE)?.as_str()?.to_string(), why: r.member(member::WHY)?.as_str()?.to_string() }) };
+                let row = |r: &Value| -> Option<EntryOn> {
+                    let first = match r.member(member::FIRST_AT) {
+                        None => None,
+                        Some(Value::Int(x)) => Some(*x),
+                        Some(_) => return None,
+                    };
+                    Some(EntryOn { entry_id: r.member(member::ENTRY_ID)?.as_str()?.to_string(), chain: crate::recordcheck::OnChain::of_word(r.member(member::ANCHORED)?.as_str()?, first)? })
+                };
+                Reply::Entries {
+                    entries: n(member::ENTRIES)?,
+                    rejected: v.member(member::REJECTED)?.as_arr()?.iter().map(rejected).collect::<Option<Vec<_>>>()?,
+                    records: v.member(member::RECORDS)?.as_arr()?.iter().map(row).collect::<Option<Vec<_>>>()?,
+                    unanswered: strs(v.member(member::UNANSWERED)?)?,
+                    work: match v.member(member::WORK) {
+                        None => None,
+                        Some(w) => Some(work_of(w)?),
+                    },
+                }
+            }
             kind::QUEUED => Reply::Queued { count: n(member::COUNT)? },
             kind::ON_DESKTOP => Reply::OnDesktop,
             kind::REFUSED => Reply::Refused {
@@ -717,6 +781,18 @@ mod tests {
             Reply::Verified { kit_id: "k".into(), entries: 0, records: Vec::new(), taken: None, unanswered: Vec::new(), work: None },
             Reply::KitRefused { verdict: "v1".into(), subject: Some("a".into()) },
             Reply::KitRefused { verdict: "v2".into(), subject: None },
+            Reply::Entries {
+                entries: 3,
+                rejected: vec![RejectedFile { file: "/l/坏.json".into(), why: "Shape".into() }],
+                records: vec![
+                    EntryOn { entry_id: "e1".into(), chain: crate::recordcheck::OnChain::Anchored { first_at: 9 } },
+                    EntryOn { entry_id: "e2".into(), chain: crate::recordcheck::OnChain::NotAnchored },
+                    EntryOn { entry_id: "e3".into(), chain: crate::recordcheck::OnChain::Unread },
+                ],
+                unanswered: vec!["eth_getLogs".into()],
+                work: Some(WorkSeen { found: Some(true), file: None, mismatches: vec!["unanchored e2".into()] }),
+            },
+            Reply::Entries { entries: 1, rejected: Vec::new(), records: vec![EntryOn { entry_id: "e1".into(), chain: crate::recordcheck::OnChain::Unread }], unanswered: Vec::new(), work: None },
             Reply::Queued { count: 4 },
             Reply::GrantPackage { path: "/o/grant-1.zkgrant".into(), kit_id: "0x1".into(), files: 3, originals: vec!["work.txt".into()], left_out: vec!["/gone/work.txt".into()], sealed: false },
             Reply::Cleaned {

@@ -47,6 +47,7 @@ mkdir -p "$WORK" "$DIST"
 "$PACK" notices --target "$NOTICE_TARGET" --root app --root zikaron-cli \
   --with crates/zikaron-ui/fonts/OFL-Inter.txt --with crates/zikaron-ui/fonts/OFL-JetBrainsMono.txt \
   --with crates/zikaron-ui/fonts/OFL-NotoSansSC.txt --out "$WORK/THIRD-PARTY-LICENSES.txt"
+"$PACK" own-licences --page "$WORK/copyright"
 
 stage() {
   local root="$1"
@@ -62,7 +63,8 @@ stage() {
     install -m644 "packaging/icon/hicolor/$s.png" "$root/usr/share/icons/hicolor/${s}x${s}/apps/zikaron-desk.png"
   done
   install -m644 packaging/icon/zikaron.svg "$root/usr/share/icons/hicolor/scalable/apps/zikaron-desk.svg"
-  install -m644 LICENSE "$root/usr/share/doc/zikaron-desk/copyright"
+  install -m644 "$WORK/copyright" "$root/usr/share/doc/zikaron-desk/copyright"
+  "$PACK" own-licences --into "$root/usr/share/doc/zikaron-desk"
   install -m644 "$WORK/THIRD-PARTY-LICENSES.txt" "$root/usr/share/doc/zikaron-desk/THIRD-PARTY-LICENSES.txt"
 }
 

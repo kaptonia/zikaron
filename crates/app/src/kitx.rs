@@ -229,11 +229,7 @@ pub fn preview(home: &Home, pick: &Pick) -> Result<(Vec<String>, Vec<String>), F
 pub use zikaron_glue::kitnames::{kit_rel, kit_segment, DIGEST_HEX, NAMES_FILE};
 
 pub fn landing_names<K: PartialEq>(wanted: &[(String, K)], with_grants: bool, taken: &[String]) -> Vec<(String, bool)> {
-    let mut room: Vec<&str> = taken.iter().map(String::as_str).collect();
-    if with_grants {
-        room.push(zikaron_glue::grantfile::TERMS_ROOM);
-    }
-    zikaron_glue::kitnames::unclashed(wanted, &room)
+    zikaron_glue::kitnames::landed(wanted, with_grants, taken)
 }
 
 pub fn preview_names(path: &Path) -> Result<Vec<(String, Option<String>)>, Fault> {
@@ -732,5 +728,33 @@ mod unread_tests {
         assert_eq!(send, vec![("b".to_string(), true)], "and is the one offered to send");
         let (red, _, on_unread) = unanchored_where(&picked, &[]);
         assert!(on_unread.is_empty() && red.len() == 2, "every chain read: both count");
+    }
+}
+
+#[cfg(test)]
+mod own_names_tests {
+    use super::*;
+    use zikaron::json::Value;
+
+    #[test]
+    fn an_original_named_as_a_file_the_kit_carries_for_itself_takes_the_next_number_and_the_kit_lays() {
+        let secret = crate::key::Secret::take([9u8; 32]).expect("a key");
+        let g = crate::entryx::seal_under(zikaron_glue::book::Law::Two, &secret, "genesis", 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("开端".into()))])).expect("genesis");
+        for own in zikaron_glue::kitnames::kit_own() {
+            let mut b = zikaron_glue::pack::Bundle { entries: vec![g.bytes.clone()], ..Default::default() };
+            let bytes = format!("the author's own {own}\n").into_bytes();
+            let read = vec![Original { name: own.to_string(), digests: vec![zikaron_glue::recording::content_of(&bytes)], read: Read::File(bytes.clone()) }];
+            let landed = attach_all(read, false, &mut b).unwrap_or_else(|f| panic!("{own}: attached: {f:?}"));
+            assert!(landed.len() == 1 && landed[0] != own, "{own}: the original lands under another name: {landed:?}");
+            let (pairs, _) = zikaron_glue::pack::enumerate(b).unwrap_or_else(|t| panic!("{own}: the kit lays: {t:?}"));
+            let carried = pairs.iter().filter(|(_, x)| *x == bytes).count();
+            assert_eq!(carried, 1, "{own}: the original is carried once");
+            let manifest = pairs.iter().find(|(p, _)| p == zikaron_glue::names::MANIFEST).map(|(_, x)| String::from_utf8_lossy(x).into_owned()).unwrap_or_default();
+            let shown = match own.rsplit_once('.') {
+                Some((stem, ext)) => format!("{stem} (2).{ext}"),
+                None => format!("{own} (2)"),
+            };
+            assert!(manifest.contains(&shown), "{own}: the name it was given travels with it: {shown}");
+        }
     }
 }

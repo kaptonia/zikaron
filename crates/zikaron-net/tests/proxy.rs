@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use zikaron_net::{parse, post_json, read_system_with, set_choice, Ask, Choice, Fail, Kind, Limits, Proxy, SystemProxies};
+use zikaron_net::{line, parse, post_json, read_system_with, set_choice, Ask, Choice, Fail, Kind, Limits, Line, Proxy, SystemProxies};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -424,4 +424,152 @@ fn a_kept_connection_is_kept_under_its_way_out() {
     set_choice(manual(Kind::Http, a));
     assert_eq!(ask(), Some(200));
     assert_eq!((a_seen.lock().expect("a").len(), conns.load(Ordering::SeqCst)), (1, 2), "back on the first: its kept connection");
+}
+
+fn asked_over(l: &mut Line) -> Vec<u8> {
+    l.send(b"POST / HTTP/1.1\r\nHost: node\r\nContent-Length: 2\r\n\r\n{}", Duration::from_secs(5)).expect("sent");
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !got.ends_with(b"}") {
+        match l.read(&mut buf, Duration::from_secs(5)) {
+            Ok(Some(n)) => got.extend_from_slice(&buf[..n]),
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    got
+}
+
+#[test]
+fn a_line_goes_the_way_an_exchange_to_the_same_address_goes() {
+    let _turn = turn();
+    read_system_with(nothing);
+    let node = node();
+    let through = |got: &[u8]| got.starts_with(b"HTTP/1.1 200") && got.ends_with(b"{\"through\":true}");
+
+    set_choice(Choice::Off);
+    let mut l = line(&parse(&format!("http://127.0.0.1:{node}/")).expect("address"), &limits()).expect("a straight line");
+    assert!(through(&asked_over(&mut l)), "straight");
+
+    let (p, seen) = connect_proxy(node, None);
+    set_choice(manual(Kind::Http, p));
+    let mut l = line(&parse(&format!("http://node.invalid:{node}/")).expect("address"), &limits()).expect("a line through the HTTP proxy");
+    assert!(through(&asked_over(&mut l)), "through the HTTP proxy");
+    assert_eq!(seen.lock().expect("seen").first().cloned(), Some(format!("CONNECT node.invalid:{node} HTTP/1.1")));
+
+    let (p, seen) = socks_proxy(node, None);
+    set_choice(manual(Kind::Socks5, p));
+    let mut l = line(&parse(&format!("http://node.invalid:{node}/")).expect("address"), &limits()).expect("a line through the SOCKS5 proxy");
+    assert!(through(&asked_over(&mut l)), "through the SOCKS5 proxy");
+    assert_eq!(seen.lock().expect("seen").first().cloned(), Some(format!("node.invalid:{node}")));
+
+    let (p, _) = connect_proxy(node, Some("HTTP/1.1 403 Forbidden"));
+    set_choice(manual(Kind::Http, p));
+    let t = parse(&format!("http://node.invalid:{node}/")).expect("address");
+    let said = |r: Result<(), Fail>| match r {
+        Err(Fail::Proxy(s)) => s.contains("403"),
+        _ => false,
+    };
+    assert!(said(line(&t, &limits()).map(|_| ())), "a proxy's refusal is said as the exchange says it");
+    assert!(said(post_json(&t, b"{}", &limits(), Ask::Once).map(|_| ())));
+    set_choice(Choice::Off);
+}
+
+fn held_back(release: Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let release = release.clone();
+            std::thread::spawn(move || {
+                let mut s = s;
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let _ = s.write_all(b"later");
+                let mut buf = [0u8; 64];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 || s.write_all(&buf[..n]).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn a_read_with_nothing_within_its_wait_says_nothing_and_the_line_stays_open() {
+    let _turn = turn();
+    set_choice(Choice::Off);
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let port = held_back(release.clone());
+    let mut l = line(&parse(&format!("http://127.0.0.1:{port}/")).expect("address"), &limits()).expect("a line");
+    let mut buf = [0u8; 64];
+    let began = std::time::Instant::now();
+    assert_eq!(l.read(&mut buf, Duration::from_millis(300)), Ok(None), "nothing within the wait");
+    assert!(began.elapsed() >= Duration::from_millis(300) && began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    assert_eq!(l.read(&mut buf, Duration::ZERO), Ok(None), "no wait: nothing yet");
+    release.store(true, Ordering::SeqCst);
+    let mut got = Vec::new();
+    while got.len() < 5 {
+        let n = l.read(&mut buf, Duration::from_secs(5)).expect("read").expect("the bytes that came later");
+        got.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(got, b"later");
+    l.send(b"ping", Duration::from_secs(5)).expect("the line is still open");
+    let mut back = Vec::new();
+    while back.len() < 4 {
+        let n = l.read(&mut buf, Duration::from_secs(5)).expect("read").expect("echoed");
+        back.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(back, b"ping");
+}
+
+#[test]
+fn a_line_reads_and_writes_after_its_opening_deadline() {
+    let _turn = turn();
+    set_choice(Choice::Off);
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let port = held_back(release);
+    let opening = Limits { deadline: Duration::from_millis(200), max_answer: 0 };
+    let mut l = line(&parse(&format!("http://127.0.0.1:{port}/")).expect("address"), &opening).expect("a line");
+    std::thread::sleep(Duration::from_millis(400));
+    let mut buf = [0u8; 64];
+    let mut got = Vec::new();
+    while got.len() < 5 {
+        let n = l.read(&mut buf, Duration::from_secs(5)).expect("read past the opening deadline").expect("bytes");
+        got.extend_from_slice(&buf[..n]);
+    }
+    l.send(b"after", Duration::from_secs(5)).expect("written past the opening deadline");
+    let mut back = Vec::new();
+    while back.len() < 5 {
+        let n = l.read(&mut buf, Duration::from_secs(5)).expect("read").expect("echoed");
+        back.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!((got.as_slice(), back.as_slice()), (&b"later"[..], &b"after"[..]));
+}
+
+#[test]
+fn a_line_put_down_is_not_kept_for_the_next_exchange() {
+    let _turn = turn();
+    read_system_with(nothing);
+    set_choice(Choice::Off);
+    let (node, conns) = keeping_node();
+    let t = parse(&format!("http://127.0.0.1:{node}/")).expect("address");
+    let mut l = line(&t, &limits()).expect("a line");
+    l.send(b"POST / HTTP/1.1\r\nHost: node\r\nContent-Length: 2\r\n\r\n{}", Duration::from_secs(5)).expect("sent");
+    let mut buf = [0u8; 256];
+    let mut got = Vec::new();
+    while !got.ends_with(b"{}") {
+        let n = l.read(&mut buf, Duration::from_secs(5)).expect("read").expect("answered");
+        got.extend_from_slice(&buf[..n]);
+    }
+    assert!(got.starts_with(b"HTTP/1.1 200"), "a keep-alive answer over the line");
+    drop(l);
+    assert_eq!(post_json(&t, b"{}", &limits(), Ask::Read).map(|a| a.status).ok(), Some(200));
+    assert_eq!(conns.load(Ordering::SeqCst), 2, "the exchange opened its own connection: the line was not kept");
+    assert_eq!(post_json(&t, b"{}", &limits(), Ask::Read).map(|a| a.status).ok(), Some(200));
+    assert_eq!(conns.load(Ordering::SeqCst), 2, "and the exchange's own is kept as before");
 }

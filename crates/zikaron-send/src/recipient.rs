@@ -175,7 +175,13 @@ pub fn key_for(address: &[u8; 20], nets: Vec<Net>, readonly: &[Net], mut unread:
     if nets.is_empty() && unread.is_empty() {
         unread.push("NO_NETWORK".to_string());
     }
-    match key_of(&nets, address) {
+    let found = key_of(&nets, address);
+    if !matches!(found, Found::Key(_)) && !(matches!(found, Found::NoAnchor) && unread.is_empty()) {
+        for n in &nets {
+            unread.extend(zikaron_anchor::action::index_misses(n.chain).iter().map(|m| format!("{} {}", n.chain, m.evidence())));
+        }
+    }
+    match found {
         Found::Key(k) => zikaron_seal::crypto::point(&k).ok_or((Why::KeyShape, String::new())),
         Found::NoAnchor if unread.is_empty() => Err((Why::NotAnchored, String::new())),
         Found::NoAnchor => Err((Why::ChainUnread, unread.join(" \u{b7} "))),

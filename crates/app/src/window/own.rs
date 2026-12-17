@@ -34,6 +34,10 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainReads => Key::TaskChainReads,
         Kind::ChainGas => Key::TaskChainGas,
+        Kind::TestChains => Key::TaskTestChains,
+        Kind::BridgeTrial => Key::TaskBridgeTrial,
+        Kind::BridgeSend => Key::TaskBridgeSend,
+        Kind::BridgeRead => Key::TaskBridgeRead,
         Kind::Gas => Key::U3GasEstimate,
         Kind::Take => Key::TaskTake,
         Kind::Record => Key::TaskRecord,
@@ -111,7 +115,7 @@ impl Win {
 
 pub(super) const APP_ID: &str = "zikaron-desk";
 
-const GAS_UNIT: &str = "ETH";
+pub(super) const GAS_UNIT: &str = "ETH";
 
 pub(super) fn icon() -> egui::IconData {
     egui::IconData { rgba: crate::about::ICON.to_vec(), width: 256, height: 256 }
@@ -159,6 +163,8 @@ impl Win {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum OwnChainPress {
     MakeWrite(u64),
+    Bridge(u64, u64),
+    Copied,
 }
 
 fn rank_of(s: zikaron_seal::ground::Standing) -> u8 {
@@ -215,6 +221,18 @@ impl Win {
         self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
     }
 
+    pub(super) fn own_chain_log_indexes(&self, chain: u64) -> Vec<(String, bool)> {
+        self.shell.settings.chain(chain).map(|c| c.log_indexes.iter().map(|u| (u.clone(), crate::chainx::log_index_in_use(c, u))).collect()).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_log_index_add(&self, chain: u64, url: &str) -> Action {
+        Action::AddLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
+    pub(super) fn own_chain_log_index_remove(&self, chain: u64, url: &str) -> Action {
+        Action::RemoveLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
     pub(super) fn own_chain_rest(&self, chain: u64) -> Option<Vec<(String, String, String)>> {
         if !self.shell.settings.rest_on {
             return None;
@@ -229,6 +247,7 @@ impl Win {
 
     pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
         match self.shell.settings.chain(chain).map(|c| c.standing) {
+            Some(zikaron_seal::ground::Standing::Watch) if self.shell.settings.test_mode() && crate::deploy::in_test_set(chain) => Err(t(Key::FaultWhatTestModeFixed).to_string()),
             Some(zikaron_seal::ground::Standing::Watch) => Ok(()),
             Some(_) => Err(t(Key::FaultWhatChainKept).to_string()),
             None => Err(String::new()),
@@ -236,16 +255,17 @@ impl Win {
     }
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
-        let s = &self.shell.settings;
-        let c = s.chain(chain)?;
+        let c = self.shell.settings.chain(chain)?;
+        let bridged = self.bridge_rows(ui, f, chain);
         if c.standing == zikaron_seal::ground::Standing::Write {
             self.own_write_folds(ui, f);
-            return None;
+            return bridged;
         }
-        if s.test_mode() {
-            return None;
+        if self.shell.settings.test_mode() {
+            return bridged;
         }
-        f.go(ui, t(Key::ChainMakeWrite), "", true, "").clicked().then_some(OwnChainPress::MakeWrite(chain))
+        let made = f.go(ui, t(Key::ChainMakeWrite), "", true, "").clicked().then_some(OwnChainPress::MakeWrite(chain));
+        bridged.or(made)
     }
 
     fn own_write_folds(&self, ui: &mut egui::Ui, f: &mut card::Form) {
@@ -286,6 +306,8 @@ impl Win {
     pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
         match p {
             OwnChainPress::MakeWrite(chain) => self.chain_move_open(chain, now),
+            OwnChainPress::Bridge(from, to) => self.bridge_open(from, to),
+            OwnChainPress::Copied => self.toasts.say(t(Key::SaidCopied), Tone::Note, now),
         }
     }
 
@@ -341,11 +363,11 @@ impl Win {
     }
 
     pub(super) fn own_chain_saved(&self, r: &Applied) -> bool {
-        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. })
+        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. } | Applied::LogIndexAdded { .. })
     }
 
     pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
-        crate::own::Contract::ALL.iter().map(|k| (t(k.label()).to_string(), crate::own::prefilled(*k, None))).collect()
+        crate::own::Contract::ALL.iter().map(|k| (t(k.label()).to_string(), crate::own::prefilled(*k, ""))).collect()
     }
 
     pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
@@ -706,6 +728,9 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         Action::CheckChain { .. } => Key::TaskChainCheck,
         Action::ReadChains => Key::TaskChainReads,
         Action::ReadChainGas => Key::TaskChainGas,
+        Action::Bridge { estimate: true, .. } => Key::TaskBridgeTrial,
+        Action::Bridge { .. } => Key::TaskBridgeSend,
+        Action::ReadBridges { .. } => Key::TaskBridgeRead,
         Action::SetCliPath { on: true } => Key::TaskCliPath,
         Action::SetCliPath { on: false } => Key::ActCliPathOff,
         Action::SetCliAlone { .. } => Key::ActCliAlone,
@@ -790,6 +815,8 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::SetRestMode { .. }
         | Action::AddRest { .. }
         | Action::RemoveRest { .. }
+        | Action::AddLogIndex { .. }
+        | Action::RemoveLogIndex { .. }
         | Action::FaceAccount { .. }
         | Action::FaceName { .. }
         | Action::FaceRelease { .. }

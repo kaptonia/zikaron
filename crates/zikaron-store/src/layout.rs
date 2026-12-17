@@ -5,6 +5,14 @@ pub const NAME_HEX_LEN: usize = 64;
 pub const TMP_PREFIX: &str = ".zks-tmp-";
 pub const TMP_NONCE_LEN: usize = 16;
 pub const SYSTEM_SIDE: (&str, &str) = (".DS_Store", "._");
+pub const LOCK_SUFFIX: &str = ".zks-lock";
+
+pub fn lock_beside(root: &Path) -> Option<PathBuf> {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(root.file_name()?);
+    name.push(LOCK_SUFFIX);
+    Some(root.parent()?.join(name))
+}
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct EntryName(String);

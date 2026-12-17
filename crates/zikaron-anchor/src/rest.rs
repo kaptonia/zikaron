@@ -66,8 +66,10 @@ pub fn of_lane(url: &str) -> Option<(&str, u64)> {
     Some((base, chain.parse().ok()?))
 }
 
+pub const PLACE_SCHEME: &str = "rest://";
+
 fn place_at(authority: &str) -> String {
-    format!("rest://{authority}")
+    format!("{PLACE_SCHEME}{authority}")
 }
 
 pub fn place(url: &str) -> Option<String> {

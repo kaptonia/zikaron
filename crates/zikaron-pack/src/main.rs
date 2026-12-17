@@ -28,8 +28,13 @@ fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         Some("notices") => {
             let (mut target, mut out, mut roots, mut with) = (None, None, Vec::new(), Vec::new());
+            let mut features = zikaron_pack::notices::Features::Default;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
+                if a == "--no-default-features" {
+                    features = zikaron_pack::notices::Features::NoDefault;
+                    continue;
+                }
                 let v = it.next().ok_or_else(|| format!("{a} wants a value"))?;
                 match a.as_str() {
                     "--target" => target = Some(v.clone()),
@@ -47,9 +52,37 @@ fn run(args: &[String]) -> Result<String, String> {
             let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
             let r: Vec<&str> = roots.iter().map(String::as_str).collect();
-            let text = zikaron_pack::notices::make(&cargo, &manifest, &target, &r, &with)?;
+            let text = match features {
+                zikaron_pack::notices::Features::Default => zikaron_pack::notices::make(&cargo, &manifest, &target, &r, &with)?,
+                zikaron_pack::notices::Features::NoDefault => zikaron_pack::notices::make_with(&cargo, &manifest, &target, &r, &with, features)?,
+            };
             write(&out, text.as_bytes())?;
             Ok(format!("notices: {} crates for {target} written to {out}", text.lines().take_while(|l| !l.trim().is_empty()).count()))
+        }
+        Some("own-licences") => {
+            let (mut into, mut page) = (None, None);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                let v = it.next().ok_or_else(|| format!("{a} wants a value"))?;
+                match a.as_str() {
+                    "--into" => into = Some(PathBuf::from(v)),
+                    "--page" => page = Some(v.clone()),
+                    other => return Err(format!("unknown argument {other}")),
+                }
+            }
+            if into.is_none() && page.is_none() {
+                return Err("usage: own-licences [--into <folder>] [--page <file>]".into());
+            }
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let names = zikaron_pack::own::LICENCES;
+            let parts = zikaron_pack::notices::own_licences(&root, names)?;
+            if let Some(d) = &into {
+                zikaron_pack::notices::lay_own_licences(&root, names, d)?;
+            }
+            if let Some(p) = &page {
+                write(p, zikaron_pack::notices::own_licence_page(&parts).as_bytes())?;
+            }
+            Ok(format!("own licences: {}", names.join(", ")))
         }
         Some("hfs-owners") => {
             let [_, img, flag, epoch] = args else { return Err("usage: hfs-owners <image> --epoch <seconds>".into()) };
@@ -115,12 +148,12 @@ fn run(args: &[String]) -> Result<String, String> {
             let (dist, out) = (dist.ok_or("--dist is required")?, out.ok_or("--out is required")?);
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
             let cells = zikaron_pack::installcheck::run(&root, &dist, &out, &zikaron_pack::own::WINDOWS)?;
-            let failed: Vec<&str> = cells.iter().filter(|c| !c.ok).map(|c| c.name).collect();
+            let failed: Vec<String> = cells.iter().filter(|c| !c.ok).map(zikaron_pack::installcheck::failing).collect();
             let at = out.join(zikaron_pack::installcheck::READINGS);
             if failed.is_empty() {
                 Ok(format!("windows-check: {} cells hold, readings in {}", cells.len(), at.display()))
             } else {
-                Err(format!("windows-check: {} of {} cells fail ({}), readings in {}", failed.len(), cells.len(), failed.join(", "), at.display()))
+                Err(format!("windows-check: {} of {} cells fail ({}), readings in {}", failed.len(), cells.len(), failed.join("; "), at.display()))
             }
         }
         Some("appimage-runtime") => {
@@ -158,6 +191,29 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("elf-needed: libraries past the table:\n{}", over.join("\n")))
             }
         }
+        Some("fonts-in") => {
+            let [_, program] = args else { return Err("usage: fonts-in <program>".into()) };
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let found = zikaron_pack::notices::fonts_in(&root, &read(program)?)?;
+            Ok(found.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"))
+        }
+        Some("elf-static") if args.len() > 1 => {
+            let mut said = Vec::new();
+            let mut over = Vec::new();
+            for f in &args[1..] {
+                let all = zikaron_pack::elf::needed(&read(f)?).map_err(|e| format!("{f}: {e}"))?;
+                if all.is_empty() {
+                    said.push(f.clone());
+                } else {
+                    over.push(format!("{f}: {}", all.join(" ")));
+                }
+            }
+            if over.is_empty() {
+                Ok(format!("elf-static: {} links no library", said.join(", ")))
+            } else {
+                Err(format!("elf-static: built to stand alone, yet linked to libraries:\n{}", over.join("\n")))
+            }
+        }
         Some("no-paths") if args.len() > 1 => {
             let cwd = std::env::current_dir().ok().map(|p| p.display().to_string());
             let needles = zikaron_pack::paths::needles(|k| std::env::var(k).ok(), cwd);
@@ -173,6 +229,6 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("no-paths: {} places carry this machine's paths:\n{}", hits.len(), hits.join("\n")))
             }
         }
-        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|windows|windows-check|appimage-runtime|no-paths ...".into()),
+        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|elf-static|fonts-in|windows|windows-check|appimage-runtime|no-paths ...".into()),
     }
 }

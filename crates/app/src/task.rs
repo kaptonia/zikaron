@@ -214,6 +214,10 @@ pub enum Done {
     ChainRead { chain: u64, verdicts: crate::own::Verdicts },
     ChainsRead(Vec<(u64, crate::own::Verdicts)>),
     ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas, turn: u64 },
+    BridgeTried(crate::bridge::Trial),
+    Bridged(crate::bridge::Sent),
+    Bridges { shown: crate::bridge::Shown, found: Option<String>, scanned: Vec<crate::bridge::Scanned> },
+    TestChain { checked: Vec<(crate::own::Verdicts, zikaron_seal::ground::Chain)> },
     FileDigests { path: String, turn: u64, got: Option<Result<(crate::anchorx::Source, Vec<String>), Fault>> },
     ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)>, turn: u64 },
     Submitted {
@@ -362,6 +366,7 @@ pub struct Tasks {
     flying_serial: std::collections::BTreeMap<Kind, u64>,
     hands: Vec<(Kind, u64, JoinHandle<()>)>,
     carried: Option<zikaron_anchor::action::Action>,
+    log_indexes: zikaron_send::node::IndexTable,
     turnless: std::collections::BTreeSet<Kind>,
     count_root: Option<std::path::PathBuf>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -394,6 +399,7 @@ impl Tasks {
             flying_serial: std::collections::BTreeMap::new(),
             hands: Vec::new(),
             carried: None,
+            log_indexes: zikaron_send::node::IndexTable::default(),
             turnless: std::collections::BTreeSet::new(),
             count_root: None,
             waker: None,
@@ -416,6 +422,10 @@ impl Tasks {
 
     pub fn count_under(&mut self, root: Option<std::path::PathBuf>) {
         self.count_root = root;
+    }
+
+    pub fn read_logs_at(&mut self, indexes: zikaron_send::node::IndexTable) {
+        self.log_indexes = indexes;
     }
 
     pub fn carry(&mut self, action: Option<zikaron_anchor::action::Action>) {
@@ -525,6 +535,7 @@ impl Tasks {
         let failed_tx = self.tx.clone();
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
+        let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { zikaron_send::node::IndexTable::default() };
         let judged = kind.keeps_notices().then(Kind::keeper).flatten();
         let carried = self.carried.clone().filter(|_| kind.carries());
         let count_at = self.count_root.clone().filter(|_| kind.writes_local() && !self.turnless.contains(&kind));
@@ -541,6 +552,7 @@ impl Tasks {
                 if let Some(k) = judged {
                     zikaron_anchor::action::keep_judged_in(k);
                 }
+                zikaron_send::node::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
                     Ok(r) => r,
                     Err(p) => Err(Fault::known(

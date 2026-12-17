@@ -220,6 +220,14 @@ pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, zika
     }
 }
 
+pub fn open_with_passcode(pin: &str) -> Result<Opened, zikaron_seal::Trouble> {
+    use zikaron_seal::{Code, Trouble};
+    let at = here().map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
+    mark();
+    vault::unlock(&at, pin)?;
+    Ok(Opened(()))
+}
+
 pub fn drop_credential() -> Result<bool, Fault> {
     Ok(zikaron_seal::credential::remove(&crate::home::machine_dir()?, crate::places::key_account())?)
 }

@@ -37,7 +37,6 @@ pub const FEE_HISTORY_FACTS: [&str; 1] = ["reward"];
 pub const TX_FACTS: [&str; 3] = ["blockNumber", "from", "input"];
 pub const RECEIPT_FACTS: [&str; 2] = ["blockNumber", "status"];
 pub const RECEIPT_MAYBE: [&str; 1] = ["l1Fee"];
-pub const RECEIPT_READ: [&str; 3] = ["blockNumber", "l1Fee", "status"];
 
 pub const NOT_YET_METHODS: [&str; 2] = ["eth_getTransactionByHash", "eth_getTransactionReceipt"];
 
@@ -71,10 +70,52 @@ pub fn maybe_of(method: &str) -> &'static [&'static str] {
 
 pub fn facts_of(method: &str, params: &Value) -> Option<&'static [&'static str]> {
     match rule_of(method, params) {
-        Rule::Facts(_) if !maybe_of(method).is_empty() => Some(&RECEIPT_READ),
+        Rule::Facts(facts) if !maybe_of(method).is_empty() => Some(with_maybe_facts(facts, maybe_of(method))),
         Rule::Facts(facts) => Some(facts),
         Rule::Middle(s) => Some(s.facts()),
         _ => None,
+    }
+}
+
+type Facts = &'static [&'static str];
+
+fn with_maybe_facts(facts: Facts, maybe: Facts) -> Facts {
+    static READ: std::sync::Mutex<Vec<(Facts, Facts, Facts)>> = std::sync::Mutex::new(Vec::new());
+    let mut held = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, read)) = held.iter().find(|(f, m, _)| *f == facts && *m == maybe) {
+        return read;
+    }
+    let mut read: Vec<&'static str> = facts.iter().chain(maybe).copied().collect();
+    read.sort_unstable();
+    read.dedup();
+    let read: Facts = Box::leak(read.into_boxed_slice());
+    held.push((facts, maybe, read));
+    read
+}
+
+pub fn read_named(facts: &[&str], w: &W) -> Option<Value> {
+    wire::to_core(&wire::project(w, facts))
+}
+
+pub fn judge_named(facts: &[&str], answers: Vec<(String, Result<W, Missing>)>) -> Result<Judged, NoReading> {
+    let mut runs: Vec<Named> = Vec::new();
+    let mut missing: Vec<(String, Missing)> = Vec::new();
+    for (name, got) in answers {
+        match got.map(|w| read_named(facts, &w).ok_or_else(|| Missing::Unreadable(wire::write(&w)))) {
+            Ok(Ok(v)) => runs.push((name, v)),
+            Ok(Err(m)) | Err(m) => missing.push((name, m)),
+        }
+    }
+    if runs.is_empty() {
+        return Err(NoReading::NoneAnswered(missing));
+    }
+    let names: Vec<String> = runs.iter().map(|(n, _)| n.clone()).collect();
+    match endpoints::agree(runs) {
+        Ok(r) => {
+            let differed = endpoints::left_out(&names, &r);
+            Ok(stood(Judged { value: r.fragment, single_source: r.single_source, sources: r.sources, missing, differed }))
+        }
+        Err(d) => Err(NoReading::Differ(d)),
     }
 }
 

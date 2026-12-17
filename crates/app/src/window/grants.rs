@@ -9,7 +9,11 @@ pub(super) enum OutSheet {
 }
 
 fn ymd(secs: u64) -> datepick::Day {
-    datepick::parse(&crate::when::day(secs)).unwrap_or((1970, 1, 1))
+    ymd_in(crate::when::zone(), secs)
+}
+
+fn ymd_in(zone: crate::when::Zone, secs: u64) -> datepick::Day {
+    datepick::parse(&crate::when::day_in(zone, secs)).unwrap_or((1970, 1, 1))
 }
 
 fn month_short(m: u32) -> &'static str {
@@ -31,7 +35,7 @@ fn month_short(m: u32) -> &'static str {
 }
 
 pub(super) fn span_say(w: Option<(u64, u64)>) -> String {
-    super::faces::window_long(w)
+    super::faces::window_long(w, crate::when::zone())
 }
 
 fn days_say(a: u64, b: u64) -> String {
@@ -63,15 +67,15 @@ fn days_from_civil((y, m, d): datepick::Day) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn local_of(at: u64) -> i64 {
-    let shown = crate::when::when(at);
+fn local_in(zone: crate::when::Zone, at: u64) -> i64 {
+    let shown = crate::when::when_in(zone, at);
     let num = |a: usize, b: usize| shown.get(a..b).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    days_from_civil(ymd(at)) * 86_400 + num(11, 13) * 3600 + num(14, 16) * 60 + num(17, 19)
+    days_from_civil(ymd_in(zone, at)) * 86_400 + num(11, 13) * 3600 + num(14, 16) * 60 + num(17, 19)
 }
 
-fn at_local(day: datepick::Day, of_day: u64) -> u64 {
+fn at_local(day: datepick::Day, of_day: u64, zone: crate::when::Zone) -> u64 {
     let here = days_from_civil(day) * 86_400 + of_day as i64;
-    let offset = |at: i64| local_of(at.max(0) as u64) - at.max(0);
+    let offset = |at: i64| local_in(zone, at.max(0) as u64) - at.max(0);
     let first = here - offset(here);
     (here - offset(first)).max(0) as u64
 }
@@ -83,18 +87,18 @@ fn parts_of<const N: usize>(table: &[(Key, u64, u64); N]) -> [(u64, u64); N] {
     table.map(|(_, most, unit)| (most, unit))
 }
 
-fn custom_start(day: &str, at: &[String; 2], today: datepick::Day) -> Option<u64> {
+fn custom_start(day: &str, at: &[String; 2], today: datepick::Day, zone: crate::when::Zone) -> Option<u64> {
     use zikaron_ui::lasts::Read;
     let of_day = match zikaron_ui::lasts::read(at, &parts_of(&GRANT_START)) {
         Read::Empty => 0,
         Read::Total(n) => n,
         Read::Over(_) => return None,
     };
-    Some(at_local(datepick::parse(day).unwrap_or(today), of_day))
+    Some(at_local(datepick::parse(day).unwrap_or(today), of_day, zone))
 }
 
-fn custom_window(day: &str, at: &[String; 2], lasts: &[String; 3], today: datepick::Day) -> Option<(u64, u64)> {
-    let start = custom_start(day, at, today)?;
+fn custom_window(day: &str, at: &[String; 2], lasts: &[String; 3], today: datepick::Day, zone: crate::when::Zone) -> Option<(u64, u64)> {
+    let start = custom_start(day, at, today, zone)?;
     match zikaron_ui::lasts::read(lasts, &parts_of(&GRANT_LASTS)) {
         zikaron_ui::lasts::Read::Total(n) if n > 0 => Some((start, start + n)),
         _ => None,
@@ -105,15 +109,16 @@ fn lasts_of(n: u64) -> [String; 3] {
     [(n / 86_400).to_string(), (n % 86_400 / 3_600).to_string(), (n % 3_600 / 60).to_string()]
 }
 
-fn lasts_to(day: &str, at: &[String; 2], end: datepick::Day, today: datepick::Day) -> Option<[String; 3]> {
-    let start = custom_start(day, at, today)?;
-    let stop = at_local(end, local_of(start).rem_euclid(86_400) as u64);
+fn lasts_to(day: &str, at: &[String; 2], end: datepick::Day, today: datepick::Day, zone: crate::when::Zone) -> Option<[String; 3]> {
+    let start = custom_start(day, at, today, zone)?;
+    let local_of = |at: u64| local_in(zone, at);
+    let stop = at_local(end, local_of(start).rem_euclid(86_400) as u64, zone);
     (stop > start).then(|| lasts_of(stop - start))
 }
 
-fn custom_of((a, b): (u64, u64)) -> (String, [String; 2], [String; 3]) {
-    let of_day = local_of(a).rem_euclid(86_400) as u64;
-    (datepick::fmt(ymd(a)), [(of_day / 3_600).to_string(), (of_day % 3_600 / 60).to_string()], lasts_of(b.saturating_sub(a)))
+fn custom_of((a, b): (u64, u64), zone: crate::when::Zone) -> (String, [String; 2], [String; 3]) {
+    let of_day = local_in(zone, a).rem_euclid(86_400) as u64;
+    (datepick::fmt(ymd_in(zone, a)), [(of_day / 3_600).to_string(), (of_day % 3_600 / 60).to_string()], lasts_of(b.saturating_sub(a)))
 }
 
 fn block_words(secs: u64, cross: bool) -> (String, String) {
@@ -562,7 +567,7 @@ impl Win {
                 }
             }
         } else {
-            let (f, to) = match custom_window(&self.typed.g_start_day, &self.typed.g_start_at, &self.typed.g_lasts, self.grant_today()) {
+            let (f, to) = match custom_window(&self.typed.g_start_day, &self.typed.g_start_at, &self.typed.g_lasts, self.grant_today(), crate::when::zone()) {
                 Some((a, b)) => (a.to_string(), b.to_string()),
                 None => (String::new(), String::new()),
             };
@@ -739,7 +744,7 @@ impl Win {
                         if let Some(i) = seg::seg(ui, "grant-days", &cells, cur) {
                             if presets[i].0 == 0 && self.ux.u3.grant_days > 0 {
                                 if let Some(w) = window {
-                                    (self.typed.g_start_day, self.typed.g_start_at, self.typed.g_lasts) = custom_of(w);
+                                    (self.typed.g_start_day, self.typed.g_start_at, self.typed.g_lasts) = custom_of(w, crate::when::zone());
                                 }
                             }
                             self.ux.u3.grant_days = presets[i].0;
@@ -845,7 +850,7 @@ impl Win {
             paint::line(ui, s, Type::Body, c(C::Ink3), room);
             return;
         }
-        let start = custom.then(|| custom_start(&self.typed.g_start_day, &self.typed.g_start_at, today)).flatten();
+        let start = custom.then(|| custom_start(&self.typed.g_start_day, &self.typed.g_start_at, today, crate::when::zone())).flatten();
         let [a, b] = datepick::span(ui, "grant-span", datepick::Block { month: &from.0, day: &from.1 }, between, datepick::Block { month: &to.0, day: &to.1 }, [custom, start.is_some()]);
         let Some(start) = start else { return };
         let shown = if self.typed.g_start_day.is_empty() { datepick::fmt(today) } else { self.typed.g_start_day.clone() };
@@ -855,7 +860,7 @@ impl Win {
         }
         let mut end = self.typed.g_to.trim().parse::<u64>().map(|b| datepick::fmt(ymd(b))).unwrap_or_default();
         if datepick::hang(ui, &datepick::block_salt("grant-span", 1), &b, &mut end, Some(ymd(start)), today, words) {
-            if let Some(lasts) = datepick::parse(&end).and_then(|e| lasts_to(&self.typed.g_start_day, &self.typed.g_start_at, e, today)) {
+            if let Some(lasts) = datepick::parse(&end).and_then(|e| lasts_to(&self.typed.g_start_day, &self.typed.g_start_at, e, today, crate::when::zone())) {
                 self.typed.g_lasts = lasts;
             }
         }
@@ -978,32 +983,32 @@ mod tests {
 
     #[test]
     fn an_end_day_writes_the_length_the_window_reads_back() {
-        crate::when::set(crate::when::Zone::Utc);
+        let utc = crate::when::Zone::Utc;
         let at = ["10".to_string(), "30".to_string()];
         let day = 86_400;
-        let l = lasts_to("2026-10-03", &at, (2026, 11, 5), (2026, 1, 1)).expect("a later day");
+        let l = lasts_to("2026-10-03", &at, (2026, 11, 5), (2026, 1, 1), utc).expect("a later day");
         assert_eq!(l, s3("33", "0", "0"));
-        let (a, b) = custom_window("2026-10-03", &at, &l, (2026, 1, 1)).expect("a window");
-        assert_eq!((b - a, crate::when::when(b)), (33 * day, "2026-11-05 10:30:00".to_string()));
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 4), (2026, 1, 1)), Some(s3("1", "0", "0")), "the day after");
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 3), (2026, 1, 1)), None, "the start's own day");
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 9, 30), (2026, 1, 1)), None, "a day before the start");
-        let far = lasts_to("2026-10-03", &at, (2029, 7, 1), (2026, 1, 1)).expect("a later day");
+        let (a, b) = custom_window("2026-10-03", &at, &l, (2026, 1, 1), utc).expect("a window");
+        assert_eq!((b - a, crate::when::when_in(utc, b)), (33 * day, "2026-11-05 10:30:00".to_string()));
+        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 4), (2026, 1, 1), utc), Some(s3("1", "0", "0")), "the day after");
+        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 3), (2026, 1, 1), utc), None, "the start's own day");
+        assert_eq!(lasts_to("2026-10-03", &at, (2026, 9, 30), (2026, 1, 1), utc), None, "a day before the start");
+        let far = lasts_to("2026-10-03", &at, (2029, 7, 1), (2026, 1, 1), utc).expect("a later day");
         assert_eq!(far, s3("1002", "0", "0"));
-        assert_eq!(custom_window("2026-10-03", &at, &far, (2026, 1, 1)), None, "past the days the length holds");
-        assert_eq!(lasts_to("2026-10-03", &["24".to_string(), String::new()], (2026, 11, 5), (2026, 1, 1)), None, "the start does not read");
-        assert_eq!(lasts_to("", &at, (2026, 1, 3), (2026, 1, 1)), Some(s3("2", "0", "0")));
+        assert_eq!(custom_window("2026-10-03", &at, &far, (2026, 1, 1), utc), None, "past the days the length holds");
+        assert_eq!(lasts_to("2026-10-03", &["24".to_string(), String::new()], (2026, 11, 5), (2026, 1, 1), utc), None, "the start does not read");
+        assert_eq!(lasts_to("", &at, (2026, 1, 3), (2026, 1, 1), utc), Some(s3("2", "0", "0")));
     }
 
     #[test]
     fn a_length_is_its_days_hours_and_minutes() {
-        crate::when::set(crate::when::Zone::Utc);
+        let utc = crate::when::Zone::Utc;
         assert_eq!(lasts_of(0), s3("0", "0", "0"));
         assert_eq!(lasts_of(86_400 + 3_600 + 61), s3("1", "1", "1"));
         assert_eq!(lasts_of(1_000 * 86_400), s3("1000", "0", "0"));
         let w = (1_790_000_000, 1_790_000_000 + 30 * 86_400);
-        let (day, at, lasts) = custom_of(w);
-        let back = custom_window(&day, &at, &lasts, (2026, 1, 1)).expect("a window");
+        let (day, at, lasts) = custom_of(w, utc);
+        let back = custom_window(&day, &at, &lasts, (2026, 1, 1), utc).expect("a window");
         assert_eq!(back.1 - back.0, w.1 - w.0);
     }
 }

@@ -68,7 +68,7 @@ fn network_choice(name: &str) -> Result<String, crate::fault::Fault> {
     if !crate::deploy::is_choice(name) {
         return Err(crate::fault::Fault::known(crate::fault::Known::IdentitiesShape, name.to_string()));
     }
-    Ok(name.to_string())
+    Ok(crate::deploy::as_chosen(name).to_string())
 }
 
 pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String>) -> Applied {
@@ -286,9 +286,10 @@ pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Sec
 }
 
 pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crate::fault::Fault> {
+    let name = crate::deploy::as_chosen(name);
     if shell.home.is_some() {
         chain_kept(&shell.settings, shell.rooted, name)?;
-        if !shell.rooted && crate::deploy::is_test_row(name) && !shell.settings.watched().is_empty() {
+        if !shell.rooted && crate::deploy::is_test_row(name) && shell.settings.watched().iter().any(|n| !crate::deploy::in_test_set(n.chain_id)) {
             return Err(crate::fault::Fault::known(crate::fault::Known::TestModeWatching, String::new()));
         }
     }

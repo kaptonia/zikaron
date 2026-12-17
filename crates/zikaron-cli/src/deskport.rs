@@ -77,18 +77,25 @@ pub(crate) fn home_or_refused(a: &Args) -> Option<Answer> {
 pub(crate) fn by_home(a: &Args) -> Answer {
     let Some(p) = port() else { return no_desk() };
     let homed = crate::verbs::accepts(a.verb(), true).unwrap_or_default();
-    for f in crate::verbs::accepts(a.verb(), false).unwrap_or_default().into_iter().filter(|f| *f != "ledger" && !homed.contains(f)).chain(std::iter::once(crate::args::KEY_FILE)) {
+    for f in crate::verbs::accepts(a.verb(), false).unwrap_or_default().into_iter().filter(|f| *f != "ledger" && *f != crate::verbs_own::PASSCODE_FILE && !homed.contains(f)).chain(std::iter::once(crate::args::KEY_FILE)) {
         if !a.many(f).is_empty() {
             out::misuse(Reason::Args, Subject::flag(f), Said::NotWithHomeFlags);
         }
     }
     let mut args = checked(p, a);
     args.push(("ledger".to_string(), a.need("ledger")));
-    let machine = match zikaron_os::machine::here() {
-        Ok((m, _)) => m.display().to_string(),
-        Err(_) => return out::unanswered(Reason::Desktop, vec![]).telling(Said::NoMachine.text().to_string()),
+    let ledger = a.need("ledger");
+    let machine = match crate::desk::machine_of(zikaron_os::parent_dir(std::path::Path::new(&ledger))) {
+        Ok(m) => m.display().to_string(),
+        Err(_) => return crate::desk::absent(crate::codes::Door::NoMachine, Said::NoMachine),
     };
     p.run(a.verb(), &args, Some(&machine))
+}
+
+pub(crate) fn build(a: &Args) -> Answer {
+    let Some(p) = port() else { return no_desk() };
+    let args = checked(p, a);
+    p.run(a.verb(), &args, None)
 }
 
 pub(crate) fn by_data(a: &Args) -> Answer {

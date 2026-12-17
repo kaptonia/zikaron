@@ -442,7 +442,23 @@ pub fn probe_relicense(ctx: &egui::Context, shell: Shell, place: Place, upstream
     (win.shell, texts_of(&out))
 }
 
-pub fn probe_relicense_sign(ctx: &egui::Context, shell: Shell, place: Place, form: [&str; 4], scroll: f32, width: f32, height: f32) -> (Shell, RelicenseSign) {
+fn frames_until(win: &mut Win, run: &mut dyn FnMut(&mut Win, Vec<egui::Event>) -> egui::FullOutput, deadline: std::time::Instant, pause: std::time::Duration, done: &dyn Fn(&Win, &egui::FullOutput) -> bool) -> (egui::FullOutput, usize, bool) {
+    let mut frames = 0;
+    loop {
+        let out = run(win, Vec::new());
+        frames += 1;
+        if done(win, &out) {
+            return (out, frames, true);
+        }
+        if std::time::Instant::now() >= deadline {
+            return (out, frames, false);
+        }
+        std::thread::sleep(pause);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn probe_relicense_sign(ctx: &egui::Context, shell: Shell, place: Place, form: [&str; 4], scroll: f32, width: f32, height: f32, ceiling: std::time::Duration) -> (Shell, RelicenseSign) {
     let role = shell.settings.role;
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
@@ -475,27 +491,24 @@ pub fn probe_relicense_sign(ctx: &egui::Context, shell: Shell, place: Place, for
         out = run(&mut win, Vec::new());
     }
     r.scroll_before = win.ux.nav.scroll_y;
+    let deadline = std::time::Instant::now() + ceiling;
+    let has = |text: &'static str| move |_: &Win, out: &egui::FullOutput| texts_of(out).iter().any(|d| d.text == text);
+    if !texts_of(&out).iter().any(|d| d.text == t(Key::GrantConfirm)) {
+        out = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &has(t(Key::GrantConfirm))).0;
+    }
     if let Some(at) = texts_of(&out).into_iter().filter(|d| d.text == t(Key::GrantConfirm)).last().map(|d| d.rect.center()) {
         let _ = run(&mut win, press_at(at));
         r.confirm_pressed = true;
     }
-    for _ in 0..6 {
-        out = run(&mut win, Vec::new());
-    }
     let go = t(win.anchor_key());
+    out = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &has(go)).0;
     if let Some(at) = texts_of(&out).into_iter().filter(|d| d.text == go).last().map(|d| d.rect.center()) {
         let _ = run(&mut win, press_at(at));
         r.go_pressed = true;
     }
-    for k in 0..400 {
-        if win.ux.u4.relicense_signed {
-            r.signed = true;
-            r.frames_to_sign = k;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let _ = run(&mut win, Vec::new());
-    }
+    let (_, frames, signed) = frames_until(&mut win, &mut run, deadline, std::time::Duration::from_millis(5), &|w: &Win, _: &egui::FullOutput| w.ux.u4.relicense_signed);
+    r.signed = signed;
+    r.frames_to_sign = frames;
     for _ in 0..8 {
         out = run(&mut win, Vec::new());
     }

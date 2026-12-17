@@ -3,11 +3,12 @@ use zikaron::json::Value;
 
 pub const CODE_HASH: &str = "0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca";
 
-pub const ROWS: [(u64, &str, u64); 4] = [
+pub const ROWS: [(u64, &str, u64); 5] = [
     (11_155_111, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 11_998_635),
     (1, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 26_387_027),
     (42_161, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 523_089_291),
     (10, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 159_372_716),
+    (11_155_420, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 52_436_766),
 ];
 
 pub fn row(chain: u64) -> Option<String> {
@@ -120,7 +121,7 @@ mod tests {
         assert_eq!(at(31_337), None, "a chain with no row has no book");
         assert_eq!(from_block(11_155_111), Some(11_998_635));
         assert_eq!(from_block(31_337), None, "a chain with no row has no deployment block");
-        for (chain, block) in [(1, 26_387_027), (42_161, 523_089_291), (10, 159_372_716)] {
+        for (chain, block) in [(1, 26_387_027), (42_161, 523_089_291), (10, 159_372_716), (11_155_420, 52_436_766)] {
             assert_eq!(row(chain), Some(format!("{chain}:0x3db7c505dd25361f1a66f6c5bd96b48df27f668c")), "chain {chain}: the same address as Sepolia's");
             assert_eq!(from_block(chain), Some(block), "chain {chain}: the block read back");
         }

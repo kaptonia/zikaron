@@ -16,7 +16,43 @@ pub fn open_or_create(root: &str) -> Result<LedgerDir, Trouble> {
     LedgerDir::open_or_create(root)
 }
 
-pub fn append(dir: &LedgerDir, entry: &Entry, bytes: &[u8]) -> Result<Stored, Trouble> {
+#[derive(Debug)]
+pub struct Writing {
+    dir: LedgerDir,
+    _held: Option<zikaron_store::ledger::Held>,
+}
+
+impl std::ops::Deref for Writing {
+    type Target = LedgerDir;
+    fn deref(&self) -> &LedgerDir {
+        &self.dir
+    }
+}
+
+pub fn open_to_write(root: &str) -> Result<Writing, Trouble> {
+    crate::seam();
+    Ok(held(LedgerDir::open(root)?))
+}
+
+pub fn create_to_write(root: &str) -> Result<Writing, Trouble> {
+    crate::seam();
+    Ok(held(LedgerDir::open_or_create(root)?))
+}
+
+pub fn open_home_ledger(root: &str) -> Result<Writing, Trouble> {
+    crate::seam();
+    Ok(Writing { dir: LedgerDir::open_or_create(root)?, _held: None })
+}
+
+fn held(dir: LedgerDir) -> Writing {
+    let held = dir.hold();
+    if !held.holds() {
+        crate::out::tell(crate::out::Said::NoWriterLock);
+    }
+    Writing { dir, _held: Some(held) }
+}
+
+pub fn append(dir: &Writing, entry: &Entry, bytes: &[u8]) -> Result<Stored, Trouble> {
     crate::seam();
     let hex = entry.id_hex();
     let name = match EntryName::parse(hex.trim_start_matches("0x")) {

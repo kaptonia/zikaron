@@ -154,7 +154,7 @@ pub fn accessions(eps: &[Endpoint], b: &Basis, root: &[u8; 20]) -> Result<Vec<Va
             }
         }
     }
-    let Some(one) = answers.first() else { return Err(first.unwrap_or_else(|| Trouble::new(Code::NoEndpoint, Why::NoNodes))) };
+    let Some(one) = answers.first() else { return Err(crate::batch::with_left(first.unwrap_or_else(|| Trouble::new(Code::NoEndpoint, Why::NoNodes)), &crate::node::index_said(b.chain))) };
     if answers.iter().any(|a| a != one) {
         return Err(Trouble::new(Code::Disagree, Why::Differ { count: answers.len(), sources: format!("accessions chain {}", b.chain) }));
     }

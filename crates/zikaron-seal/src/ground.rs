@@ -11,6 +11,8 @@ pub const EARLIER: &str = "earlier";
 pub const PUBLISH: &str = "publish";
 pub const REST: &str = "restApis";
 pub const REST_ON: &str = "restApiMode";
+pub const LOG_INDEXES: &str = "logIndexes";
+pub const LOG_INDEXES_SEEDED: &str = "logIndexesSeeded";
 pub const LOG_ASKS: &str = "logAsks";
 pub const NAME: &str = "name";
 pub const NODES: &str = "nodes";
@@ -56,11 +58,13 @@ pub struct Chain {
     pub book: Option<[u8; 20]>,
     pub nodes: Vec<String>,
     pub rest: Vec<String>,
+    pub log_indexes: Vec<String>,
+    pub log_indexes_seeded: Vec<String>,
 }
 
 impl Chain {
     pub fn new(chain_id: u64, standing: Standing, registry: [u8; 20], from_block: u64) -> Chain {
-        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new() }
+        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new() }
     }
 
     pub fn specs(&self) -> Vec<String> {
@@ -88,6 +92,12 @@ impl Chain {
         }
         if !self.rest.is_empty() {
             m.push((REST.to_string(), Value::Arr(self.rest.iter().map(|x| Value::Str(x.clone())).collect())));
+        }
+        if !self.log_indexes.is_empty() {
+            m.push((LOG_INDEXES.to_string(), Value::Arr(self.log_indexes.iter().map(|x| Value::Str(x.clone())).collect())));
+        }
+        if !self.log_indexes_seeded.is_empty() {
+            m.push((LOG_INDEXES_SEEDED.to_string(), Value::Arr(self.log_indexes_seeded.iter().map(|x| Value::Str(x.clone())).collect())));
         }
         Value::Obj(m)
     }
@@ -119,6 +129,8 @@ impl Chain {
             book: registry_of(x.member(BOOK)),
             nodes: texts(x.member(NODES)),
             rest: texts(x.member(REST)),
+            log_indexes: texts(x.member(LOG_INDEXES)),
+            log_indexes_seeded: texts(x.member(LOG_INDEXES_SEEDED)),
         })
     }
 }
@@ -298,6 +310,10 @@ impl Ground {
         }
     }
 
+    pub fn log_indexes_of(&self, chain: u64) -> &[String] {
+        self.of(chain).map_or(&[], |c| c.log_indexes.as_slice())
+    }
+
     pub fn endpoints(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for chain in self.chains() {
@@ -391,6 +407,29 @@ mod tests {
         let two = parse(br#"{"chains":[{"chainId":5,"fromBlock":0,"registry":"0x1111111111111111111111111111111111111111","standing":"write"},{"chainId":5,"fromBlock":1,"registry":"0x2222222222222222222222222222222222222222","standing":"watch"},{"chainId":6,"fromBlock":0,"registry":"0x1111111111111111111111111111111111111111","standing":"write"},{"chainId":7,"fromBlock":0,"registry":"0x1111111111111111111111111111111111111111","standing":"other"}]}"#);
         let got = chains_of(&two);
         assert_eq!(got.iter().map(|c| (c.chain_id, c.standing)).collect::<Vec<_>>(), vec![(5, Standing::Write), (6, Standing::Earlier)], "同链取头一份,第二条写入链读作先前的链,认不得的身份不读");
+    }
+
+    #[test]
+    fn a_file_without_log_index_nodes_reads_them_as_none_and_writes_back_the_same_bytes() {
+        let old = br#"{"chains":[{"chainId":1,"fromBlock":5,"nodes":["https://a.example","https://b.example"],"registry":"0x1111111111111111111111111111111111111111","restApis":["https://r.example/api"],"standing":"write"},{"chainId":10,"fromBlock":0,"registry":"0x2222222222222222222222222222222222222222","standing":"watch"}]}"#;
+        let list = chains_of(&parse(old));
+        assert!(list.iter().all(|c| c.log_indexes.is_empty() && c.log_indexes_seeded.is_empty()), "every node of an old file is a public node; victim: one whose old settings would start asking a node only for logs");
+        let again = zikaron::json::canon_bytes(&Value::Obj(vec![(CHAINS.to_string(), chains_value(&list))]));
+        assert_eq!(again, zikaron::json::canon_bytes(&parse(old)), "read and written again, an old file keeps its bytes");
+    }
+
+    #[test]
+    fn the_log_index_nodes_of_a_chain_read_back_apart_from_its_public_nodes() {
+        let c = Chain { nodes: vec!["https://a.example".into()], log_indexes: vec!["https://logs.example/sepolia".into()], log_indexes_seeded: vec!["https://logs.example/sepolia".into(), "https://gone.example/x".into()], ..Chain::new(11_155_111, Standing::Write, [0x11; 20], 3) };
+        let v = Value::Obj(vec![(CHAINS.to_string(), chains_value(std::slice::from_ref(&c)))]);
+        let back = chains_of(&parse(&zikaron::json::canon_bytes(&v)));
+        assert_eq!(back, vec![c.clone()], "both columns read back as written");
+        let g = Ground { list: back, ..Ground::default() };
+        assert_eq!(g.endpoints(), vec!["11155111=https://a.example".to_string()], "the public nodes alone are the chain's endpoints; victim: one whose log index node is asked receipts and counted as a second source");
+        assert_eq!(g.log_indexes_of(11_155_111), ["https://logs.example/sepolia".to_string()]);
+        assert!(g.log_indexes_of(1).is_empty(), "a chain not kept has none");
+        let odd = parse(br#"{"chains":[{"chainId":1,"fromBlock":0,"logIndexes":["https://l.example",7,null],"registry":"0x1111111111111111111111111111111111111111","standing":"write"}]}"#);
+        assert_eq!(chains_of(&odd)[0].log_indexes, vec!["https://l.example".to_string()], "members not written as text are left out, as the other columns");
     }
 
     #[test]

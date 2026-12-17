@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 license = "MIT"
 
@@ -11,6 +11,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "app"
 path = "src/bin/app.rs"
+required-features = ["desktop"]
 
 [[bin]]
 name = "zikaron"
@@ -28,8 +29,9 @@ zikaron-os = { path = "../zikaron-os" }
 zikaron-seal = { path = "../zikaron-seal" }
 zikaron-send = { path = "../zikaron-send" }
 zikaron-cli = { path = "../zikaron-cli" }
-eframe = { version = "0.34", default-features = false, features = ["glow"] }
-raw-window-handle = "0.6"
+zikaron-ethbridge = { path = "../zikaron-ethbridge" }
+eframe = { version = "0.34", default-features = false, features = ["glow"], optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 bip39 = { version = "2", default-features = false, features = ["alloc"] }
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
@@ -37,20 +39,24 @@ sha2 = "0.10"
 k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"] }
-wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"] }
+eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"], optional = true }
+wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.34", default-features = false, features = ["glow", "x11", "wayland"] }
-rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
-log = "0.4"
-winit = { version = "0.30", default-features = false, features = ["x11"] }
-smithay-client-toolkit = { version = "0.19.2", default-features = false }
-wayland-client = { version = "0.31", features = ["system"] }
-x11-dl = "2.21"
+eframe = { version = "0.34", default-features = false, features = ["glow", "x11", "wayland"], optional = true }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
+log = { version = "0.4", optional = true }
+winit = { version = "0.30", default-features = false, features = ["x11"], optional = true }
+smithay-client-toolkit = { version = "0.19.2", default-features = false, optional = true }
+wayland-client = { version = "0.31", features = ["system"], optional = true }
+x11-dl = { version = "2.21", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.17", default-features = false, optional = true }
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe", "dep:raw-window-handle", "dep:rfd", "dep:log", "dep:winit", "dep:smithay-client-toolkit", "dep:wayland-client", "dep:x11-dl", "dep:wgpu"]
 
 [build-dependencies]
 zikaron-pack = { path = "../zikaron-pack" }

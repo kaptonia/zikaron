@@ -89,11 +89,12 @@ pub fn read(eps: &[Endpoint], chain: u64, sites: revoke::Sites, asked: &zikaron_
     }
     let (urls, eps): (Vec<String>, Vec<Box<dyn zikaron_anchor::rpc::Endpoint + Send>>) = opened.into_iter().unzip();
     let got = zikaron_anchor::scan::notices_agreed(eps, &venue, head, asked);
-    let read: Vec<(String, Value)> = got.read.into_iter().map(|(i, v)| (urls[i].clone(), v)).collect();
+    let read: Vec<(String, Value)> = got.read.into_iter().map(|(i, v)| (zikaron_net::sayable(&urls[i]), v)).collect();
     for (i, r) in got.refused {
-        refused.push(Why::Text(format!("{}: {}", urls[i], crate::agree::scan_tail(&r))));
+        refused.push(Why::Text(format!("{}: {}", zikaron_net::sayable(&urls[i]), crate::agree::scan_tail(&r))));
     }
     let Some((_, first)) = read.first().cloned() else {
+        refused.extend(node::index_said(chain));
         return Err(Unread::Trouble(Trouble::new(Code::Unreachable, Why::Each(refused))));
     };
     let bytes = zikaron::json::canon_bytes(&first);

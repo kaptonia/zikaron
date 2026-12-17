@@ -2,6 +2,79 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.4
+
+This version deposits ETH from Ethereum Mainnet to OP and Arbitrum through the official bridges; a server with no window can have the command line alone, build an encrypted key store and work from a passcode file; logs can be read from nodes that serve logs only, and logs no longer count as single-source; the command line and MCP check a single record file or a ledger folder directly; Windows has one installer whose wizard follows the system language, Chinese or English.
+
+### Upgrading from 0.2.3
+
+- **Install over it; existing data is used as it is**, with no step by hand. This machine's data stays where it is; this version changes no format of ledgers or record kits.
+- When a data folder opens, every chain on the preset registry that still has a preset public node (Ethereum Mainnet, OP Mainnet, Sepolia, OP Sepolia) gets the preset log index node, and logs are read from it; chains whose nodes are all your own, and custom networks, get none. To do without it, remove it under "Settings › Network"; it is not added back.
+- A test-mode data folder, when it opens, gets OP Sepolia as a watched chain once its contracts pass the check.
+- **After upgrading, do not open the same data with 0.2.3 again**: 0.2.3 reads the settings this version writes, but drops each chain's log index nodes as soon as it saves the settings; it does not know the bridge deposit records, and its backups leave them out.
+- Three answers that scripts read have changed:
+  - Logs no longer count as single-source: `singleSource` and `singleSourceChains` say only whether the facts asked of the nodes had one answering node, so scripts reading them will see them lit less often.
+  - When every node refuses a direct `anchor` transaction outright, the answer is `E_SEND_REFUSED` (exit 1) instead of `E_UNREACHABLE` (exit 4), with `token` `BROADCAST_REFUSED` and each node's words in `detail`. A script that retries by exit code should not retry on 1.
+  - When this machine's data folder cannot be found, a plain ledger folder's write, a direct `anchor`, a revocation notice, `hand-over`, `take-over` and opening the vault with a credential answer `E_NO_MACHINE` (exit 1), `token` naming which, and nothing is written.
+- Where a data folder lies inside a machine folder while the environment names another, the command line and MCP now take the credential, the vault and the send records from the machine folder the data folder lies in. A send 0.2.3 left unfinished in the folder the environment names is not seen by this version; finish it in 0.2.3 before upgrading.
+- From 0.2.2, see "Upgrading from 0.2.2" under 0.2.3 below.
+
+### Bridge deposits
+
+- **Deposit ETH from Ethereum Mainnet (from Sepolia in test mode) to OP and Arbitrum through the official bridges**: the source chain's group under "Settings › Network" has "Deposit ETH to {chain}"; while the destination chain is not added yet it reads "Deposit ETH" and says "Add {chain} first".
+- The sheet "Deposit across chains" shows from and to, the route ("{chain} official bridge"), when it arrives (OP "Usually within 30 minutes", Arbitrum "Usually within 60 minutes · run by Arbitrum"), the one transaction to sign and the fee cap; entering an amount or pressing "All" prices it, and "Available" shows the balance.
+- The chain card lists each deposit in flight: "Signing", "Sent · waiting to be on chain", "On chain · waiting to arrive", "Overdue · check the transaction in a block explorer", "Reached {chain} · not credited", "Failed · the execution on {chain} reverted"; it reads again every 30 seconds and says "Deposit arrived · {chain}" on arrival. A route takes no new deposit while the last one has not arrived.
+- Command line: `chain-bridge` (`--amount`, with `--to-chain`, or `--estimate on` to price only) and `chain-bridge-list` (deposits in flight; `--scan on` takes them back from the chain, `--tx` with `--chain` by hash); MCP has the two tools of the same names.
+
+### Test mode
+
+- Test mode writes to Sepolia and watches OP Sepolia, both listed under "Settings › Network"; neither can be removed in test mode, and OP Sepolia goes when test mode is turned off.
+
+### Machines with no window
+
+- **Server packages**: `zikaron-0.2.4-linux-x86_64-musl.tar.gz` and `zikaron-0.2.4-linux-aarch64-musl.tar.gz`, the command line `zikaron` alone, statically linked, needing no system library, with the checksums in `SHA256SUMS-server-linux.txt`.
+- **`vault-init`** builds this machine's key store on a machine with no window: the passcode, importing or creating an identity, the network and the entry that creates the ledger, as the window's first run does. One that stopped midway finishes when run again.
+- **`--passcode-file`**: every verb that reads or writes a data folder can open the vault with a passcode file, with no window open and no credential; `mcp` takes it too. The passcode and the recovery phrase are read from files only (`--passcode-file`, `--mnemonic-file`, or `--mnemonic-out` to make a new one and write it to a file); a file other accounts can read is refused.
+- Built from source, the window is an optional build feature (`--no-default-features` builds the command line alone).
+
+### Nodes and chain reads
+
+- **Log index nodes**: each chain can have nodes that serve logs only. "Settings › Network" lists each chain's "Log index nodes", to add and remove; the command line has `log-index-add`, `log-index-remove`, and `--log-index` on `anchor`, `scan`, `check-grant` and `chain-check`. Logs are read from it and the other facts from the nodes; when it cannot read, the nodes are asked as before. The preset one is used only while the chain still uses a preset public node, and otherwise reads "Not in use · this chain's nodes are all your own". `chain-list` has two more columns per chain, `logIndexes` and `logIndexesIdle`.
+- **Logs no longer count as single-source**: logs that one node alone could read are taken, and the nodes are then asked about them; "single-source" says only whether the facts asked of the nodes had one answering node.
+- The settled margin and how far a node's head may lag follow each chain's block time: the margin is 384 blocks on the two OP chains and 3072 on Arbitrum One; on Arbitrum a node's head up to 512 blocks behind is no longer a failed read.
+
+### Command line and MCP
+
+- **A single record file or a ledger folder**: `kit-verify --kit` takes one record file or a whole ledger folder, answering `entries`, `rejected` and `records` (each with `anchored`); a record that cannot be judged alone is `needsLedger`, and the window says "Cannot be verified alone · Provide the ledger folder or record kit". A link is read where it points.
+- A plain ledger folder takes one write at a time: `init`, the entry-writing verbs, `migrate`, `hand-over` and `take-over` lock the folder, and a second writer waits, so the ledger does not fork.
+- Where a data folder lies inside a machine folder, the command line and MCP take the credential, the vault, the handoff note and the send records from that folder, and MCP judges writing alone by it; with no credential there the answer is `E_CREDENTIAL_MISSING`.
+- `grant-package --package` answers `ok` at the top level.
+- Each line of `scan`'s `unanswered` names the node and its words.
+- `kit-export --file` with a package path that is a file every record kit carries answers `E_KIT_PATH`, `token` `OWN_NAME`.
+- When `mcp`'s input closes, the calls already queued are done and answered.
+
+### Updates
+
+- After cancelling a download, "Check for updates" checks as usual.
+- While checking, the "Check for updates" key itself shows it is busy, and "Download update" cannot be pressed.
+- A standing update notice follows a change of the interface language.
+
+### Installers and licences
+
+- **Windows has one installer**, whose wizard is in Simplified Chinese or English as the system's display language is.
+- This app's licence (`LICENSE-NOTICE`, `LICENSE`, `LICENSE-CC0`) is on the installer's licence page and in every package, the server packages included; "Settings › About" has "This app's licence".
+
+### Interface
+
+- The interface wording was gone over: status lines read "state · detail", an error's second sentence says what to do, and colloquial phrases became standard ones (for example "This read failed", "Check failed · could not reach the release page", "No response").
+- When adding a custom network, changing the chain ID changes the prefilled registry and the other prefilled addresses to that chain's preset values; a cell you changed stays.
+
+### Fixes
+
+- Typing the twelve recovery words key by key, with a space between words, no longer spills into other cells.
+- Taking a record kit's originals, two names that differ only in case are refused only on a system where they land on the same file.
+- An original named exactly as a file every record kit carries (such as `verify.md`) is renamed "name (2)", and the whole kit exports as usual.
+
 ## 0.2.3
 
 This release can check for and download updates in the app, offering a package for install only once it is verified on chain; Windows gets an installer; while waiting for a receipt every node is asked at once and two places giving the same receipt count; and on chains such as OP Mainnet that charge an L1 data fee, estimates, fee caps and balance checks include that fee.

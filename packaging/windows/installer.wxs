@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="$(var.Product)" Manufacturer="$(var.Publisher)" Version="$(var.Version)" UpgradeCode="$(var.UpgradeCode)" Scope="perUserOrMachine" Compressed="yes">
+  <Package Name="$(var.Product)" Manufacturer="$(var.Publisher)" Version="$(var.Version)" UpgradeCode="$(var.UpgradeCode)" ProductCode="$(var.ProductCode)" Scope="perUserOrMachine" Compressed="yes">
     <MajorUpgrade AllowSameVersionUpgrades="yes" MigrateFeatures="no" DowngradeErrorMessage="!(loc.DowngradeRefused)" />
     <MediaTemplate EmbedCab="yes" />
 
@@ -198,9 +198,7 @@
       <Component Id="CommandLine" Directory="APPLICATIONFOLDER">
         <File Id="CommandLineFile" Source="$(var.Laid)\$(var.CliExe)" KeyPath="yes" />
       </Component>
-      <Component Id="Licence" Directory="APPLICATIONFOLDER">
-        <File Id="LicenceFile" Source="$(var.Laid)\$(var.LicenceFile)" KeyPath="yes" />
-      </Component>
+      <ComponentGroupRef Id="Licences" />
       <Component Id="Notices" Directory="APPLICATIONFOLDER">
         <File Id="NoticesFile" Source="$(var.Laid)\$(var.NoticesFile)" KeyPath="yes" />
       </Component>

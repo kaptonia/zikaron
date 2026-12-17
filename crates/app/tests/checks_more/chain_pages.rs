@@ -186,7 +186,7 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
         let _ = s.drain();
         let got = s.chain_gas.each.iter().find(|(c, _)| *c == 777_777).map(|(_, g)| g.clone());
         let Some(app::chainpages::Gas::Failed(why)) = got else { panic!("REST {on}: the row says it was not read: {got:?}") };
-        assert_eq!(why == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why}");
+        assert_eq!(why.spoken() == no_nodes, !on, "REST {on}: nodes unset is said only when the chain has no node in the table its contracts are read through: {why:?}");
     }
 }
 

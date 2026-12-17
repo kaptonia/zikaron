@@ -230,8 +230,7 @@ fn verify(a: &Args, at: &str) -> Answer {
         }
     }
     drop(opened);
-    members.sort_by(|x, y| x.0.cmp(&y.0));
-    crate::hopin::telling(out::verbatim(verbs::verdict_exit(&check), Value::Obj(members)), told)
+    crate::hopin::telling(out::shaped(verbs::verdict_exit(&check), None, members), told)
 }
 
 pub fn clean(a: &Args) -> Answer {

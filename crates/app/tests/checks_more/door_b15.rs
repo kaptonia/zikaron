@@ -403,8 +403,8 @@ fn each_flag_of_the_door_table_reaches_its_action() {
         let flags: Vec<&str> = flags.into_iter().filter(|f| !(verb == "key-import" && *f == "mnemonic-file") && *f != "preset" && !(verb == "history" && matches!(*f, "dir" | "repo")) && !(verb == "held-import" && *f == "dir")).collect();
         let value = |f: &str| match f {
             "anchors" => format!(r#"[{{"chainId":1,"content":"v-{f}-1","payloadKind":"bare","tx":"v-{f}-1"}}]"#),
-            "chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
-            "auto" | "open" | "state" | "exclusive" | "companion" | "estimate" => "on".to_string(),
+            "chain" | "to-chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
+            "auto" | "open" | "state" | "exclusive" | "companion" | "estimate" | "scan" => "on".to_string(),
             "since" => "2026-01-01".to_string(),
             "until" => "2026-12-31".to_string(),
             "for-identity" => format!("0x{}", "Ab".repeat(20)),
@@ -433,8 +433,8 @@ fn each_flag_of_the_door_table_reaches_its_action() {
         assert!(!said.contains("hunter2"), "{verb}: a secret file's text is never in the action's words: {said}");
         for f in flags.iter().filter(|f| !secrets.contains(f) && !(verb == "key-list" && **f == "role") && !matches!(**f, "on-conflict" | "estimate")) {
             let marker = match *f {
-                "chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
-                "auto" | "open" | "state" | "exclusive" | "companion" => "true".to_string(),
+                "chain" | "to-chain" | "secs" | "bytes" | "cap" | "asks" => "4242".to_string(),
+                "auto" | "open" | "state" | "exclusive" | "companion" | "scan" => "true".to_string(),
                 "since" => "2026-01-01".to_string(),
                 "until" => "2026-12-31".to_string(),
                 "for-identity" => format!("0x{}", "ab".repeat(20)),
@@ -454,7 +454,7 @@ fn each_flag_of_the_door_table_reaches_its_action() {
     let refused: Vec<&str> = app::door::verbs().into_iter().map(|(v, _)| v).filter(|v| app::door::turn_of(&shell, &Request { verb: v.to_string(), ..empty.clone() }).is_err()).collect();
     assert_eq!(
         refused,
-        ["history", "auto-anchor", "audit-every", "zone-set", "proxy-set", "key-new", "key-import", "key-label", "identity-switch", "role-switch", "vault-backup-peek", "network-choose", "home-cap", "ledger-fetch", "adopt", "mirror-export", "home-change", "home-move", "queue-entry", "anchor-bump", "chain-remove", "chain-move", "rest-add", "rest-remove", "rest-mode", "log-asks", "face-consent", "publish-set", "kit-link", "kit-drop", "repo-add", "held-import", "held-upstream", "held-note", "review-every", "book-read", "address-remember", "address-forget", "diligence", "face-reseat"],
+        ["history", "auto-anchor", "audit-every", "zone-set", "proxy-set", "key-new", "key-import", "key-label", "identity-switch", "role-switch", "vault-backup-peek", "network-choose", "home-cap", "ledger-fetch", "adopt", "mirror-export", "home-change", "home-move", "queue-entry", "anchor-bump", "chain-remove", "chain-move", "chain-bridge", "rest-add", "rest-remove", "log-index-add", "log-index-remove", "rest-mode", "log-asks", "face-consent", "publish-set", "kit-link", "kit-drop", "repo-add", "held-import", "held-upstream", "held-note", "review-every", "book-read", "address-remember", "address-forget", "diligence", "face-reseat"],
         "a request missing a flag its action needs is refused at the row"
     );
     let named = |given: &str| app::door::turn_of(&shell, &Request { verb: "identity-switch".into(), home: String::new(), args: vec![("id".into(), given.into())] }).err().and_then(|f| f.which());

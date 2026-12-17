@@ -9,7 +9,7 @@ pub const WRITE: [&str; 5] = ["ledger", "key", "root", "seq", "prev"];
 
 pub const KEYED_TOO: [&str; 1] = ["anchor"];
 
-pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
+pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 104] = [
     ("keygen", &[], &[], &[]),
     ("init", &[], &["ledger", "key", "statement", "home"], &[Need::Flag("key"), Need::Flag("ledger")]),
     ("history", &WRITE, &["content", "mark", "toolchain", "note", "file", "dir", "repo", "for-app", "for-identity", "for-ref", "for-seat", "home"], &[Need::Flag("ledger")]),
@@ -18,11 +18,11 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
     ("annotate", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("retract", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("migrate", &[], &["ledger", "key", "statement", "effective", "estimate", "home"], &[Need::Flag("ledger")]),
-    ("anchor", &[], &["key", "endpoint", "form", "registry", "hash", "calldata", "wait-secs", "proxy", "rest-keys", "home", "ledger"], &[]),
-    ("scan", &[], &["endpoint", "fixture", "basis", "proxy", "rest-keys", "ledger"], &[Need::AnyOf(&["ledger", "fixture", "endpoint"])]),
+    ("anchor", &[], &["key", "endpoint", LOG_INDEX, "form", "registry", "hash", "calldata", "wait-secs", "proxy", "rest-keys", "home", "ledger"], &[]),
+    ("scan", &[], &["endpoint", LOG_INDEX, "fixture", "basis", "proxy", "rest-keys", "ledger"], &[Need::AnyOf(&["ledger", "fixture", "endpoint"])]),
     ("audit", &[], &["ledger", "root", "input", "fragment", "out"], &[Need::AnyOf(&["ledger", "input"])]),
-    ("check-grant", &[], &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint", "proxy", "rest-keys"], &[Need::Flag("grant")]),
-    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", "proxy", "rest-keys"], &[]),
+    ("check-grant", &[], &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint", LOG_INDEX, "proxy", "rest-keys"], &[Need::Flag("grant")]),
+    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", LOG_INDEX, "proxy", "rest-keys"], &[]),
     ("badge", &[], &["encode", "decode"], &[Need::OneOf(&["encode", "decode"])]),
     ("kit-export", &[], &["ledger", "root", "note", "out", "entry", "file", "as", "home", "to", "to-key", "endpoint", "proxy", "rest-keys", "originals", "since", "until", "companion", "leave-out"], &[Need::Flag("ledger"), Need::Flag("out")]),
     ("kit-verify", &[], &["kit", "fragment", "originals-to", "work", "file", "home", "ledger", "key"], &[Need::Flag("kit")]),
@@ -32,7 +32,7 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
     ("take-over", &[], &["ledger", "handoff"], &[Need::Flag("ledger"), Need::Flag("handoff")]),
     ("show", &[], &["ledger", "entry", "path"], &[Need::OneOf(&["path", "entry"])]),
     ("contract", &[], &[], &[]),
-    ("mcp", &[], &["rest-keys", "key-file", "endpoint", "proxy"], &[]),
+    ("mcp", &[], &["rest-keys", "key-file", "endpoint", "proxy", PASSCODE_FILE], &[]),
     ("face-table", &[], &["root", "ledger", "home", "endpoint", "proxy", "rest-keys"], &[Need::OneOf(&["root", "ledger", "home"])]),
     ("face-home", &WRITE, &["chain", "endpoint", "proxy", "rest-keys", "home"], &[Need::Flag("ledger")]),
     ("face-account", &WRITE, &["platform", "handle", "note", "endpoint", "proxy", "rest-keys", "home"], &[Need::Flag("ledger")]),
@@ -84,8 +84,12 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
     ("chain-add", &[], &CHAIN_CELLS, &[DATA_OR_HOME, Need::OneOf(&["preset", "chain"])]),
     ("chain-remove", &[], &["data", "chain", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain")]),
     ("chain-move", &[], &["data", "chain", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain")]),
+    ("chain-bridge", &[], &["data", "amount", "to-chain", "estimate", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("amount")]),
+    ("chain-bridge-list", &[], &["data", "scan", "tx", "chain", "ledger", "home"], &[DATA_OR_HOME]),
     ("rest-add", &[], &["data", "chain", "base", "rest-key-file", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain"), Need::Flag("base")]),
     ("rest-remove", &[], &["data", "chain", "base", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain"), Need::Flag("base")]),
+    ("log-index-add", &[], &["data", "chain", "url", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain"), Need::Flag("url")]),
+    ("log-index-remove", &[], &["data", "chain", "url", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("chain"), Need::Flag("url")]),
     ("rest-mode", &[], &["data", "state", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("state")]),
     ("log-asks", &[], &["data", "asks", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("asks")]),
     ("face-consent", &[], &["data", "identity", "role", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("identity"), Need::Flag("role")]),
@@ -109,15 +113,28 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 99] = [
     ("address-forget", &[], &["data", "address", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("address")]),
     ("diligence", &[], &["data", "address", "dir", "work", "window-from", "window-to", "snapshot", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("address")]),
     ("face-reseat", &[], &["data", "entry", "ledger", "home"], &[DATA_OR_HOME, Need::Flag("entry")]),
+    (BUILD, &[], &[PASSCODE_FILE, "mnemonic-file", "mnemonic-out", "label", "name", "statement"], &[Need::Flag(PASSCODE_FILE)]),
 ];
 
 pub const CHAIN_CELLS: [&str; 12] = ["data", "preset", "chain", "name", "from-block", "endpoint", "rest", "registry", "revocations", "book-address", "ledger", "home"];
 
 pub const DATA: &str = "data";
 
+pub const LOG_INDEX: &str = "log-index";
+
+pub const PASSCODE_FILE: &str = "passcode-file";
+
+pub const BUILD: &str = "vault-init";
+
+const NO_VAULT: [&str; 2] = ["init", "vault-backup-peek"];
+
+pub(crate) fn opens_vault(verb: &str, flags: &[&str]) -> bool {
+    !NO_VAULT.contains(&verb) && flags.iter().any(|f| *f == "ledger" || *f == DATA) && !flags.contains(&PASSCODE_FILE)
+}
+
 const DATA_OR_HOME: Need = Need::OneOf(&[DATA, "home"]);
 
-pub const LOCAL: [&str; 67] = [
+pub const LOCAL: [&str; 71] = [
     "auto-anchor",
     "audit-every",
     "zone-set",
@@ -160,8 +177,12 @@ pub const LOCAL: [&str; 67] = [
     "chain-add",
     "chain-remove",
     "chain-move",
+    "chain-bridge",
+    "chain-bridge-list",
     "rest-add",
     "rest-remove",
+    "log-index-add",
+    "log-index-remove",
     "rest-mode",
     "log-asks",
     "face-consent",
@@ -187,8 +208,12 @@ pub const LOCAL: [&str; 67] = [
     "face-reseat",
 ];
 
-pub const REPEATED: [(&str, &str); 36] = [
+pub const REPEATED: [(&str, &str); 40] = [
     ("anchor", "hash"),
+    ("anchor", LOG_INDEX),
+    ("scan", LOG_INDEX),
+    ("check-grant", LOG_INDEX),
+    ("chain-check", LOG_INDEX),
     ("mcp", "endpoint"),
     ("grant", "endpoint"),
     ("revoke", "endpoint"),
@@ -253,7 +278,7 @@ pub(crate) const ALL_FLAGS: [&str; 29] = [
     "subject", "endpoint", "form", "registry", "hash", "calldata", "wait-secs",
 ];
 
-pub(crate) const MORE_FLAGS: [&str; 79] = [
+pub(crate) const MORE_FLAGS: [&str; 84] = [
     "fixture", "basis", "input", "fragment", "now", "hop", "entry",
     "path", "out", "file", "encode", "decode", "proxy", "rest-keys",
     "key-file", "home", "as", "kit", "handoff", "originals-to", "to-key", "originals",
@@ -263,7 +288,8 @@ pub(crate) const MORE_FLAGS: [&str; 79] = [
     "mnemonic-out", "label", "mnemonic-file", "keystore", "keystore-passphrase-file", "id", "dir", "backup-password-file",
     "bytes", "tx", "cap",
     "preset", "from-block", "rest", "revocations", "book-address", "base", "rest-key-file", "state", "asks", "identity", "url", "copy", "on-conflict",
-    "repo", "for-app", "for-identity", "for-ref", "for-seat", "exclusive", "terms-file", "since", "until", "companion", "leave-out", "estimate", "issuer-note", "snapshot",
+    "repo", "for-app", "for-identity", "for-ref", "for-seat", "exclusive", "terms-file", "since", "until", "companion", "leave-out", "estimate", "issuer-note", "snapshot", "amount", "to-chain", "scan",
+    PASSCODE_FILE, LOG_INDEX,
 ];
 
 pub(crate) fn dispatch(a: &Args) -> Answer {
@@ -339,8 +365,12 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "chain-add" => crate::deskport::by_data(a),
         "chain-remove" => crate::deskport::by_data(a),
         "chain-move" => crate::deskport::by_data(a),
+        "chain-bridge" => crate::deskport::by_data(a),
+        "chain-bridge-list" => crate::deskport::by_data(a),
         "rest-add" => crate::deskport::by_data(a),
         "rest-remove" => crate::deskport::by_data(a),
+        "log-index-add" => crate::deskport::by_data(a),
+        "log-index-remove" => crate::deskport::by_data(a),
         "rest-mode" => crate::deskport::by_data(a),
         "log-asks" => crate::deskport::by_data(a),
         "face-consent" => crate::deskport::by_data(a),
@@ -364,6 +394,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "address-forget" => crate::deskport::by_data(a),
         "diligence" => crate::deskport::by_data(a),
         "face-reseat" => crate::deskport::by_data(a),
+        "vault-init" => crate::deskport::build(a),
         "key-words" => crate::desk::on_desktop(),
         "key-primary" => crate::desk::on_desktop(),
         "vault-reseal" => crate::desk::on_desktop(),

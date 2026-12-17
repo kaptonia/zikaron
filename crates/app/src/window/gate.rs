@@ -391,7 +391,7 @@ mod tests {
         d.frame(vec![key(egui::Key::Tab)], &mut words_draw(&mut w));
         d.frame(vec![egui::Event::Paste("abandon abandon".into())], &mut words_draw(&mut w));
         d.typed("x", &mut words_draw(&mut w));
-        assert!(w.pin.is_empty() && w.words[0].expose() == "abandonx", "a short paste leaves focus in the cell");
+        assert!(w.pin.is_empty() && w.words[0].expose() == "abandon" && w.words[1].expose() == "abandonx", "a short paste leaves focus at the end of the last cell it wrote");
     }
 
     #[derive(Default)]

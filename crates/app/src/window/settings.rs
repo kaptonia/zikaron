@@ -138,7 +138,7 @@ impl Win {
         let desktop = path == crate::machine::CliPath::Desktop;
         let unlocked = self.shell.unlocked();
         let alone_say = match (alone, self.shell.credential) {
-            (true, Some(c)) => cli_expiry_said(c.expires),
+            (true, Some(c)) => cli_expiry_said(c.expires, crate::when::zone()),
             _ => String::new(),
         };
         let desktop_say = match (alone, desktop, self.shell.door_why()) {
@@ -320,7 +320,7 @@ impl Win {
         };
         let pin_full = self.ux.cli_pin.chars() == len;
         let trouble = self.ux.cli_trouble.clone();
-        let said = cli_span_said(span, (self.shell.clock)());
+        let said = cli_span_said(span, (self.shell.clock)(), crate::when::zone());
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
@@ -391,7 +391,7 @@ impl Win {
     }
 
     pub(super) fn net_sheet_open(&self) -> bool {
-        self.ux.publish_sheet || self.ux.publish_edit || self.ux.chain_sheet || self.ux.chain_move.is_some()
+        self.ux.publish_sheet || self.ux.publish_edit || self.ux.chain_sheet || self.ux.chain_move.is_some() || self.ux.bridge_sheet.is_some()
     }
 
     pub(super) fn net_sheets_clear(&mut self) {
@@ -402,6 +402,9 @@ impl Win {
         self.ux.chain_trouble = None;
         self.ux.chain_move = None;
         self.ux.move_trouble = None;
+        if self.ux.bridge_sending.is_none() {
+            self.bridge_close();
+        }
     }
 
     pub(super) fn set_publish(&mut self, ui: &mut egui::Ui) {
@@ -856,7 +859,6 @@ impl Win {
             DirSheet::Home => {
                 let a = Action::ChangeHome { root: self.typed.home.clone() };
                 self.act(a, now);
-                self.ux.lang_applied = false;
                 self.ux.dir_sheet = None;
             }
             DirSheet::GrantDir => {
@@ -1012,6 +1014,18 @@ impl Win {
         stagger(ui, 2, |ui| details_card(ui, "about-details", &rows));
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
+                let _ = f.fold(ui, "about-licence", t(Key::SetOwnLicence), crate::about::OWN_LICENCE_FILES, |ui, f| {
+                    f.free(ui, |ui| {
+                        let lines = crate::about::own_licence_lines();
+                        let row_h = Type::MonoSmall.line();
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        zikaron_ui::scroll::nested_rows(ui, egui::ScrollArea::both().id_salt("about-licence-text").max_height(320.0).auto_shrink([false, true]), row_h, lines.len(), |ui, range| {
+                            for l in &lines[range] {
+                                ui.add(egui::Label::new(egui::RichText::new(*l).font(Type::MonoSmall.font()).color(c(C::Ink2)).line_height(Some(row_h))).wrap_mode(egui::TextWrapMode::Extend));
+                            }
+                        });
+                    })
+                });
                 let _ = f.fold(ui, "about-notices", t(Key::SetNotices), &crate::about::count().to_string(), |ui, f| {
                     f.free(ui, |ui| {
                         let lines = crate::about::notice_lines();
@@ -1117,7 +1131,7 @@ fn cli_span(cells: &[String; 3], never: bool) -> Span {
     }
 }
 
-fn cli_span_said(span: Span, now: u64) -> (String, bool) {
+fn cli_span_said(span: Span, now: u64, zone: crate::when::Zone) -> (String, bool) {
     use crate::machine::Lasts;
     match span {
         Span::Empty | Span::Lasts(Lasts::Never) => (String::new(), false),
@@ -1127,13 +1141,13 @@ fn cli_span_said(span: Span, now: u64) -> (String, bool) {
         }
         Span::Zero => (t(Key::CliLastsZero).to_string(), true),
         Span::PastYear => (t(Key::CliLastsPastYear).to_string(), true),
-        Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s)), false),
+        Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s), zone), false),
     }
 }
 
-pub(super) fn cli_expiry_said(expires: Option<u64>) -> String {
+pub(super) fn cli_expiry_said(expires: Option<u64>, zone: crate::when::Zone) -> String {
     match expires {
-        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when(at)),
+        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when_in(zone, at)),
         None => t(Key::CliLastsNever).to_string(),
     }
 }
@@ -1176,13 +1190,14 @@ mod cli_lasts_tests {
     #[test]
     fn the_line_under_the_switch_says_the_expiry_or_why_not() {
         use crate::machine::Lasts;
-        assert_eq!(cli_span_said(Span::Lasts(Lasts::Secs(60)), 1_000), (cli_expiry_said(Some(1_060)), false));
-        assert_eq!(cli_span_said(Span::Zero, 0), (t(Key::CliLastsZero).to_string(), true));
-        assert_eq!(cli_span_said(Span::PastYear, 0), (t(Key::CliLastsPastYear).to_string(), true));
-        let over = cli_span_said(Span::Over([true, false, true]), 0);
+        let utc = crate::when::Zone::Utc;
+        assert_eq!(cli_span_said(Span::Lasts(Lasts::Secs(60)), 1_000, utc), (cli_expiry_said(Some(1_060), utc), false));
+        assert_eq!(cli_span_said(Span::Zero, 0, utc), (t(Key::CliLastsZero).to_string(), true));
+        assert_eq!(cli_span_said(Span::PastYear, 0, utc), (t(Key::CliLastsPastYear).to_string(), true));
+        let over = cli_span_said(Span::Over([true, false, true]), 0, utc);
         assert!(over.1 && over.0.contains("365") && over.0.contains("59") && !over.0.contains("23"), "{over:?}");
-        assert_eq!(cli_span_said(Span::Empty, 0), (String::new(), false));
-        assert_eq!(cli_span_said(Span::Lasts(Lasts::Never), 0), (String::new(), false));
+        assert_eq!(cli_span_said(Span::Empty, 0, utc), (String::new(), false));
+        assert_eq!(cli_span_said(Span::Lasts(Lasts::Never), 0, utc), (String::new(), false));
     }
 }
 

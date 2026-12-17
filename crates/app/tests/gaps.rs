@@ -67,7 +67,7 @@ fn the_language_is_the_first_variable_set_and_not_empty() {
     let args = ["scan", "--fixture", "rec.json", "--basis", "b.json"];
     for (env, second) in [
         (vec![("LANG", "en_US.UTF-8"), ("LANGUAGE", "zh_CN:en")], "a run over recordings does not take this flag"),
-        (vec![("LC_ALL", ""), ("LANG", "zh_CN.UTF-8")], "读录制那一路不用这一旗"),
+        (vec![("LC_ALL", ""), ("LANG", "zh_CN.UTF-8")], "读取录制时不接受此选项"),
     ] {
         let r = run(&w, &args, &env);
         assert_eq!((r.code, r.line(0).as_str(), r.line(1).as_str()), (2, "E_ARGS --basis", second), "{env:?}");

@@ -584,7 +584,7 @@ fn a_sealed_grant_package_opens_where_a_grant_is_taken() {
     let refused = app::payloadx::take_full(&theirs.display().to_string()).err().expect("refused");
     assert_eq!(refused.which(), Some(Known::AddressedNotRecipient));
     let (zh, en) = app::lang::both(app::lang::Key::FaultWhatAddressedNotRecipient);
-    assert_eq!((zh, en), ("这份加密包不是给本机身份的", "This encrypted package is not for an identity on this machine"));
+    assert_eq!((zh, en), ("该加密记录包不是发给本机身份的", "This encrypted package is not for an identity on this machine"));
     let ctx = zikaron_ui::egui::Context::default();
     let mut shell = probe_shell(&ctx);
     shell.settings.role = app::roles::Role::Grantee;

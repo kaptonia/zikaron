@@ -53,7 +53,12 @@ struct Entry {
     kind: u8,
     start: u32,
     size: usize,
+    left: u32,
+    right: u32,
+    child: u32,
 }
+
+const NONE: u32 = 0xFFFF_FFFF;
 
 struct File<'a> {
     b: &'a [u8],
@@ -140,7 +145,8 @@ impl<'a> File<'a> {
             let units = len.saturating_sub(2) / 2;
             let name: Vec<u16> = e[..64].chunks_exact(2).take(units.min(32)).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
             let size = if shift == 9 { u32_at(e, 0x78).unwrap_or(0) as usize } else { usize::try_from(u64::from(u32_at(e, 0x78).unwrap_or(0)) | (u64::from(u32_at(e, 0x7C).unwrap_or(0)) << 32)).map_err(|_| "a stream is too large")? };
-            file.entries.push(Entry { name, kind: e[0x42], start: u32_at(e, 0x74).unwrap_or(END), size });
+            let link = |at: usize| u32_at(e, at).unwrap_or(NONE);
+            file.entries.push(Entry { name, kind: e[0x42], start: u32_at(e, 0x74).unwrap_or(END), size, left: link(0x44), right: link(0x48), child: link(0x4C) });
         }
         let root = file.entries.first().filter(|e| e.kind == ROOT).ok_or("no root entry")?;
         let (root_start, root_size) = (root.start, root.size);
@@ -150,9 +156,48 @@ impl<'a> File<'a> {
     }
 
     fn stream(&self, name: &[u16]) -> Option<Result<Vec<u8>, String>> {
-        let e = self.entries.iter().find(|e| e.kind == STREAM && e.name == name)?;
+        let top = match self.within(0) {
+            Ok(top) => top,
+            Err(why) => return Some(Err(why)),
+        };
+        let e = top.into_iter().map(|i| &self.entries[i]).find(|e| e.kind == STREAM && e.name == name)?;
+        Some(self.read_entry(e))
+    }
+
+    fn within(&self, of: usize) -> Result<Vec<usize>, String> {
+        let mut out = Vec::new();
+        let mut todo = vec![self.entries.get(of).map(|e| e.child).unwrap_or(NONE)];
+        while let Some(id) = todo.pop() {
+            if id == NONE {
+                continue;
+            }
+            let i = usize::try_from(id).map_err(|_| "a directory link is out of range")?;
+            let e = self.entries.get(i).ok_or("a directory link points past the directory")?;
+            if out.contains(&i) || out.len() > self.entries.len() {
+                return Err("the directory tree loops".into());
+            }
+            out.push(i);
+            todo.push(e.left);
+            todo.push(e.right);
+        }
+        Ok(out)
+    }
+
+    fn streams_within(&self, of: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let mut out = Vec::new();
+        for i in self.within(of)? {
+            let e = &self.entries[i];
+            if e.kind == STREAM {
+                out.push((String::from_utf16_lossy(&e.name), self.read_entry(e)?));
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    fn read_entry(&self, e: &Entry) -> Result<Vec<u8>, String> {
         if e.size >= self.cutoff {
-            return Some(self.read_chain(e.start, Some(e.size)));
+            return self.read_chain(e.start, Some(e.size));
         }
         let read = || -> Result<Vec<u8>, String> {
             let mut out = Vec::new();
@@ -166,7 +211,7 @@ impl<'a> File<'a> {
             out.truncate(e.size);
             Ok(out)
         };
-        Some(read())
+        read()
     }
 }
 
@@ -370,6 +415,17 @@ pub fn codepage(bytes: &[u8]) -> Result<u32, String> {
 pub fn storages(bytes: &[u8]) -> Result<Vec<String>, String> {
     let file = File::open(bytes)?;
     Ok(file.entries.iter().filter(|e| e.kind == STORAGE).map(|e| String::from_utf16_lossy(&e.name)).collect())
+}
+
+pub fn top_streams(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    File::open(bytes)?.streams_within(0)
+}
+
+pub fn storage_streams(bytes: &[u8], storage: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let file = File::open(bytes)?;
+    let name: Vec<u16> = storage.encode_utf16().collect();
+    let at = file.within(0)?.into_iter().find(|&i| file.entries[i].kind == STORAGE && file.entries[i].name == name).ok_or_else(|| format!("no storage {storage}"))?;
+    file.streams_within(at)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

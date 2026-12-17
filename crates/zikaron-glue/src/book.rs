@@ -811,14 +811,14 @@ pub enum Undecided {
 
 pub const NO_NODE_WORDS: (&str, &str) = ("未配置节点", "No nodes configured");
 
-pub const OVER_ASKS_WORDS: (&str, &str) = ("各节点都没能在问数上限之内读完这一段。", "No node read this range within the limit on questions.");
+pub const OVER_ASKS_WORDS: (&str, &str) = ("各节点都未能在请求数上限内读完此区段。", "No node read this range within the request limit.");
 
-pub const OVER_ASKS_NEXT_WORDS: (&str, &str) = ("可到设置「网络」调大「节点最大问数上限」,或添一台读得了整段的节点。", "Raise “Most questions per node” in Settings › Network, or add a node that reads the whole range.");
+pub const OVER_ASKS_NEXT_WORDS: (&str, &str) = ("请在设置 › 网络中调大「节点最大请求数」,或添加一个能读取整个区段的节点。", "Raise “Most requests per node” in Settings › Network, or add a node that reads the whole range.");
 pub const NO_LEDGER_WORDS: (&str, &str) = ("缺少签发者账本", "Issuer ledger missing");
-pub const LEDGER_REFUSED_WORDS: (&str, &str) = ("签发者账本读不成", "Issuer ledger unreadable");
-pub const CHAIN_UNREAD_WORDS: (&str, &str) = ("暂时读不到链", "Chain unreadable right now");
+pub const LEDGER_REFUSED_WORDS: (&str, &str) = ("无法读取签发者账本", "Issuer ledger unreadable");
+pub const CHAIN_UNREAD_WORDS: (&str, &str) = ("暂时无法读取链", "Chain unreadable right now");
 pub const NOT_YET_ANCHORED_WORDS: (&str, &str) = ("未确认上链", "Not yet confirmed on chain");
-pub const NO_TIME_WORDS: (&str, &str) = ("读不到链上时间", "Chain time unavailable");
+pub const NO_TIME_WORDS: (&str, &str) = ("无法读取链上时间", "Chain time unavailable");
 pub const LEDGER_BEHIND_WORDS: (&str, &str) = ("签发者账本有更新", "Issuer ledger has updates");
 
 #[derive(Clone, Debug, PartialEq, Eq)]

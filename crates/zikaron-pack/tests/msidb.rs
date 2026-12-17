@@ -12,7 +12,14 @@ const SHORT: u16 = 0x0502;
 const LONG: u16 = 0x0104;
 const OBJECT: u16 = 0x0900;
 
-fn compound(streams: &[(Vec<u16>, Vec<u8>)], storages: &[Vec<u16>]) -> Vec<u8> {
+type Storage = (Vec<u16>, Vec<(Vec<u16>, Vec<u8>)>);
+
+fn compound(top: &[(Vec<u16>, Vec<u8>)], storages: &[Storage]) -> Vec<u8> {
+    let mut all: Vec<(Vec<u16>, Vec<u8>)> = top.to_vec();
+    for (_, inside) in storages {
+        all.extend(inside.iter().cloned());
+    }
+    let streams = &all;
     let mut mini = Vec::new();
     let mut minifat: Vec<u32> = Vec::new();
     let mut starts = Vec::new();
@@ -37,6 +44,7 @@ fn compound(streams: &[(Vec<u16>, Vec<u8>)], storages: &[Vec<u16>]) -> Vec<u8> {
         starts.push(first);
     }
     let entries = (streams.len() + storages.len() + 1).div_ceil(4) * 4;
+    let tops = top.len() + storages.len();
     let mut blobs: Vec<Vec<u8>> = vec![vec![0; entries * 128], minifat.iter().flat_map(|x| x.to_le_bytes()).collect(), mini.clone()];
     for &i in &big {
         blobs.push(streams[i].1.clone());
@@ -76,15 +84,26 @@ fn compound(streams: &[(Vec<u16>, Vec<u8>)], storages: &[Vec<u16>]) -> Vec<u8> {
         e
     };
     let root: Vec<u16> = "Root Entry".encode_utf16().collect();
-    let mut dir = entry(&root, 5, if mini.is_empty() { END } else { at[2] }, mini.len(), FREE, if streams.is_empty() { FREE } else { 1 });
-    for (i, (name, d)) in streams.iter().enumerate() {
-        let right = if i + 1 < streams.len() + storages.len() { i as u32 + 2 } else { FREE };
+    let mut dir = entry(&root, 5, if mini.is_empty() { END } else { at[2] }, mini.len(), FREE, if tops == 0 { FREE } else { 1 });
+    for (i, (name, d)) in top.iter().enumerate() {
+        let right = if i + 1 < tops { i as u32 + 2 } else { FREE };
         dir.extend(entry(name, 2, starts[i], d.len(), right, FREE));
     }
-    for (j, name) in storages.iter().enumerate() {
-        let i = streams.len() + j;
-        let right = if i + 1 < streams.len() + storages.len() { i as u32 + 2 } else { FREE };
-        dir.extend(entry(name, 1, END, 0, right, FREE));
+    let mut first = 1 + tops;
+    for (j, (name, inside)) in storages.iter().enumerate() {
+        let i = top.len() + j;
+        let right = if i + 1 < tops { i as u32 + 2 } else { FREE };
+        dir.extend(entry(name, 1, END, 0, right, if inside.is_empty() { FREE } else { first as u32 }));
+        first += inside.len();
+    }
+    let mut k = top.len();
+    for (_, inside) in storages {
+        let base = 1 + k + storages.len();
+        for (m, (name, d)) in inside.iter().enumerate() {
+            let right = if m + 1 < inside.len() { (base + m + 1) as u32 } else { FREE };
+            dir.extend(entry(name, 2, starts[k + m], d.len(), right, FREE));
+        }
+        k += inside.len();
     }
     dir.resize(entries * 128, 0);
     blobs[0] = dir;
@@ -135,7 +154,7 @@ struct Db {
     extra: Vec<(Vec<u16>, Vec<u8>)>,
     codepage: u32,
     encoded: Vec<(String, Vec<u8>)>,
-    storages: Vec<Vec<u16>>,
+    storages: Vec<Storage>,
 }
 
 impl Db {
@@ -532,19 +551,19 @@ fn strings_are_read_by_the_databases_codepage_and_bytes_it_cannot_take_are_shown
     assert_eq!(msidb::codepage(&bytes), Ok(65001));
     assert_eq!(msidb::read(&bytes, &["Property"]).expect("read")["Property"].rows[0][1], "附加任务");
 
-    let mut db = Db { codepage: check::CHINESE, encoded: vec![("附加 PATH".into(), [GBK_FUJIA, b" PATH"].concat())], ..Db::default() };
+    let mut db = Db { codepage: w::CHINESE.codepage, encoded: vec![("附加 PATH".into(), [GBK_FUJIA, b" PATH"].concat())], ..Db::default() };
     db.table("Property", &[("Property", STRING), ("Value", STRING)], vec![vec![s("Title"), s("附加 PATH")]]);
     let bytes = db.bytes();
-    assert_eq!(msidb::codepage(&bytes), Ok(check::CHINESE));
+    assert_eq!(msidb::codepage(&bytes), Ok(w::CHINESE.codepage));
     assert_eq!(msidb::read(&bytes, &["Property"]).expect("read")["Property"].rows[0][1], "\\xB8\\xBD\\xBC\\xD3 PATH");
-    assert_eq!(msidb::text(b"Zikaron", check::CHINESE), "Zikaron");
+    assert_eq!(msidb::text(b"Zikaron", w::CHINESE.codepage), "Zikaron");
     assert_eq!(msidb::text("安装".as_bytes(), msidb::UTF8), "安装");
     assert_eq!(msidb::text(&[0xFF, b'a'], msidb::UTF8), "\\xFFa");
 }
 
 #[test]
 fn the_summary_and_the_storages_of_a_package_are_read() {
-    let mut db = Db { codepage: check::CHINESE, ..Db::default() };
+    let mut db = Db { codepage: w::CHINESE.codepage, ..Db::default() };
     db.table("Property", &[("Property", STRING), ("Value", STRING)], vec![vec![s("ProductLanguage"), s("2052")]]);
     db.extra.push((msidb::SUMMARY.encode_utf16().collect(), summary_stream(936, "x64;2052")));
     let bytes = db.bytes();
@@ -553,14 +572,14 @@ fn the_summary_and_the_storages_of_a_package_are_read() {
 
     let mut db = Db::default();
     db.table("Property", &[("Property", STRING), ("Value", STRING)], vec![vec![s("ProductLanguage"), s("1033")]]);
-    db.storages.push("1033".encode_utf16().collect());
+    db.storages.push(("1033".encode_utf16().collect(), Vec::new()));
     let bytes = db.bytes();
     assert_eq!(msidb::storages(&bytes), Ok(vec!["1033".to_string()]));
     assert!(msidb::summary(&bytes).is_err());
 }
 
-fn shown() -> (String, String) {
-    let wxl = std::fs::read_to_string(root().join(w::LOCALIZATION)).expect("localization");
+fn shown(l: &w::Language) -> (String, String) {
+    let wxl = std::fs::read_to_string(root().join(l.localization)).expect("localization");
     let own = check::localization(&wxl);
     let v = |id: &str| own.iter().find(|(k, _)| k == id).map(|(_, v)| v.replace('&', "&amp;").replace('"', "&quot;")).expect(id);
     let mut x = String::from("<Wix><Package><CustomAction Id=\"WixDowngradePrevented\" Error=\"");
@@ -570,7 +589,8 @@ fn shown() -> (String, String) {
     for (d, c, id) in check::OWN_TEXT {
         dialogs.entry(d).or_default().push((c.to_string(), v(id)));
     }
-    for (d, c, t) in check::STOCK_TEXT {
+    for (d, c, english, chinese) in check::STOCK_TEXT {
+        let t = if l.id == w::CHINESE.id { chinese } else { english };
         dialogs.entry(d).or_default().push((c.to_string(), t.replace('&', "&amp;")));
     }
     for (d, controls) in dialogs {
@@ -591,24 +611,96 @@ fn language_tables(product: &str) -> BTreeMap<String, Table> {
 }
 
 #[test]
-fn the_language_judge_passes_a_chinese_only_package_and_names_each_way_it_could_be_otherwise() {
-    let (x, wxl) = shown();
-    let zh = msidb::Summary { codepage: Some(936), template: Some("x64;2052".into()) };
-    let c = check::wizard_language(&language_tables("2052"), 936, &zh, &[], &x, &wxl);
+fn the_language_judge_passes_an_english_package_carrying_one_chinese_transform_and_names_each_way_it_could_be_otherwise() {
+    let (x, wxl) = shown(&w::BASE);
+    let two = msidb::Summary { codepage: Some(1252), template: Some("x64;1033,2052".into()) };
+    let zh: Vec<String> = vec!["2052".into()];
+    let c = check::wizard_language(&language_tables("1033"), 1252, &two, &zh, &x, &wxl);
     assert!(c.ok, "{:?}", failed(&c));
 
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 1252, &zh, &[], &x, &wxl)), ["databaseIsChinese"]);
-    let en = msidb::Summary { codepage: Some(1252), template: Some("x64;1033".into()) };
-    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 936, &en, &[], &x, &wxl)), ["summaryIsChinese", "onlyChinese", "productLanguageIsChinese"]);
-    let two = msidb::Summary { codepage: Some(936), template: Some("x64;2052,1033".into()) };
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 936, &two, &["1033".into()], &x, &wxl)), ["onlyChinese", "noTransforms"]);
-    let english = x.replace("附加任务", "Additional Tasks");
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 936, &zh, &[], &english, &wxl)), ["ownTextIsTheChineseWritten"]);
-    let stock = x.replace("安装范围", "Installation Scope");
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 936, &zh, &[], &stock, &wxl)), ["stockPagesAreChinese"]);
-    let downgrade = x.replace("已安装更新版本", "A newer version");
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 936, &zh, &[], &downgrade, &wxl)), ["downgradeTextInThePackage"]);
-    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 936, &zh, &[], "", &wxl)), ["ownTextIsTheChineseWritten", "downgradeTextInThePackage", "stockPagesAreChinese"]);
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 936, &two, &zh, &x, &wxl)), ["databaseIsTheBase"]);
+    let only = msidb::Summary { codepage: Some(936), template: Some("x64;2052".into()) };
+    assert_eq!(failed(&check::wizard_language(&language_tables("2052"), 1252, &only, &[], &x, &wxl)), ["summaryIsTheBase", "englishAndChinese", "productLanguageIsTheBase", "oneChineseTransform"]);
+    let english = msidb::Summary { codepage: Some(1252), template: Some("x64;1033".into()) };
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &english, &[], &x, &wxl)), ["englishAndChinese", "oneChineseTransform"]);
+    let backwards = msidb::Summary { codepage: Some(1252), template: Some("x64;2052,1033".into()) };
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &backwards, &zh, &x, &wxl)), ["englishAndChinese"]);
+    let more: Vec<String> = vec!["2052".into(), "1041".into()];
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &more, &x, &wxl)), ["oneChineseTransform"]);
+    let (chinese_x, chinese_wxl) = shown(&w::CHINESE);
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &zh, &chinese_x, &wxl)), ["ownTextIsTheWritten", "downgradeTextInThePackage", "stockPagesInThisLanguage"]);
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &zh, &x, &chinese_wxl)), ["stringsAreThisLanguage", "ownTextIsTheWritten", "downgradeTextInThePackage"]);
+    let stock = x.replace("Installation Scope", "安装范围");
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &zh, &stock, &wxl)), ["stockPagesInThisLanguage"]);
+    let downgrade = x.replace("A newer version", "已安装更新版本");
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &zh, &downgrade, &wxl)), ["downgradeTextInThePackage"]);
+    assert_eq!(failed(&check::wizard_language(&language_tables("1033"), 1252, &two, &zh, "", &wxl)), ["ownTextIsTheWritten", "downgradeTextInThePackage", "stockPagesInThisLanguage"]);
+}
+
+#[test]
+fn the_chinese_wizard_judge_reads_the_chinese_build_and_the_transform_inside_the_package() {
+    let (x, wxl) = shown(&w::CHINESE);
+    let streams: Vec<(String, Vec<u8>)> = vec![("a".into(), vec![1, 2]), ("b".into(), vec![3])];
+    let c = check::chinese_wizard(&language_tables("2052"), 936, &x, &wxl, &Ok(streams.clone()), &Ok(streams.clone()));
+    assert!(c.ok, "{:?}", failed(&c));
+    let other: Vec<(String, Vec<u8>)> = vec![("a".into(), vec![1, 2]), ("b".into(), vec![4])];
+    assert_eq!(failed(&check::chinese_wizard(&language_tables("2052"), 936, &x, &wxl, &Ok(streams.clone()), &Ok(other))), ["transformIsTheOneMade"]);
+    assert_eq!(failed(&check::chinese_wizard(&language_tables("2052"), 936, &x, &wxl, &Err("no storage 2052".into()), &Ok(streams.clone()))), ["transformIsTheOneMade"]);
+    assert_eq!(failed(&check::chinese_wizard(&language_tables("2052"), 936, &x, &wxl, &Ok(Vec::new()), &Ok(Vec::new()))), ["transformIsTheOneMade"]);
+    assert_eq!(failed(&check::chinese_wizard(&language_tables("1033"), 1252, &x, &wxl, &Ok(streams.clone()), &Ok(streams.clone()))), ["databaseIsChinese", "productLanguageIsChinese"]);
+    let (english_x, _) = shown(&w::BASE);
+    assert_eq!(failed(&check::chinese_wizard(&language_tables("2052"), 936, &english_x, &wxl, &Ok(streams.clone()), &Ok(streams))), ["ownTextIsTheWritten", "downgradeTextInThePackage", "stockPagesInThisLanguage"]);
+}
+
+#[test]
+fn the_streams_inside_a_storage_are_read_apart_from_the_same_names_at_the_top() {
+    let name = |x: &str| -> Vec<u16> { x.encode_utf16().collect() };
+    let small = vec![7u8; 100];
+    let big: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+    let made = compound(&[(name("_StringPool"), small.clone()), (name("_Big"), big.clone())], &[]);
+    let package = compound(&[(name("_StringPool"), vec![1, 2, 3])], &[(name("2052"), vec![(name("_StringPool"), small.clone()), (name("_Big"), big.clone())]), (name("1041"), vec![(name("_StringPool"), vec![9])])]);
+    let wanted = vec![("_Big".to_string(), big.clone()), ("_StringPool".to_string(), small.clone())];
+    assert_eq!(msidb::top_streams(&made), Ok(wanted.clone()));
+    assert_eq!(msidb::storage_streams(&package, "2052"), Ok(wanted));
+    assert_eq!(msidb::storage_streams(&package, "1041"), Ok(vec![("_StringPool".to_string(), vec![9])]));
+    assert_eq!(msidb::top_streams(&package), Ok(vec![("_StringPool".to_string(), vec![1, 2, 3])]));
+    assert_eq!(msidb::storages(&package), Ok(vec!["2052".to_string(), "1041".to_string()]));
+    assert!(msidb::storage_streams(&package, "1033").is_err());
+}
+
+#[test]
+fn an_added_language_is_taken_only_when_the_package_holds_the_transform_made_and_names_both_languages() {
+    let name = |x: &str| -> Vec<u16> { x.encode_utf16().collect() };
+    let dir = std::env::temp_dir().join(format!("zikaron-pack-added-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let inside = vec![(name("_StringPool"), vec![1u8, 2]), (name("_Rows"), vec![3u8; 70])];
+    let summary = (msidb::SUMMARY.encode_utf16().collect::<Vec<u16>>(), summary_stream(1252, "x64;1033,2052"));
+    let transform = dir.join("2052.mst");
+    std::fs::write(&transform, compound(&inside, &[])).expect("transform");
+    let package = dir.join("p.msi");
+    let write = |top: Vec<(Vec<u16>, Vec<u8>)>, storages: Vec<Storage>| std::fs::write(&package, compound(&top, &storages)).expect("package");
+    write(vec![summary.clone()], vec![(name("2052"), inside.clone())]);
+    assert_eq!(w::added_as_made(&package, "2052", &transform, "x64;1033,2052"), Ok(()));
+    assert!(w::added_as_made(&package, "2052", &transform, "x64;1033").expect_err("template").contains("languages"));
+    write(vec![summary.clone()], vec![(name("2052"), vec![(name("_StringPool"), vec![1u8, 2])])]);
+    assert!(w::added_as_made(&package, "2052", &transform, "x64;1033,2052").expect_err("short").contains("not the one made"));
+    write(vec![summary.clone()], vec![(name("2052"), inside.clone()), (name("1041"), Vec::new())]);
+    assert!(w::added_as_made(&package, "2052", &transform, "x64;1033,2052").expect_err("two").contains("not only 2052"));
+    write(vec![summary], Vec::new());
+    assert!(w::added_as_made(&package, "2052", &transform, "x64;1033,2052").expect_err("none").contains("no storage 2052"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_language_an_install_ran_in_is_read_from_its_log_in_either_encoding() {
+    let log = "MSI (c) Property(C): ProductLanguage = 1033\r\nPROPERTY CHANGE: Modifying ProductLanguage property.\r\nMSI (s) Property(S): ProductLanguage = 2052\r\n";
+    assert_eq!(check::logged_language(log.as_bytes()), "2052");
+    let wide: Vec<u8> = log.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    assert_eq!(check::logged_language(&wide), "2052");
+    let marked: Vec<u8> = [0xFF, 0xFE].into_iter().chain(wide.iter().copied()).collect();
+    assert_eq!(check::logged_language(&marked), "2052");
+    assert_eq!(check::logged_language(b"no such line"), "");
 }
 
 #[test]
@@ -617,4 +709,47 @@ fn the_chinese_strings_are_read_with_their_escapes() {
     assert_eq!(own, vec![("A".to_string(), "上一步(&B)".to_string()), ("B".to_string(), "单击\u{201C}下一步\u{201D}".to_string())]);
     assert_eq!(check::control_text("<Dialog Id=\"D\"><Control Id=\"T\" Type=\"Text\"><Text>附加&amp;任务</Text></Control></Dialog>", "D", "T"), Some("附加&任务".to_string()));
     assert_eq!(check::control_text("<Dialog Id=\"D\"><Control Id=\"T\" Text=\"x\" /></Dialog>", "D", "U"), None);
+}
+
+#[test]
+fn a_failing_cell_names_the_checks_that_broke_and_what_it_read() {
+    let mut c = check::Cell::new("englishInstall");
+    c.int("exit", 0);
+    c.check("installed", true);
+    c.text("productLanguage", "");
+    c.check("inThisLanguage", false);
+    assert_eq!(check::failing(&c), "englishInstall: inThisLanguage [exit 0, productLanguage \"\"]");
+}
+
+fn swapped(bytes: &[u8], i: u32, j: u32) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let sector = u32::from_le_bytes(out[0x30..0x34].try_into().expect("four bytes")) as usize;
+    let at = |k: u32| 512 + sector * 512 + k as usize * 128;
+    let (a, b) = (at(i), at(j));
+    let (x, y) = (out[a..a + 128].to_vec(), out[b..b + 128].to_vec());
+    out[a..a + 128].copy_from_slice(&y);
+    out[b..b + 128].copy_from_slice(&x);
+    let count = (0..).take_while(|k| at(*k) + 128 <= out.len() && out[at(*k) + 0x42] != 0).count() as u32;
+    for k in 0..count {
+        for f in [0x44usize, 0x48, 0x4C] {
+            let o = at(k) + f;
+            let v = u32::from_le_bytes(out[o..o + 4].try_into().expect("four bytes"));
+            let w = if v == i { j } else if v == j { i } else { v };
+            out[o..o + 4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_stream_is_taken_by_its_name_among_the_roots_own_even_when_a_storage_lists_the_same_name_first() {
+    let name = |x: &str| -> Vec<u16> { x.encode_utf16().collect() };
+    let pool = |cp: u16| -> Vec<u8> { [cp.to_le_bytes(), [0, 0]].concat() };
+    let made = compound(&[(msidb::stream_name("_StringPool"), pool(1252)), (msidb::packed("Binary.Pic"), vec![1, 2, 3])], &[(name("2052"), vec![(msidb::stream_name("_StringPool"), pool(936)), (msidb::packed("Binary.Pic"), vec![9])])]);
+    let first = swapped(&swapped(&made, 1, 4), 2, 5);
+    for (tag, bytes) in [("in order", &made), ("a storage's entries listed first", &first)] {
+        assert_eq!(msidb::codepage(bytes), Ok(1252), "{tag}: guards the package's own string pool read, not the Chinese transform's; victim: one whose English installer is judged by the Chinese strings");
+        assert_eq!(msidb::stream(bytes, "Binary.Pic"), Ok(vec![1, 2, 3]), "{tag}");
+        assert_eq!(msidb::storage_streams(bytes, "2052").map(|v| v.len()), Ok(2), "{tag}");
+    }
 }

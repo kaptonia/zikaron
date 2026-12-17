@@ -17,8 +17,8 @@ pub fn ask(a: &Args) -> Answer {
         }
     }
     let req = Request { verb: a.verb().to_string(), home: home.display().to_string(), args: read_args(a) };
-    let machine = match zikaron_os::machine::here() {
-        Ok((m, _)) => m,
+    let machine = match machine_of(&home) {
+        Ok(m) => m,
         Err(_) => return absent(Door::NoMachine, Said::NoMachine),
     };
     let place = zikaron_glue::door::place(&machine, &home);
@@ -43,6 +43,14 @@ pub fn ask(a: &Args) -> Answer {
     match zikaron_glue::door::take(&mut door).ok().and_then(|b| Reply::of_bytes(&b)) {
         Some(r) => answer_of(r, a.verb(), &home.display().to_string()),
         None => absent(Door::Broken, Said::DoorBroken),
+    }
+}
+
+pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, zikaron_os::machine::Unread> {
+    let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    match at.ancestors().skip(1).find(|a| a.join(zikaron_seal::writer::MACHINE_FILE).is_file()) {
+        Some(m) => Ok(m.to_path_buf()),
+        None => zikaron_os::machine::here().map(|(m, _)| m),
     }
 }
 
@@ -121,13 +129,8 @@ fn done(answer: &str) -> Answer {
 fn answered(answer: &str, refused: Option<Reason>) -> Answer {
     match zikaron::json::parse(answer.as_bytes()) {
         Ok(zikaron::json::Value::Obj(members)) => {
-            let mut all = vec![(Key::Ok.as_str().to_string(), zikaron::json::Value::Bool(refused.is_none()))];
-            if let Some(r) = refused {
-                all.push((Key::Reason.as_str().to_string(), s(r.as_str())));
-            }
-            all.extend(members.into_iter().filter(|(k, _)| k != Key::Ok.as_str() && k != Key::Reason.as_str()));
             let exit = if refused.is_some() { crate::codes::Exit::Unanswered } else { crate::codes::Exit::Affirmed };
-            out::verbatim(exit, zikaron::json::Value::Obj(all))
+            out::shaped(exit, refused, members)
         }
         _ => absent(Door::Broken, Said::DoorBroken),
     }
@@ -137,16 +140,14 @@ fn judged(answer: &str, code: &str, network: bool) -> Answer {
     let reason = crate::codes_own::desk_reason(code).map(|(r, _)| r).unwrap_or(Reason::Failed);
     match zikaron::json::parse(answer.as_bytes()) {
         Ok(zikaron::json::Value::Obj(members)) => {
-            let mut all = vec![(Key::Ok.as_str().to_string(), zikaron::json::Value::Bool(false)), (Key::Reason.as_str().to_string(), s(reason.as_str()))];
-            all.extend(members.into_iter().filter(|(k, _)| k != Key::Ok.as_str() && k != Key::Reason.as_str()));
             let exit = if network { crate::codes::Exit::Unanswered } else { crate::codes::Exit::Denied };
-            out::verbatim(exit, zikaron::json::Value::Obj(all))
+            out::shaped(exit, Some(reason), members)
         }
         _ => absent(Door::Broken, Said::DoorBroken),
     }
 }
 
-fn absent(why: Door, said: Said) -> Answer {
+pub(crate) fn absent(why: Door, said: Said) -> Answer {
     out::unanswered(Reason::Desktop, vec![(Key::Detail, s(why.as_str()))]).telling(said.text().to_string())
 }
 
@@ -180,26 +181,10 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
                 Some(t) => verbs::with_taken(a, &t.names, &t.path),
                 None => a,
             };
-            match work {
-                Some(w) => {
-                    let mut m = Vec::new();
-                    if let Some(found) = w.found {
-                        m.push((Key::WorkFound, zikaron::json::Value::Bool(found)));
-                    }
-                    if let Some(f) = &w.file {
-                        m.push((Key::FileFound, zikaron::json::Value::Bool(f.found)));
-                        m.push((Key::FileDigest, s(&f.digest)));
-                        if let Some(e) = &f.entry {
-                            m.push((Key::FileEntryId, s(e)));
-                        }
-                    }
-                    m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
-                    a.with(m)
-                }
-                None => a,
-            }
+            with_work(a, work)
         }
         Reply::KitRefused { verdict, subject } => verbs::kit_refused(&verdict, subject.as_deref()),
+        Reply::Entries { entries, rejected, records, unanswered, work } => with_work(verbs::entries_answer(entries, &rejected, &records, &unanswered), work),
         Reply::Queued { count } => verbs::queued(count),
         Reply::OnDesktop => on_desktop(),
         Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
@@ -217,7 +202,7 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
             None if crate::deskport::is_local(verb) => {
                 let members = vec![(Key::Detail, s(&tail))];
                 let a = if network { out::unanswered(Reason::Failed, members) } else { out::denied(Reason::Failed, members) };
-                a.telling(out::pick(format!("没做成:{zh}"), format!("Not done: {en}")))
+                a.telling(out::pick(format!("未完成:{zh}"), format!("Not done: {en}")))
             }
             None => absent(Door::Broken, Said::DoorBroken),
         },
@@ -228,9 +213,30 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::Face { table, moment, omitted } => crate::faceverbs::table_answer(table.as_bytes(), moment, &omitted),
         Reply::Done { answer } => done(&answer),
         Reply::Unchecked { answer, unread } if verb == "publish-check" => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 个文件缺失或不一致。"), format!("{unread} files missing or different."))),
-        Reply::Unchecked { answer, unread } => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 处没核成:看各行的 reason。"), format!("{unread} not checked: see each row's reason."))),
+        Reply::Unchecked { answer, unread } => answered(&answer, Some(Reason::Unchecked)).telling(out::pick(format!("有 {unread} 处核验未完成:请查看各行的 reason。"), format!("{unread} not checked: see each row's reason."))),
         Reply::Judged { answer, code, network, zh, en } => judged(&answer, &code, network).telling(out::pick(zh, en)),
         Reply::Joined { joined, read } => crate::faceverbs::joined_answer(joined, &read.iter().map(|r| (r.root.clone(), r.moment, r.omitted.clone())).collect::<Vec<_>>()),
+    }
+}
+
+fn with_work(a: Answer, work: Option<zikaron_glue::door::WorkSeen>) -> Answer {
+    match work {
+        Some(w) => {
+            let mut m = Vec::new();
+            if let Some(found) = w.found {
+                m.push((Key::WorkFound, zikaron::json::Value::Bool(found)));
+            }
+            if let Some(f) = &w.file {
+                m.push((Key::FileFound, zikaron::json::Value::Bool(f.found)));
+                m.push((Key::FileDigest, s(&f.digest)));
+                if let Some(e) = &f.entry {
+                    m.push((Key::FileEntryId, s(e)));
+                }
+            }
+            m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
+            a.with(m)
+        }
+        None => a,
     }
 }
 

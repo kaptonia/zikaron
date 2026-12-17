@@ -102,12 +102,41 @@ pub struct Fell {
     pub gas_used: Option<u64>,
 }
 
-pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration) -> Result<Fell, Trouble> {
+pub fn send(through: Through, machine: &std::path::Path, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration) -> Result<Fell, Trouble> {
+    sending(through, machine, urls, call, signer, fees, wait, &mut |_| true)
+}
+
+#[derive(Debug)]
+pub enum Stopped<E> {
+    Send(Trouble),
+    Unnoted(E),
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn send_noted<E>(through: Through, machine: &std::path::Path, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, note: &dyn Fn(&str) -> Result<(), E>) -> Result<Fell, Stopped<E>> {
+    let mut unnoted: Option<E> = None;
+    let got = sending(through, machine, urls, call, signer, fees, wait, &mut |hash| match note(&zikaron::hexfmt::encode(hash)) {
+        Ok(()) => true,
+        Err(e) => {
+            unnoted = Some(e);
+            false
+        }
+    });
+    match (got, unnoted) {
+        (_, Some(e)) => Err(Stopped::Unnoted(e)),
+        (Ok(f), None) => Ok(f),
+        (Err(t), None) => Err(Stopped::Send(t)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, noted: &mut dyn FnMut(&[u8; 32]) -> bool) -> Result<Fell, Trouble> {
+    let unnoted = |hash: &[u8; 32]| Trouble::text(Code::NotIncluded, zikaron::hexfmt::encode(hash));
     let from = signer.from().ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let (urls, _) = crate::batch::serving_urls(urls, call.chain)?;
     let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(call.chain, u.clone())).collect();
     let unread = |said: String| Trouble::new(Code::Unreachable, Why::Text(said));
-    let dir = crate::sent::machine().map(|m| crate::sent::place(&m, call.chain, &from, &call.to, &call.data)).map_err(unread)?;
+    let dir = crate::sent::place(machine, call.chain, &from, &call.to, &call.data);
     let seal = signer.seal_at(&dir).ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let before = crate::sent::read(&dir, &seal).map_err(unread)?;
     let mut at_nonce: Option<u64> = None;
@@ -115,7 +144,12 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
         match earlier(&urls, call.chain, &from, &before)? {
             zikaron_anchor::send::Earlier::Included { tx, status, block_number } if status != 1 || call.same_once_included() => return reverted_void(&dir, &seal, Ok(fell(&urls, &tx, status, block_number))),
             zikaron_anchor::send::Earlier::Included { .. } => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
-            zikaron_anchor::send::Earlier::Held { tx } => return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait)),
+            zikaron_anchor::send::Earlier::Held { tx } => {
+                if !noted(&tx) {
+                    return Err(unnoted(&tx));
+                }
+                return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait));
+            }
             zikaron_anchor::send::Earlier::Unread { tx, said } => return Err(Trouble::text(Code::Unreachable, format!("{} {said}", zikaron::hexfmt::encode(&tx)))),
             zikaron_anchor::send::Earlier::Unused { nonce } => at_nonce = Some(nonce),
             zikaron_anchor::send::Earlier::Void => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
@@ -133,6 +167,9 @@ pub fn send(_through: Through, urls: &[NodeAddr], call: &Call, signer: &dyn Plai
     };
     let (raw, hash) = signer.sign_plain(call.chain, call.to, call.value, &call.data, fees, nonce).map_err(|t| node::said_trouble(urls.first().map(NodeAddr::for_transport).unwrap_or_default(), &t))?;
     crate::sent::land(&dir, &seal, nonce, &hash).map_err(unread)?;
+    if !noted(&hash) {
+        return Err(unnoted(&hash));
+    }
     let mut sent = false;
     let mut last: Option<Trouble> = None;
     for u in &urls {

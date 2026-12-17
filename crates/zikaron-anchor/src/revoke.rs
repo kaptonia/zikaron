@@ -7,11 +7,12 @@ pub struct Row {
     pub from_block: u64,
 }
 
-pub const ROWS: [Row; 4] = [
+pub const ROWS: [Row; 5] = [
     Row { chain_id: 11_155_111, at: "0x506E536d4b463f48BB053Fe7C3DF265BC21B02Fe", from_block: 12_101_379 },
     Row { chain_id: 1, at: "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", from_block: 26_387_028 },
     Row { chain_id: 42_161, at: "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", from_block: 523_089_554 },
     Row { chain_id: 10, at: "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", from_block: 159_372_720 },
+    Row { chain_id: 11_155_420, at: "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", from_block: 52_436_769 },
 ];
 
 pub const fn row(chain: u64) -> Option<Row> {
@@ -114,6 +115,7 @@ mod tests {
             (1, "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 26_387_028),
             (42_161, "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 523_089_554),
             (10, "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 159_372_720),
+            (11_155_420, "0x0Af771f809358FcC2afd13Bdff98fb7cd6c9Fe42", 52_436_769),
         ];
         assert_eq!(ROWS.len(), want.len(), "the table holds these rows and no other");
         for (chain, at_hex, block) in want {

@@ -314,7 +314,7 @@ fn face_write(a: &Args, w: Write) -> Answer {
     }
     let key = a.key("key");
     let Some(author) = crate::entry::address(&key) else { return out::denied(Reason::Key, vec![]) };
-    let dir = match crate::ledger::open(&at) {
+    let dir = match crate::ledger::open_to_write(&at) {
         Ok(d) => d,
         Err(t) => return verbs::ledger_trouble(&t),
     };

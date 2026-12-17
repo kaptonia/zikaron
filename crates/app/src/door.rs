@@ -79,8 +79,12 @@ const ROWS: [Row; zikaron_glue::doorverbs::HOME.len()] = [
     Row { make: |s, q| crate::cli_local::row("chain-add", s, q) },
     Row { make: |s, q| crate::cli_local::row("chain-remove", s, q) },
     Row { make: |s, q| crate::cli_local::row("chain-move", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-bridge", s, q) },
+    Row { make: |s, q| crate::cli_local::row("chain-bridge-list", s, q) },
     Row { make: |s, q| crate::cli_local::row("rest-add", s, q) },
     Row { make: |s, q| crate::cli_local::row("rest-remove", s, q) },
+    Row { make: |s, q| crate::cli_local::row("log-index-add", s, q) },
+    Row { make: |s, q| crate::cli_local::row("log-index-remove", s, q) },
     Row { make: |s, q| crate::cli_local::row("rest-mode", s, q) },
     Row { make: |s, q| crate::cli_local::row("log-asks", s, q) },
     Row { make: |s, q| crate::cli_local::row("face-consent", s, q) },
@@ -687,7 +691,7 @@ impl Shell {
                     Ok(_) => unexpected(Kind::Verify),
                     Err(f) => refused(f),
                 };
-                if let (Reply::Verified { .. }, false, Ok(Done::Verified(v))) = (&reply, then_to.is_empty(), &o.result) {
+                if let (Reply::Verified { .. } | Reply::Entries { .. }, false, Ok(Done::Verified(v))) = (&reply, then_to.is_empty(), &o.result) {
                     let take = Action::ExtractOriginals { kit: v.path.clone(), to: then_to };
                     return match (crate::action::apply(self, take), self.tasks.serial_of(Kind::Extract)) {
                         (Applied::Started(Kind::Extract), Some(serial)) => Some(Doing::Extract { answer, serial, verified: Box::new(reply) }),
@@ -914,29 +918,37 @@ pub fn extracted_reply(result: &Result<Done, Fault>, verified: Reply) -> Reply {
 }
 
 pub fn verified_reply(v: &crate::verifyx::Verified) -> Reply {
-    if let (Some(k), Some(crate::verifyx::FileSeen::Unread(f))) = (&v.kit, v.file.as_ref().map(|f| &f.seen)) {
-        if k.ok {
-            return refused(f);
-        }
+    if let (true, Some(crate::verifyx::FileSeen::Unread(f))) = (v.kit.as_ref().is_none_or(|k| k.ok), v.file.as_ref().map(|f| &f.seen)) {
+        return refused(f);
     }
-    match &v.kit {
-        Some(k) if k.ok => Reply::Verified {
-            kit_id: k.kit_id.clone(),
-            entries: k.entries as u64,
-            records: v.records.iter().map(|r| zikaron_glue::door::Record { entry_id: r.id.clone(), content: r.content.clone(), original: r.original, chain: r.chain, deleted: r.deleted.as_ref().map(|d| d.by.clone()) }).collect(),
-            taken: None,
-            unanswered: v.unanswered.clone(),
-            work: (!v.work.trim().is_empty() || v.file.is_some()).then(|| zikaron_glue::door::WorkSeen {
-                found: (!v.work.trim().is_empty()).then(|| v.work_found.unwrap_or(false)),
-                file: v.file.as_ref().and_then(|f| match &f.seen {
-                    crate::verifyx::FileSeen::Read { digest, entry } => Some(zikaron_glue::door::FileSeen { found: entry.is_some(), digest: digest.clone(), entry: entry.clone() }),
-                    _ => None,
-                }),
-                mismatches: v.mismatches.clone(),
+    let read = |kit_id: String, entries: usize| Reply::Verified {
+        kit_id,
+        entries: entries as u64,
+        records: v.records.iter().map(|r| zikaron_glue::door::Record { entry_id: r.id.clone(), content: r.content.clone(), original: r.original, chain: r.chain, deleted: r.deleted.as_ref().map(|d| d.by.clone()) }).collect(),
+        taken: None,
+        unanswered: v.unanswered.clone(),
+        work: (!v.work.trim().is_empty() || v.file.is_some()).then(|| zikaron_glue::door::WorkSeen {
+            found: (!v.work.trim().is_empty()).then(|| v.work_found.unwrap_or(false)),
+            file: v.file.as_ref().and_then(|f| match &f.seen {
+                crate::verifyx::FileSeen::Read { digest, entry } => Some(zikaron_glue::door::FileSeen { found: entry.is_some(), digest: digest.clone(), entry: entry.clone() }),
+                _ => None,
             }),
-        },
+            mismatches: v.mismatches.clone(),
+        }),
+    };
+    match &v.kit {
+        Some(k) if k.ok => read(k.kit_id.clone(), k.entries),
         Some(k) => Reply::KitRefused { verdict: k.verdict.clone(), subject: Some(k.subject.clone()).filter(|x| !x.is_empty()) },
-        None => Reply::KitRefused { verdict: zikaron_kit::tokens::KitFailToken::ManifestAbsent.as_str().to_string(), subject: None },
+        None => match read(String::new(), v.entries) {
+            Reply::Verified { entries, unanswered, work, .. } => Reply::Entries {
+                entries,
+                rejected: v.rejected.iter().map(|r| zikaron_glue::door::RejectedFile { file: r.file.clone(), why: r.why.clone() }).collect(),
+                records: v.on_chain.iter().map(|(id, chain)| zikaron_glue::door::EntryOn { entry_id: id.clone(), chain: *chain }).collect(),
+                unanswered,
+                work,
+            },
+            other => other,
+        },
     }
 }
 

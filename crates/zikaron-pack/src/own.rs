@@ -16,4 +16,7 @@ pub const WINDOWS: Own = Own {
     window_exe: "zikaron-desk.exe",
     cli_exe: "zikaron.exe",
     data: "ZIKARON",
+    licences: LICENCES,
 };
+
+pub const LICENCES: &[&str] = &["LICENSE-NOTICE", "LICENSE", "LICENSE-CC0"];

@@ -1,5 +1,5 @@
 use crate::msidb::{self, Table};
-use crate::windows::{self, Made, Own};
+use crate::windows::{self, Language, Made, Own};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -60,6 +60,16 @@ impl Cell {
         self.facts.push((k, Fact::Yes(holds)));
         self.ok &= holds;
     }
+}
+
+pub fn failing(c: &Cell) -> String {
+    let broke: Vec<&str> = c.facts.iter().filter(|(_, f)| matches!(f, Fact::Yes(false))).map(|(k, _)| *k).collect();
+    let read: Vec<String> = c.facts.iter().filter_map(|(k, f)| match f {
+        Fact::Int(n) => Some(format!("{k} {n}")),
+        Fact::Text(t) => Some(format!("{k} {t:?}")),
+        _ => None,
+    }).collect();
+    format!("{}: {} [{}]", c.name, broke.join(", "), read.join(", "))
 }
 
 pub fn escaped(s: &str) -> String {
@@ -251,8 +261,13 @@ fn files_in(dir: &str) -> Vec<String> {
     v
 }
 
-fn four(own: &Own) -> Vec<String> {
-    let mut v = vec![own.window_exe.to_string(), own.cli_exe.to_string(), windows::LICENCE.to_string(), windows::NOTICES.to_string()];
+fn licence_names(own: &Own) -> Vec<String> {
+    own.licences.iter().map(|n| crate::notices::own_licence_name(n)).collect()
+}
+
+fn laid_files(own: &Own) -> Vec<String> {
+    let mut v = vec![own.window_exe.to_string(), own.cli_exe.to_string(), windows::NOTICES.to_string()];
+    v.extend(licence_names(own));
     v.sort();
     v
 }
@@ -291,7 +306,8 @@ fn by_name(c: &mut Cell, own: &Own, dir: &str) {
 fn laid_in(c: &mut Cell, own: &Own, dir: &str) {
     let seen = files_in(dir);
     c.list("files", seen.clone());
-    c.check("theFourFiles", seen == four(own));
+    c.check("theFilesLaid", seen == laid_files(own));
+    c.check("licencesThere", licence_names(own).iter().all(|n| seen.contains(n)));
 }
 
 fn shortcut(own: &Own) -> String {
@@ -507,10 +523,6 @@ pub fn wizard_pictures(msi: &[u8], t: &Tables, icons: &Path) -> Cell {
     c
 }
 
-pub const CHINESE: u32 = 936;
-
-pub const CHINESE_LANGUAGE: &str = "2052";
-
 pub const OWN_TEXT: &[(&str, &str, &str)] = &[
     ("OptionsDlg", "Title", "OptionsDlgTitle"),
     ("OptionsDlg", "Description", "OptionsDlgDescription"),
@@ -522,12 +534,12 @@ pub const OWN_TEXT: &[(&str, &str, &str)] = &[
 
 pub const DOWNGRADE_TEXT: &str = "DowngradeRefused";
 
-pub const STOCK_TEXT: &[(&str, &str, &str)] = &[
-    ("WelcomeLicenceDlg", "Next", "下一步(&N)"),
-    ("WelcomeLicenceDlg", "Advanced", "高级(&D)"),
-    ("OptionsDlg", "Install", "安装(&I)"),
-    ("InstallScopeDlg", "Title", "{\\WixUI_Font_Title}安装范围"),
-    ("VerifyReadyDlg", "InstallTitle", "{\\WixUI_Font_Title}已准备好安装 [ProductName]"),
+pub const STOCK_TEXT: &[(&str, &str, &str, &str)] = &[
+    ("WelcomeLicenceDlg", "Next", "&Next", "下一步(&N)"),
+    ("WelcomeLicenceDlg", "Advanced", "A&dvanced", "高级(&D)"),
+    ("OptionsDlg", "Install", "&Install", "安装(&I)"),
+    ("InstallScopeDlg", "Title", "{\\WixUI_Font_Title}Installation Scope", "{\\WixUI_Font_Title}安装范围"),
+    ("VerifyReadyDlg", "InstallTitle", "{\\WixUI_Font_Title}Ready to install [ProductName]", "{\\WixUI_Font_Title}已准备好安装 [ProductName]"),
 ];
 
 pub fn unescape(s: &str) -> String {
@@ -605,24 +617,14 @@ pub fn control_text(decompiled: &str, dialog: &str, control: &str) -> Option<Str
     })
 }
 
-pub fn wizard_language(t: &Tables, codepage: u32, summary: &msidb::Summary, storages: &[String], decompiled: &str, wxl: &str) -> Cell {
-    let mut c = Cell::new("wizardLanguage");
-    c.int("databaseCodepage", i64::from(codepage));
-    c.check("databaseIsChinese", codepage == CHINESE);
-    c.int("summaryCodepage", summary.codepage.unwrap_or(0));
-    c.check("summaryIsChinese", summary.codepage == Some(i64::from(CHINESE)));
-    let template = summary.template.clone().unwrap_or_default();
-    c.text("template", template.clone());
-    let languages: Vec<String> = template.split_once(';').map(|(_, l)| l.split(',').map(str::to_string).collect()).unwrap_or_default();
-    c.list("languages", languages.clone());
-    c.check("onlyChinese", languages == [CHINESE_LANGUAGE]);
-    let product = rows(t, "Property", &["Property", "Value"]).into_iter().find(|r| r[0] == "ProductLanguage").map(|r| r[1].to_string()).unwrap_or_default();
-    c.text("productLanguage", product.clone());
-    c.check("productLanguageIsChinese", product == CHINESE_LANGUAGE);
-    c.list("storages", storages.to_vec());
-    c.check("noTransforms", storages.is_empty());
+fn product_language(t: &Tables) -> String {
+    rows(t, "Property", &["Property", "Value"]).into_iter().find(|r| r[0] == "ProductLanguage").map(|r| r[1].to_string()).unwrap_or_default()
+}
+
+fn wizard_text(c: &mut Cell, language: &Language, decompiled: &str, wxl: &str) {
     let own = localization(wxl);
     let value = |id: &str| own.iter().find(|(k, _)| k == id).map(|(_, v)| v.clone());
+    c.check("stringsAreThisLanguage", wxl.contains(&format!("Culture=\"{}\"", language.culture)) && wxl.contains(&format!("Codepage=\"{}\"", language.codepage)));
     let mut read = Vec::new();
     let mut same = !decompiled.is_empty();
     for (dialog, control, id) in OWN_TEXT {
@@ -632,20 +634,70 @@ pub fn wizard_language(t: &Tables, codepage: u32, summary: &msidb::Summary, stor
         same &= want.is_some() && got == want;
     }
     c.list("ownText", read);
-    c.check("ownTextIsTheChineseWritten", same);
+    c.check("ownTextIsTheWritten", same);
     let downgrade = value(DOWNGRADE_TEXT).unwrap_or_default();
     c.text("downgradeText", downgrade.clone());
     c.check("downgradeTextInThePackage", !downgrade.is_empty() && unescape(decompiled).contains(&downgrade));
     let mut stock = Vec::new();
-    let mut chinese = !decompiled.is_empty();
-    for (dialog, control, want) in STOCK_TEXT {
+    let mut shown = !decompiled.is_empty();
+    for (dialog, control, english, chinese) in STOCK_TEXT {
+        let want = if language.id == windows::CHINESE.id { chinese } else { english };
         let got = control_text(decompiled, dialog, control);
         stock.push(format!("{dialog}.{control}: {}", got.clone().unwrap_or_default()));
-        chinese &= got.as_deref() == Some(*want);
+        shown &= got.as_deref() == Some(*want);
     }
     c.list("stockText", stock);
-    c.check("stockPagesAreChinese", chinese);
+    c.check("stockPagesInThisLanguage", shown);
+}
+
+pub fn wizard_language(t: &Tables, codepage: u32, summary: &msidb::Summary, storages: &[String], decompiled: &str, wxl: &str) -> Cell {
+    let base = windows::BASE;
+    let mut c = Cell::new("wizardLanguage");
+    c.int("databaseCodepage", i64::from(codepage));
+    c.check("databaseIsTheBase", codepage == base.codepage);
+    c.int("summaryCodepage", summary.codepage.unwrap_or(0));
+    c.check("summaryIsTheBase", summary.codepage == Some(i64::from(base.codepage)));
+    let template = summary.template.clone().unwrap_or_default();
+    c.text("template", template.clone());
+    let languages: Vec<String> = template.split_once(';').map(|(_, l)| l.split(',').map(str::to_string).collect()).unwrap_or_default();
+    c.list("languages", languages.clone());
+    c.check("englishAndChinese", languages == [base.id, windows::CHINESE.id]);
+    let product = product_language(t);
+    c.text("productLanguage", product.clone());
+    c.check("productLanguageIsTheBase", product == base.id);
+    c.list("storages", storages.to_vec());
+    c.check("oneChineseTransform", storages == [windows::CHINESE.id]);
+    wizard_text(&mut c, &base, decompiled, wxl);
     c
+}
+
+pub fn chinese_wizard(t: &Tables, codepage: u32, decompiled: &str, wxl: &str, inside: &Result<Vec<(String, Vec<u8>)>, String>, made: &Result<Vec<(String, Vec<u8>)>, String>) -> Cell {
+    let zh = windows::CHINESE;
+    let mut c = Cell::new("chineseWizard");
+    c.int("databaseCodepage", i64::from(codepage));
+    c.check("databaseIsChinese", codepage == zh.codepage);
+    let product = product_language(t);
+    c.text("productLanguage", product.clone());
+    c.check("productLanguageIsChinese", product == zh.id);
+    let names = |r: &Result<Vec<(String, Vec<u8>)>, String>| match r {
+        Ok(v) => v.iter().map(|(n, d)| format!("{} {} bytes", n.escape_unicode(), d.len())).collect(),
+        Err(e) => vec![e.clone()],
+    };
+    c.list("streamsInThePackage", names(inside));
+    c.list("streamsMade", names(made));
+    c.check("transformIsTheOneMade", matches!((inside, made), (Ok(a), Ok(b)) if !a.is_empty() && a == b));
+    wizard_text(&mut c, &zh, decompiled, wxl);
+    c
+}
+
+pub fn logged_language(log: &[u8]) -> String {
+    let wide = log.strip_prefix(&[0xFF, 0xFE][..]).or_else(|| (log.len() >= 2 && log.iter().skip(1).step_by(2).take(64).all(|&b| b == 0)).then_some(log));
+    let said = if let Some(wide) = wide {
+        String::from_utf16_lossy(&wide.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>())
+    } else {
+        String::from_utf8_lossy(log).into_owned()
+    };
+    said.lines().filter_map(|l| l.split_once("ProductLanguage = ").map(|(_, v)| v.trim().to_string())).last().unwrap_or_default()
 }
 
 fn key(side: &str, own: &Own, name: &str) -> bool {
@@ -673,14 +725,15 @@ pub fn run(root: &Path, dist: &Path, out: &Path, own: &Own) -> Result<Vec<Cell>,
 
 fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &Path, v: (u32, u32, u32)) -> Result<Vec<Cell>, String> {
     let (hi, lo) = around(v)?;
-    let other = |v: (u32, u32, u32), into: &str| -> Result<PathBuf, String> {
-        match windows::make_msi(root, laid, &work.join(into), &windows::version_text(v), own, windows::TARGET, &mut |a| windows::run_wix(a, root))? {
+    let kept = work.join("chinese");
+    let other = |v: (u32, u32, u32), into: &str, keep: Option<&Path>| -> Result<PathBuf, String> {
+        match windows::make_msi_keeping(root, laid, &work.join(into), &windows::version_text(v), own, windows::TARGET, keep, &mut |s| windows::run_step(s, root))? {
             Made::Msi(p) => Ok(p),
             other => Err(format!("{into}: {other:?}")),
         }
     };
-    let higher = other(hi, "higher")?;
-    let lower = other(lo, "lower")?;
+    let higher = other(hi, "higher", Some(&kept))?;
+    let lower = other(lo, "lower", None)?;
     let (msi_s, higher_s, lower_s) = (msi.display().to_string(), higher.display().to_string(), lower.display().to_string());
     let log = |n: &str| out.join(format!("{n}.log"));
     let mut cells = Vec::new();
@@ -703,7 +756,7 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
             let ran = Command::new(windows::wix_tool()).args(["msi", "decompile"]).arg(msi).arg("-o").arg(&decompiled_at).status();
             let decompiled = std::fs::read_to_string(&decompiled_at).unwrap_or_default();
             let _ = std::fs::copy(&decompiled_at, out.join("decompiled.wxs"));
-            let wxl = std::fs::read_to_string(root.join(windows::LOCALIZATION)).unwrap_or_default();
+            let wxl = std::fs::read_to_string(root.join(windows::BASE.localization)).unwrap_or_default();
             let mut c = wizard_language(&tables, msidb::codepage(&bytes).unwrap_or(0), &msidb::summary(&bytes).unwrap_or_default(), &msidb::storages(&bytes).unwrap_or_default(), &decompiled, &wxl);
             c.text("decompile", format!("{ran:?}"));
             cells.push(c);
@@ -717,6 +770,21 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
             }
         }
     }
+
+    let chinese_at = kept.join(format!("{}.msi", windows::CHINESE.culture));
+    let chinese = std::fs::read(&chinese_at).unwrap_or_default();
+    let chinese_decompiled_at = work.join("decompiled-chinese.wxs");
+    let ran = Command::new(windows::wix_tool()).args(["msi", "decompile"]).arg(&chinese_at).arg("-o").arg(&chinese_decompiled_at).status();
+    let chinese_decompiled = std::fs::read_to_string(&chinese_decompiled_at).unwrap_or_default();
+    let _ = std::fs::copy(&chinese_decompiled_at, out.join("decompiled-chinese.wxs"));
+    let zh_wxl = std::fs::read_to_string(root.join(windows::CHINESE.localization)).unwrap_or_default();
+    let higher_bytes = std::fs::read(&higher).unwrap_or_default();
+    let inside = msidb::storage_streams(&higher_bytes, windows::CHINESE.id);
+    let made = std::fs::read(kept.join(format!("{}.mst", windows::CHINESE.id))).map_err(|e| e.to_string()).and_then(|b| msidb::top_streams(&b));
+    let zh_tables = msidb::read(&chinese, &["Property"]).unwrap_or_default();
+    let mut c = chinese_wizard(&zh_tables, msidb::codepage(&chinese).unwrap_or(0), &chinese_decompiled, &zh_wxl, &inside, &made);
+    c.text("decompile", format!("{ran:?}"));
+    cells.push(c);
 
     let data = Path::new(&env("LOCALAPPDATA")).join(own.data);
     let marker = data.join(MARKER);
@@ -953,6 +1021,32 @@ fn cells_of(root: &Path, out: &Path, work: &Path, own: &Own, laid: &Path, msi: &
     c.check("menuItemGone", !menu_item(&env("APPDATA"), own).exists());
     desktop_none(&mut c, false, own);
     cells.push(c);
+
+    for (name, language, transform, tag) in [("chineseInstall", windows::CHINESE, true, "chinese"), ("englishInstall", windows::BASE, false, "english")] {
+        let mut c = Cell::new(name);
+        let chosen = format!("TRANSFORMS=:{}", windows::CHINESE.id);
+        let mut args = vec!["/i", msi_s.as_str(), "/qn", "/norestart", "ALLUSERS=2", "MSIINSTALLPERUSER=1"];
+        if transform {
+            args.push(&chosen);
+        }
+        let install_log = log(&format!("{tag}-install"));
+        let code = msiexec(&args, &install_log);
+        c.int("exit", i64::from(code));
+        c.check("installed", installed(code));
+        let shown = logged_language(&std::fs::read(&install_log).unwrap_or_default());
+        c.text("productLanguage", shown.clone());
+        c.check("inThisLanguage", shown == language.id);
+        let rec = record("HKCU", own).unwrap_or_default();
+        c.text("userRecord", rec.clone());
+        laid_in(&mut c, own, &rec);
+        let code = msiexec(&["/x", &msi_s, "/qn", "/norestart"], &log(&format!("{tag}-remove")));
+        c.int("removeExit", i64::from(code));
+        c.check("removedByThePackage", installed(code));
+        c.check("folderGone", !rec.is_empty() && !Path::new(&rec).exists());
+        c.check("recordGone", record("HKCU", own).is_none());
+        c.check("listedNone", products(own).is_empty());
+        cells.push(c);
+    }
 
     let _ = std::fs::remove_file(&marker);
     if made_data {

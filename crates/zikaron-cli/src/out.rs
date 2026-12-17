@@ -38,14 +38,21 @@ pub fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-pub fn affirmed(members: Vec<(Key, Value)>) -> Answer {
-    let mut ms = vec![(Key::Ok, Value::Bool(true))];
-    ms.extend(members);
-    Answer {
-        exit: Exit::Affirmed,
-        value: obj(ms),
-        told: None,
+pub fn shaped(exit: Exit, reason: Option<Reason>, members: Vec<(String, Value)>) -> Answer {
+    let mut ms = vec![(Key::Ok.as_str().to_string(), Value::Bool(exit == Exit::Affirmed))];
+    if let Some(r) = reason {
+        ms.push((Key::Reason.as_str().to_string(), s(r.as_str())));
     }
+    ms.extend(members.into_iter().filter(|(k, _)| k != Key::Ok.as_str() && k != Key::Reason.as_str()));
+    Answer { exit, value: Value::Obj(ms), told: None }
+}
+
+fn named(members: Vec<(Key, Value)>) -> Vec<(String, Value)> {
+    members.into_iter().map(|(k, v)| (k.as_str().to_string(), v)).collect()
+}
+
+pub fn affirmed(members: Vec<(Key, Value)>) -> Answer {
+    shaped(Exit::Affirmed, None, named(members))
 }
 
 pub fn denied(reason: Reason, members: Vec<(Key, Value)>) -> Answer {
@@ -91,20 +98,15 @@ fn script_line(x: zikaron_anchor::rpc::PacTrouble) -> String {
 }
 
 fn at(exit: Exit, reason: Reason, members: Vec<(Key, Value)>) -> Answer {
-    let mut ms = vec![
-        (Key::Ok, Value::Bool(false)),
-        (Key::Reason, s(reason.as_str())),
-    ];
-    ms.extend(members);
-    Answer {
-        exit,
-        value: obj(ms),
-        told: None,
-    }
+    shaped(exit, Some(reason), named(members))
 }
 
 pub fn verbatim(exit: Exit, value: Value) -> Answer {
     Answer { exit, value, told: None }
+}
+
+pub fn tell(said: Said) {
+    eprintln!("{}", said.text());
 }
 
 pub fn emit(a: Answer) -> ! {
@@ -312,6 +314,10 @@ pub enum Said {
     HandoffAhead,
     HandoffNotOneLine,
     RecordsNotAll,
+    EntriesNotAll,
+    EntriesNeedLedger,
+    NoWriterLock,
+    NoMachineKept,
     NotARecord,
     OnChain,
     ProxyCredentialsMissing,
@@ -322,6 +328,7 @@ pub enum Said {
     AnchorFolderSays,
     HomeSettingsSay,
     SendRefused,
+    BroadcastRefused,
     ReadOnly,
     McpAbsolute,
     McpNotAParameter,
@@ -345,6 +352,12 @@ pub enum Said {
     FaceChains,
     CredentialPassMissing,
     CredentialPassUnknown,
+    PinWrong,
+    LockedOut,
+    NoVault,
+    BuildContinues,
+    TailUnchecked,
+    LedgerElsewhere,
     OnOff,
     ZoneWord,
     NotAMachine,
@@ -362,6 +375,7 @@ pub enum Said {
     NotWithHomeFlags,
     AddressThroughHome,
     AddressNoOriginals,
+    LooseNoOriginals,
     DirIsRepo,
     DayShape,
     DaysBackwards,
@@ -370,7 +384,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 125] = [
+    pub const ALL: [Said; 137] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -441,6 +455,10 @@ impl Said {
         Said::HandoffAhead,
         Said::HandoffNotOneLine,
         Said::RecordsNotAll,
+        Said::EntriesNotAll,
+        Said::EntriesNeedLedger,
+        Said::NoWriterLock,
+        Said::NoMachineKept,
         Said::NotARecord,
         Said::OnChain,
         Said::ProxyCredentialsMissing,
@@ -451,6 +469,7 @@ impl Said {
         Said::AnchorFolderSays,
         Said::HomeSettingsSay,
         Said::SendRefused,
+        Said::BroadcastRefused,
         Said::ReadOnly,
         Said::McpAbsolute,
         Said::McpNotAParameter,
@@ -474,6 +493,12 @@ impl Said {
         Said::FaceChains,
         Said::CredentialPassMissing,
         Said::CredentialPassUnknown,
+        Said::PinWrong,
+        Said::LockedOut,
+        Said::NoVault,
+        Said::BuildContinues,
+        Said::TailUnchecked,
+        Said::LedgerElsewhere,
         Said::OnOff,
         Said::ZoneWord,
         Said::NotAMachine,
@@ -491,6 +516,7 @@ impl Said {
         Said::NotWithHomeFlags,
         Said::AddressThroughHome,
         Said::AddressNoOriginals,
+        Said::LooseNoOriginals,
         Said::DirIsRepo,
         Said::DayShape,
         Said::DaysBackwards,
@@ -503,134 +529,146 @@ impl Said {
             Said::Usage => (crate::args::usage(), crate::args::usage()),
             Said::NotAVerb => ("不是一个动词", "not a verb"),
             Said::NotAFlag => ("不是 --名字 的形", "not in the form --name"),
-            Said::NeedsValue => ("这一旗要一个值", "this flag needs a value"),
-            Said::NotThisVerbsFlag => ("不在这个动词的旗单里", "not among this verb's flags"),
+            Said::NeedsValue => ("此选项需要一个值", "this flag needs a value"),
+            Said::NotThisVerbsFlag => ("不在此动词的选项列表中", "not among this verb's flags"),
             Said::Repeated => ("给了不止一次", "given more than once"),
-            Said::Missing => ("缺这一旗", "this flag is missing"),
-            Said::OneOf => ("这几旗之中恰要一面", "exactly one of these flags is wanted"),
-            Said::AnyOf => ("这几旗之中至少要一面", "at least one of these flags is wanted"),
+            Said::Missing => ("缺少此选项", "this flag is missing"),
+            Said::OneOf => ("这些选项中须恰好给出一个", "exactly one of these flags is wanted"),
+            Said::AnyOf => ("这些选项中须至少给出一个", "at least one of these flags is wanted"),
             Said::NotInt => ("不是一个整数", "not an integer"),
-            Said::KeyNotHex => ("不是六十四位十六进制", "not 64 hex digits"),
+            Said::KeyNotHex => ("不是 64 位十六进制", "not 64 hex digits"),
             Said::KeyOutOfRange => ("不在曲线的范围里", "not within the curve's range"),
-            Said::Unreadable => ("读不出", "cannot be read"),
+            Said::Unreadable => ("无法读取", "cannot be read"),
             Said::NotJson => ("不是 JSON", "not JSON"),
             Said::NotLawJson => ("不是法 §3.5 收的 JSON", "not JSON the law takes (§3.5)"),
             Said::NotUtf8 => ("参数不是合法 UTF-8", "an argument is not valid UTF-8"),
-            Said::Sealed => ("已锁定:这是 Zikaron 封存的本机数据;命令行只凭凭据读桌面所管之家的账本", "Locked: this is local data Zikaron keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
+            Said::Sealed => ("已锁定:这是 Zikaron 加密保存的本机数据;命令行只能凭凭据读取桌面所管数据目录的账本", "Locked: this is local data Zikaron keeps sealed; the command line reads it only as the ledger of a home the desktop keeps, with the credential"),
             Said::EndpointShape => ("--endpoint 的形是 <链号>=<url>", "--endpoint is <chain id>=<url>"),
             Said::EndpointScheme => ("端点只认 http:// 或 https:// 地址", "an endpoint is an http:// or https:// address"),
             Said::ProxyShape => ("--proxy 取 system、none 或代理地址", "--proxy takes system, none or a proxy address"),
-            Said::NeedEndpoint => ("至少要一个 --endpoint <链号>=<url>", "at least one --endpoint <chain id>=<url> is wanted"),
-            Said::OneEndpoint => ("anchor 只往一条链上发,各 --endpoint 要同一链号", "anchor sends to one chain: every --endpoint names the same chain"),
+            Said::NeedEndpoint => ("至少需要一个 --endpoint <链号>=<url>", "at least one --endpoint <chain id>=<url> is wanted"),
+            Said::OneEndpoint => ("anchor 只向一条链发送,各 --endpoint 须为同一链号", "anchor sends to one chain: every --endpoint names the same chain"),
             Said::ChainIdNotInt => ("链号不是十进制整数", "the chain id is not a decimal integer"),
             Said::NotHex => ("不是十六进制", "not hex"),
-            Said::Not32 => ("不是三十二字节", "not 32 bytes"),
-            Said::Not20 => ("不是二十字节", "not 20 bytes"),
+            Said::Not32 => ("不是 32 字节", "not 32 bytes"),
+            Said::Not20 => ("不是 20 字节", "not 20 bytes"),
             Said::RpcNotObject => ("录制的 rpc 不是对象", "the recording's rpc is not an object"),
             Said::FormWord => ("--form 只认 registry", "--form takes registry"),
-            Said::NeedHashOrCalldata => ("至少要一个 --hash,或一段 --calldata", "at least one --hash, or a --calldata, is wanted"),
+            Said::NeedHashOrCalldata => ("至少需要一个 --hash,或一段 --calldata", "at least one --hash, or a --calldata, is wanted"),
             Said::FileShape => ("--file 的形是 <包内路径>=<盘上的路>", "--file is <path in the bundle>=<path on disk>"),
-            Said::EntryNotId => ("不是六十四位小写十六进制", "not 64 lowercase hex digits"),
-            Said::SeqPrevPair => ("--seq 与 --prev 要么都给,要么都不给", "--seq and --prev go together or not at all"),
-            Said::OneChainNodes => ("所给节点要同属一条链", "the nodes given must all serve one chain"),
-            Said::NotWithFixture => ("读录制那一路不用这一旗", "a run over recordings does not take this flag"),
-            Said::EndpointPort => ("端点地址的端口要是 0 到 65535 之间的整数", "an endpoint's port must be a whole number from 0 to 65535"),
+            Said::EntryNotId => ("不是 64 位小写十六进制", "not 64 lowercase hex digits"),
+            Said::SeqPrevPair => ("--seq 与 --prev 须同时给出或同时不给", "--seq and --prev go together or not at all"),
+            Said::OneChainNodes => ("所给节点须属于同一条链", "the nodes given must all serve one chain"),
+            Said::NotWithFixture => ("读取录制时不接受此选项", "a run over recordings does not take this flag"),
+            Said::EndpointPort => ("端点地址的端口须为 0 至 65535 之间的整数", "an endpoint's port must be a whole number from 0 to 65535"),
             Said::EndpointAddress => ("不是一处端点地址(主机缺、方括号里不是 IPv6 地址，或带了用户名或空白)", "not an endpoint address (no host, a bracket that is not an IPv6 address, or a user name or white space in it)"),
             Said::RestRowChain => ("REST 行 #rest= 后的链号与 <链号>= 不同", "a REST row's chain after #rest= is not the <chain id>= it is given for"),
             Said::RestRowBase => ("REST 行的 Base URL 只认 https://，不带查询与片段", "a REST row's Base URL is https:// with no query or fragment"),
             Said::PastIntCeiling => ("过了整数上界 9007199254740991", "past the whole-number ceiling 9007199254740991"),
-            Said::KeyFileOpen => ("这份密钥档别的账户也读得到(只许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
-            Said::NotWithHome => ("带 --home 时不收这一旗(桌面那一侧用它自己的身份与账本)", "not taken together with --home (the desktop uses its own identity and ledger)"),
-            Said::DesktopLocked => ("桌面锁着、没有运行,或开着的不是这个数据目录(停在另一个角色或身份上);在桌面上切到它所属的身份与角色,或把 --home 改成「设置 > 本机数据」里的数据目录", "The desktop is locked, not running, or has another data folder open (another role or identity); switch to this folder's identity and role on the desktop, or give --home the data folder in Settings > Local data"),
-            Said::DoorAlone => ("纯命令行写入开着,桌面不收 --home;去掉 --home 直写", "Writing alone is on, so the desktop takes no --home; write without --home"),
-            Said::DesktopClosed => ("桌面在答之前锁上、关了这处数据或退出了", "The desktop locked, closed this data folder or quit before it answered"),
-            Said::DoorPathLong => ("本机数据所在文件夹的路径太长,连不到桌面", "The path of this machine's data folder is too long to reach the desktop"),
-            Said::DoorNotYou => ("桌面那一端不是本机这位用户", "The desktop at the other end is another user's"),
-            Said::DoorBroken => ("桌面答到一半断了,或答的形这一版读不出", "The desktop broke off, or answered in a form this version cannot read"),
-            Said::NoMachine => ("找不到本机数据所在的文件夹", "This machine's data folder cannot be found"),
-            Said::DataNotAbsolute => ("这个环境变量要写成完整的文件夹路径,这一次什么也没做", "this environment variable must be a full folder path; nothing was done"),
+            Said::KeyFileOpen => ("该密钥文件可被其他账户读取(只允许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
+            Said::NotWithHome => ("与 --home 同用时不接受此选项(桌面使用它自己的身份与账本)", "not taken together with --home (the desktop uses its own identity and ledger)"),
+            Said::DesktopLocked => ("桌面已锁定、未运行,或打开的不是此数据目录(处于另一个角色或身份);请在桌面上切换到它所属的身份与角色,或把 --home 改为设置 › 本机数据中的数据目录", "The desktop is locked, not running, or has another data folder open (another role or identity); switch to this folder's identity and role on the desktop, or give --home the data folder in Settings › Local data"),
+            Said::DoorAlone => ("纯命令行写入已开启,桌面不接受 --home;请去掉 --home 直接写入", "Writing alone is on, so the desktop takes no --home; write without --home"),
+            Said::DesktopClosed => ("桌面在响应之前已锁定、关闭此数据目录或退出", "The desktop locked, closed this data folder or quit before it responded"),
+            Said::DoorPathLong => ("本机数据所在文件夹的路径太长,无法连接桌面", "The path of this machine's data folder is too long to reach the desktop"),
+            Said::DoorNotYou => ("桌面一端不是本机当前用户", "The desktop at the other end is another user's"),
+            Said::DoorBroken => ("桌面响应中途中断,或响应格式无法被此版本读取", "The desktop broke off, or responded in a form this version cannot read"),
+            Said::NoMachine => ("未找到本机数据所在的文件夹", "This machine's data folder cannot be found"),
+            Said::DataNotAbsolute => ("此环境变量须为完整的文件夹路径,本次未执行任何操作", "this environment variable must be a full folder path; nothing was done"),
             Said::OnDesktop => ("此动作须在桌面上做", "This action must be done on the desktop"),
             Said::Queued => ("已在队列,待用户在桌面上发", "Queued; waiting for the user to send it from the desktop"),
             Said::SealedNoKey => ("封存数据不收 --key 或 --key-file", "sealed data does not take --key or --key-file"),
-            Said::CredentialExpired => ("命令行凭据已过期;到桌面重新打开纯命令行写入", "The command-line credential has expired; turn writing alone on again on the desktop"),
-            Said::CredentialMissing => ("本机没有命令行凭据;到桌面打开纯命令行写入", "This machine has no command-line credential; turn writing alone on in the desktop"),
-            Said::CredentialShape => ("命令行凭据无效;到桌面重新打开纯命令行写入并添程序钥", "The command-line credential is not valid; turn writing alone on again on the desktop and add a program key"),
-            Said::HomeHeld => ("桌面正在写入,未写;稍后再试", "The desktop is writing; nothing was written. Try again shortly"),
-            Said::HomeOtherMachine => ("这份数据由另一台机器写入,未写", "Another machine writes this data; nothing was written"),
-            Said::Adopted => ("这本账已被 Zikaron 采用,原目录不再写", "Zikaron has adopted this ledger; its folder is no longer written"),
+            Said::CredentialExpired => ("命令行凭据已过期;请在桌面重新打开纯命令行写入", "The command-line credential has expired; turn writing alone on again on the desktop"),
+            Said::CredentialMissing => ("本机没有命令行凭据;请在桌面打开纯命令行写入", "This machine has no command-line credential; turn writing alone on in the desktop"),
+            Said::CredentialShape => ("命令行凭据无效;请在桌面重新打开纯命令行写入并添加程序钥", "The command-line credential is not valid; turn writing alone on again on the desktop and add a program key"),
+            Said::HomeHeld => ("桌面正在写入,未写入;请稍后重试", "The desktop is writing; nothing was written. Try again shortly"),
+            Said::HomeOtherMachine => ("此数据由另一台设备写入,未写入", "Another machine writes this data; nothing was written"),
+            Said::Adopted => ("此账本已被 Zikaron 收编,原目录不再写入", "Zikaron has adopted this ledger; its folder is no longer written"),
             Said::AsWord => ("--as 只认 file 或 folder", "--as takes file or folder"),
             Said::OriginalsWord => ("--originals 只认 none", "--originals takes none"),
             Said::PackageOriginalsWord => ("--originals 只认 all 或 none", "--originals takes all or none"),
             Said::YesWord => ("--yes 只认 yes", "--yes takes yes"),
-            Said::OriginalsHomeOnly => ("--originals 只对桌面所管之家生效;普通账本文件夹的原件以 --file 逐个给", "--originals applies only to a home the desktop keeps; give a plain ledger folder's originals one by one with --file"),
-            Said::NotAHome => ("这不是桌面所管之家的账本,没有底账设置;给 --basis", "this is not the ledger of a home the desktop keeps and has no basis settings; give --basis"),
-            Said::HandedOff => ("这本账已交接到另一处;收下交回的交接件之前不在这里写", "This ledger was handed off to another place; it is not written here until its handoff comes back"),
-            Said::HandoffFile => ("这份文件读不出交接件,未写", "This file does not read as a handoff; nothing was written"),
-            Said::HandoffNotBack => ("这一处已交出这本账,这份交接件不是交回来的那一份,未写", "This place handed the ledger off, and this handoff is not the one coming back; nothing was written"),
-            Said::HandoffAhead => ("这一处有交接件里没有的条目,收下会丢掉或分叉它,未写", "This place holds an entry the handoff lacks; taking it would lose or fork that entry; nothing was written"),
-            Said::HandoffNotOneLine => ("交接件里的账不是一条线,未写", "The handoff's ledger is not one line; nothing was written"),
+            Said::OriginalsHomeOnly => ("--originals 只对桌面所管的数据目录生效;普通账本文件夹的原件请用 --file 逐个给出", "--originals applies only to a home the desktop keeps; give a plain ledger folder's originals one by one with --file"),
+            Said::NotAHome => ("这不是桌面所管数据目录的账本,没有账本设置;请给出 --basis", "this is not the ledger of a home the desktop keeps and has no basis settings; give --basis"),
+            Said::HandedOff => ("此账本已移交到其他位置;收下交回的交接件之前不能在此写入", "This ledger was handed off to another place; it is not written here until its handoff comes back"),
+            Said::HandoffFile => ("无法从该文件读取交接件,未写入", "This file does not read as a handoff; nothing was written"),
+            Said::HandoffNotBack => ("此处已交出该账本,该交接件不是交回的交接件,未写入", "This place handed the ledger off, and this handoff is not the one coming back; nothing was written"),
+            Said::HandoffAhead => ("此处有交接件中没有的条目,收下会丢失或分叉该条目,未写入", "This place holds an entry the handoff lacks; taking it would lose or fork that entry; nothing was written"),
+            Said::HandoffNotOneLine => ("交接件中的账本不是一条线,未写入", "The handoff's ledger is not one line; nothing was written"),
             Said::ProxyCredentialsMissing => (
-                "代理要用户名与密码:在 --proxy 写成 协议://用户名:密码@主机:端口(其中的 @、: 写成 %40、%3A)",
+                "代理需要用户名与密码:请在 --proxy 中写成 协议://用户名:密码@主机:端口(其中的 @、: 写成 %40、%3A)",
                 "The proxy asks for a user name and password: write them in --proxy as scheme://user:password@host:port (an @ or : in them as %40, %3A)",
             ),
             Said::ProxyCredentialsRefused => (
-                "代理不收所给的用户名与密码:请核对 --proxy 里写的(其中的 @、: 写成 %40、%3A)",
+                "代理拒绝了所给的用户名与密码:请核对 --proxy 里写的(其中的 @、: 写成 %40、%3A)",
                 "The proxy refused the user name and password given: check the ones written in --proxy (an @ or : in them as %40, %3A)",
             ),
-            Said::PacRemoteHttp => ("代理脚本在远程 http 上,未用:请用 --proxy 指定代理", "Proxy script is on remote http, not used: give a proxy with --proxy"),
-            Said::PacUnfetched => ("取不到代理脚本:请开启代理软件,或用 --proxy 指定代理", "Can't fetch the proxy script: start your proxy app, or give a proxy with --proxy"),
+            Said::PacRemoteHttp => ("代理脚本位于远程 http 地址,未使用:请用 --proxy 指定代理", "Proxy script is on remote http, not used: give a proxy with --proxy"),
+            Said::PacUnfetched => ("无法获取代理脚本:请开启代理软件,或用 --proxy 指定代理", "Can't fetch the proxy script: start your proxy app, or give a proxy with --proxy"),
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
-            Said::OnChain => ("链上已有这一条(别处已上链),没有再发", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
-            Said::RecordsNotAll => ("不是每一条记录都成立:看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::OnChain => ("链上已有该条目(已在其他设备上链),未重复发送", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
+            Said::RecordsNotAll => ("并非每条记录都成立:请查看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::EntriesNotAll => ("部分条目核验未通过或尚未确认上链,请查看 rejected 与各条的 anchored", "Some entries failed verification or are not confirmed on chain; see rejected and each entry's anchored"),
+            Said::EntriesNeedLedger => ("所给记录文件中没有创建账本的条目,无法单独判定是否已上链。请提供整个账本文件夹或记录包。", "The record files given hold no ledger-creation entry, so whether they are on chain cannot be judged from them alone. Provide the whole ledger folder or the record kit."),
+            Said::NoWriterLock => ("无法在账本文件夹旁创建写入锁,本次写入未加锁。请确保没有其他进程同时写入该账本。", "A write lock could not be created beside the ledger folder; this write is not locked. Make sure no other process writes to this ledger at the same time."),
+            Said::NoMachineKept => ("未找到本机数据所在的文件夹,本次从链上读到的记录不留存", "This machine's data folder cannot be found; what this read gets from the chain is not kept"),
             Said::NotARecord => ("这不是记录包或记录文件", "This is not a record kit or a record file"),
-            Said::AnchorFolderSays => ("明文账本文件夹发什么、经哪本合约,由它的条目与已知部署表定,不收这一旗", "a plain ledger folder's entries and the known deployments table say what it sends and through which contract; this flag is not taken"),
-            Said::HomeSettingsSay => ("这处数据的链、合约、节点与代理由设置给,不收这一旗", "this home's chain, registry, nodes and proxy come from its settings; this flag is not taken"),
-            Said::SendRefused => ("什么也没发出:看 token 与 detail", "Nothing was sent: see token and detail"),
-            Said::ReadOnly => ("这一处数据只读,未写:看 token 与 detail", "This home is read-only; nothing was written: see token and detail"),
-            Said::McpAbsolute => ("要一条完整路径(从根起)", "a full path is needed (from the root)"),
-            Said::McpNotAParameter => ("不是这个工具的参数", "not a parameter of this tool"),
-            Said::McpNotText => ("要一段文字", "text is needed"),
-            Said::McpNotTexts => ("要一列文字", "a list of texts is needed"),
-            Said::McpNoProgram => ("起不了命令行程序", "the command line program could not be started"),
-            Said::McpNotThroughDesktop => ("经桌面这一路不收这一参", "the way through the desktop does not take this parameter"),
+            Said::AnchorFolderSays => ("明文账本文件夹发送的内容与所经合约由其条目与已知部署表决定,不接受此选项", "a plain ledger folder's entries and the known deployments table say what it sends and through which contract; this flag is not taken"),
+            Said::HomeSettingsSay => ("此数据目录的链、合约、节点与代理由设置决定,不接受此选项", "this home's chain, registry, nodes and proxy come from its settings; this flag is not taken"),
+            Said::SendRefused => ("未发送任何内容:请查看 token 与 detail", "Nothing was sent: see token and detail"),
+            Said::BroadcastRefused => ("所有节点都拒绝了这笔交易,交易未发出。请查看 detail 中各节点的原话后重试", "Every node refused this transaction; it was not sent. Check each node's words in detail, then try again"),
+            Said::ReadOnly => ("此数据目录只读,未写入:请查看 token 与 detail", "This home is read-only; nothing was written: see token and detail"),
+            Said::McpAbsolute => ("需要完整路径(从根目录开始)", "a full path is needed (from the root)"),
+            Said::McpNotAParameter => ("不是此工具的参数", "not a parameter of this tool"),
+            Said::McpNotText => ("需要一段文字", "text is needed"),
+            Said::McpNotTexts => ("需要一列文字", "a list of texts is needed"),
+            Said::McpNoProgram => ("无法启动命令行程序", "the command line program could not be started"),
+            Said::McpNotThroughDesktop => ("经由桌面时不接受此参数", "the way through the desktop does not take this parameter"),
             Said::AddressedBoth => zikaron_seal::addressed::words::BOTH,
             Said::AddressedFolder => zikaron_seal::addressed::words::FOLDER,
             Said::AddressedKeyShape => zikaron_seal::addressed::words::RECIPIENT,
             Said::OnlyWithTo => ("只与 --to 同给", "taken only with --to"),
-            Said::ChainNotDeployed => ("这条链不在已知部署表内", "this chain is not in the known deployments table"),
-            Said::AddressedNeedsKey => ("这是加密记录包:以 --key-file、--ledger 或 --home 打开", "This is an encrypted record package: open it with --key-file, --ledger or --home"),
-            Said::AddressedElsewhere => ("这是加密记录包,用 kit-verify 打开", "This is an encrypted record package; open it with kit-verify"),
-            Said::AddressedGrantElsewhere => ("这是加密包,授权包用 grant-package --package 打开并核验", "This is an encrypted package; a grant package is opened and checked with grant-package --package"),
-            Said::NoticesUnread => ("告示输入未读,第 3、4、6 项未定:链", "notice input not read, checks 3, 4 and 6 undecided: chain"),
-            Said::AnchorsUnread => ("锚未读:链", "anchors not read: chain"),
-            Said::NoticesTwice => ("同一链与撤销合约给了两份告示输入", "two notice inputs given for one chain and revocation contract"),
-            Said::LedgerNotHome => ("--ledger 要桌面所管之家的账本", "--ledger takes the ledger of a home the desktop keeps"),
-            Said::FaceRefused => ("没有写:看 token 与 detail", "Nothing was written: see token and detail"),
-            Said::FaceChains => ("要给 --endpoint,其链须在部署表里", "--endpoint is wanted, of chains the deployments table names"),
-            Said::CredentialPassMissing => ("没有带程序钥:把钥放进 ZIKARON_CLI_PASS", "No program key brought: put it in ZIKARON_CLI_PASS"),
-            Said::CredentialPassUnknown => ("这把程序钥开不了凭据:到桌面添一把新钥", "This program key opens nothing: add a new one on the desktop"),
+            Said::ChainNotDeployed => ("该链不在已知部署表中", "this chain is not in the known deployments table"),
+            Said::AddressedNeedsKey => ("这是加密记录包:请用 --key-file、--ledger 或 --home 打开", "This is an encrypted record package: open it with --key-file, --ledger or --home"),
+            Said::AddressedElsewhere => ("这是加密记录包,请用 kit-verify 打开", "This is an encrypted record package; open it with kit-verify"),
+            Said::AddressedGrantElsewhere => ("这是加密记录包,授权包请用 grant-package --package 打开并核验", "This is an encrypted package; a grant package is opened and checked with grant-package --package"),
+            Said::NoticesUnread => ("告示输入未读取,第 3、4、6 项未定:链", "notice input not read, checks 3, 4 and 6 undecided: chain"),
+            Said::AnchorsUnread => ("上链记录未读取:链", "on-chain records not read: chain"),
+            Said::NoticesTwice => ("同一链与撤销合约给了 2 份告示输入", "2 notice inputs given for one chain and revocation contract"),
+            Said::LedgerNotHome => ("--ledger 须为桌面所管数据目录的账本", "--ledger takes the ledger of a home the desktop keeps"),
+            Said::FaceRefused => ("未写入:请查看 token 与 detail", "Nothing was written: see token and detail"),
+            Said::FaceChains => ("须给出 --endpoint,其链须在部署表中", "--endpoint is wanted, of chains the deployments table names"),
+            Said::CredentialPassMissing => ("未提供程序钥:请把程序钥放入 ZIKARON_CLI_PASS", "No program key brought: put it in ZIKARON_CLI_PASS"),
+            Said::CredentialPassUnknown => ("该程序钥无法打开凭据:请在桌面添加新的程序钥", "This program key opens nothing: add a new one on the desktop"),
+            Said::PinWrong => ("口令错误;请核对口令文件,连续错误 5 次后密钥库将锁定", "Wrong passcode; check the passcode file. Five wrong in a row lock the vault"),
+            Said::LockedOut => ("口令连续错误次数已满,密钥库已锁定;请在桌面用助记词或密钥文件恢复", "Too many wrong passcodes in a row; the vault is locked. Recover it with the recovery phrase or a key file on the desktop"),
+            Said::NoVault => ("本机尚无密钥库;请先用 vault-init 建库", "This machine has no vault yet; build one with vault-init first"),
+            Said::BuildContinues => ("本机已有密钥库,续做只收 --passcode-file 与 --statement", "This machine already has a vault; continuing it takes only --passcode-file and --statement"),
+            Said::TailUnchecked => ("密钥库与身份已建好,账本尚未核过链上的末尾,暂不能写入;请添一条读得到的链后再跑 vault-init --passcode-file", "The vault and the identity are built, but the ledger's tail on chain is not checked yet, so nothing can be written; add a chain that reads, then run vault-init --passcode-file again"),
+            Said::LedgerElsewhere => ("链上有这个身份更新的账本;请用 ledger-fetch 从整机备份取回", "The chain holds a newer ledger of this identity; fetch it from a machine backup with ledger-fetch"),
             Said::OnOff => ("只认 on 或 off", "takes on or off"),
             Said::ZoneWord => ("--zone 只认 utc 或 system", "--zone takes utc or system"),
-            Said::NotAMachine => ("这不是本机数据所在的文件夹(里头没有金库)", "this is not a machine's data folder (no vault in it)"),
-            Said::NoDesk => ("这个命令行没有接上桌面的动作", "this command line is not joined to the desktop's actions"),
-            Said::SecretFileOpen => ("这份档别的账户也读得到(只许本人可读)", "other accounts can read this file (it must be readable by its owner only)"),
-            Said::SecretTooLong => ("这份档太长", "this file is too long"),
-            Said::SecretExists => ("这份档已经在了,未写", "this file is already there; nothing was written"),
+            Said::NotAMachine => ("这不是本机数据所在的文件夹(其中没有密钥库)", "this is not a machine's data folder (no vault in it)"),
+            Said::NoDesk => ("此命令行未接入桌面的操作", "this command line is not joined to the desktop's actions"),
+            Said::SecretFileOpen => ("该文件可被其他账户读取(只允许本人可读)", "other accounts can read this file (it must be readable by its owner only)"),
+            Said::SecretTooLong => ("该文件太长", "this file is too long"),
+            Said::SecretExists => ("该文件已存在,未写入", "this file is already there; nothing was written"),
             Said::RoleWord => ("--role 只认 author 或 grantee", "--role takes author or grantee"),
             Said::OnlyWithKeystore => ("只与 --keystore 同给", "taken only with --keystore"),
             Said::NetworkWord => ("--name 只认部署表里的网络名或 custom", "--name takes a network the deployments table names, or custom"),
             Said::PresetWord => ("--preset 只认 op-mainnet", "--preset takes op-mainnet"),
-            Said::EndpointOtherChain => ("节点前缀的链号不是这条链", "the node's chain prefix is not this chain"),
+            Said::EndpointOtherChain => ("节点前缀的链号不是该链", "the node's chain prefix is not this chain"),
             Said::ConflictWord => ("--on-conflict 只认 aside", "--on-conflict takes aside"),
-            Said::FlagHomeOnly => ("这面旗只对桌面所管之家生效(--home,或 --ledger 指到家)", "this flag applies only to a home the desktop keeps (--home, or --ledger at a home)"),
-            Said::NotWithHomeFlags => ("--ledger 指到家时由桌面的动作做，不收这一旗", "with --ledger at a home the desktop's own action does it and takes no such flag"),
-            Said::AddressThroughHome => ("网址上的记录包经桌面(--home)或家(--ledger 指到家)取", "a kit at an address is fetched through the desktop (--home) or a home (--ledger at a home)"),
-            Said::AddressNoOriginals => ("网址上的记录包取不出原件", "originals can't be taken from a kit at an address"),
-            Said::DirIsRepo => ("这个文件夹是 git 仓库,用 --repo 记", "this folder is a git repository; record it with --repo"),
+            Said::FlagHomeOnly => ("此选项只对桌面所管的数据目录生效(--home,或 --ledger 指向数据目录)", "this flag applies only to a home the desktop keeps (--home, or --ledger at a home)"),
+            Said::NotWithHomeFlags => ("--ledger 指向数据目录时由桌面的操作执行,不接受此选项", "with --ledger at a home the desktop's own action does it and takes no such flag"),
+            Said::AddressThroughHome => ("网址上的记录包须经由桌面(--home)或数据目录(--ledger 指向数据目录)获取", "a kit at an address is fetched through the desktop (--home) or a home (--ledger at a home)"),
+            Said::AddressNoOriginals => ("无法从网址上的记录包取出原件", "originals can't be taken from a kit at an address"),
+            Said::LooseNoOriginals => ("单个记录文件或账本文件夹不含原件,请从记录包取出原件", "a single record file or a ledger folder holds no originals; take them from a kit"),
+            Said::DirIsRepo => ("该文件夹是 git 仓库,请用 --repo 存证", "this folder is a git repository; record it with --repo"),
             Said::DayShape => ("日期写成 YYYY-MM-DD", "write the date as YYYY-MM-DD"),
             Said::DaysBackwards => ("--since 晚于 --until", "--since is later than --until"),
-            Said::ForToken => ("这一格只收不带空格的可打印字符", "this cell takes printable characters without spaces"),
-            Said::NotRepo => ("这个文件夹不是 git 仓库", "this folder is not a git repository"),
+            Said::ForToken => ("此栏只接受不带空格的可打印字符", "this cell takes printable characters without spaces"),
+            Said::NotRepo => ("该文件夹不是 git 仓库", "this folder is not a git repository"),
         }
     }
 
@@ -645,7 +683,7 @@ impl Said {
 
 pub fn body_line(member: &str, (zh, en): (&str, &str)) -> String {
     match lang() {
-        Lang::Zh => format!("{member}: 缺或不成形,由 {zh} 给"),
+        Lang::Zh => format!("{member}: 缺少或格式无效,请用 {zh} 给出"),
         Lang::En => format!("{member}: missing or malformed; given by {en}"),
     }
 }
@@ -654,4 +692,23 @@ pub fn misuse(reason: Reason, subject: Subject, said: Said) -> ! {
     eprintln!("{} {}", reason.as_str(), subject.spelled());
     eprintln!("{}", said.text());
     std::process::exit(Exit::Misuse.code() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_answer_says_ok_from_its_exit_and_nothing_given_overrides_it() {
+        for exit in Exit::ALL {
+            for reason in [None, Some(Reason::Records)] {
+                let given = vec![("ok".to_string(), Value::Bool(exit != Exit::Affirmed)), ("reason".to_string(), s("E_OTHER")), ("check".to_string(), Value::Obj(Vec::new()))];
+                let a = shaped(exit, reason, given);
+                assert_eq!(a.exit, exit);
+                assert_eq!(a.value.member("ok"), Some(&Value::Bool(exit == Exit::Affirmed)), "{exit:?}: ok is the exit's");
+                assert_eq!(a.value.member("reason").and_then(Value::as_str), reason.map(|r| r.as_str()), "{exit:?}: reason only as given to the shape");
+                assert_eq!(a.value.member("check"), Some(&Value::Obj(Vec::new())), "{exit:?}: the members stand under it as they were");
+            }
+        }
+    }
 }

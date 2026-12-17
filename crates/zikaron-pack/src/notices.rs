@@ -3,16 +3,33 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn make(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &[PathBuf]) -> Result<String, String> {
-    let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target, "--manifest-path"])
-        .arg(manifest)
+    make_with(cargo, manifest, target, roots, extra, Features::Default)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Features {
+    Default,
+    NoDefault,
+}
+
+pub fn make_with(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &[PathBuf], features: Features) -> Result<String, String> {
+    let mut ask = Command::new(cargo);
+    ask.args(["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", target, "--manifest-path"]).arg(manifest);
+    if features == Features::NoDefault {
+        ask.arg("--no-default-features");
+    }
+    let out = ask
         .output()
         .map_err(|e| format!("cargo metadata did not start: {e}"))?;
     if !out.status.success() {
         return Err(format!("cargo metadata refused: {}", String::from_utf8_lossy(&out.stderr)));
     }
     let meta = json::parse(&out.stdout).map_err(|e| format!("cargo metadata answer unreadable: {e}"))?;
-    let mut text = notices_of(&meta, roots)?;
+    let built = match features {
+        Features::Default => None,
+        Features::NoDefault => Some(built_without_defaults(cargo, manifest, target, roots)?),
+    };
+    let mut text = notices_of(&meta, roots, built.as_ref())?;
     for f in extra {
         let t = std::fs::read_to_string(f).map_err(|e| format!("cannot read {}: {e}", f.display()))?;
         text.push_str("\n\u{2500}\u{2500}\u{2500}\u{2500}\n");
@@ -24,6 +41,91 @@ pub fn make(cargo: &str, manifest: &Path, target: &str, roots: &[&str], extra: &
     Ok(text)
 }
 
+pub const FONTS: &str = "crates/zikaron-ui/fonts";
+
+const FONT_LICENCE: (&str, &str) = ("OFL-", ".txt");
+
+const FONT_FORMS: [&str; 2] = [".ttf", ".otf"];
+
+const PROBE: usize = 256;
+
+pub fn fonts_in(root: &Path, program: &[u8]) -> Result<Vec<PathBuf>, String> {
+    let dir = root.join(FONTS);
+    let listing = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut fonts: Vec<String> = listing.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| FONT_FORMS.iter().any(|f| n.ends_with(f))).collect();
+    fonts.sort();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for name in fonts {
+        let bytes = std::fs::read(dir.join(&name)).map_err(|e| format!("{name}: {e}"))?;
+        let mid = bytes.len() / 2;
+        let probe = bytes.get(mid..mid + PROBE).ok_or_else(|| format!("{name}: shorter than {} bytes", 2 * PROBE))?;
+        if !program.windows(PROBE).any(|w| w == probe) {
+            continue;
+        }
+        let family = name.split('-').next().unwrap_or(&name);
+        let licence = PathBuf::from(FONTS).join(format!("{}{family}{}", FONT_LICENCE.0, FONT_LICENCE.1));
+        if !root.join(&licence).is_file() {
+            return Err(format!("{name} is in the program, and its licence {} is not", licence.display()));
+        }
+        if !out.contains(&licence) {
+            out.push(licence);
+        }
+    }
+    Ok(out)
+}
+
+pub const OWN_SEPARATOR: &str = "----------------------------------------";
+
+pub fn own_licence_name(name: &str) -> String {
+    format!("{name}.txt")
+}
+
+pub fn own_licences(root: &Path, names: &[&str]) -> Result<Vec<(String, String)>, String> {
+    if names.is_empty() {
+        return Err("the product names no licence file of its own".into());
+    }
+    let mut read = Vec::new();
+    let mut missing = Vec::new();
+    for n in names {
+        match std::fs::read_to_string(root.join(n)) {
+            Ok(t) => read.push((n.to_string(), t)),
+            Err(e) => missing.push(format!("{n} ({e})")),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("licence files named by the product are missing at {}: {}", root.display(), missing.join(", ")));
+    }
+    Ok(read)
+}
+
+pub fn own_licence_page(parts: &[(String, String)]) -> String {
+    let mut page = String::new();
+    for (i, (_, text)) in parts.iter().enumerate() {
+        if i > 0 {
+            if !page.ends_with('\n') {
+                page.push('\n');
+            }
+            page.push('\n');
+            page.push_str(OWN_SEPARATOR);
+            page.push_str("\n\n");
+        }
+        page.push_str(text);
+    }
+    page
+}
+
+pub fn lay_own_licences(root: &Path, names: &[&str], into: &Path) -> Result<Vec<PathBuf>, String> {
+    let parts = own_licences(root, names)?;
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let mut laid = Vec::new();
+    for (n, _) in &parts {
+        let to = into.join(own_licence_name(n));
+        std::fs::copy(root.join(n), &to).map_err(|e| format!("{n}: {e}"))?;
+        laid.push(to);
+    }
+    Ok(laid)
+}
+
 struct Pkg {
     name: String,
     version: String,
@@ -33,7 +135,26 @@ struct Pkg {
     registry: bool,
 }
 
-fn notices_of(meta: &json::Value, roots: &[&str]) -> Result<String, String> {
+fn built_without_defaults(cargo: &str, manifest: &Path, target: &str, roots: &[&str]) -> Result<BTreeSet<(String, String)>, String> {
+    let mut ask = Command::new(cargo);
+    ask.args(["tree", "--locked", "--offline", "--no-default-features", "-e", "normal", "--prefix", "none", "--format", "{p}", "--target", target, "--manifest-path"]).arg(manifest);
+    for r in roots {
+        ask.args(["-p", r]);
+    }
+    let out = ask.output().map_err(|e| format!("cargo tree did not start: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cargo tree refused: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?.to_string(), w.next()?.strip_prefix('v')?.to_string()))
+        })
+        .collect())
+}
+
+fn notices_of(meta: &json::Value, roots: &[&str], built: Option<&BTreeSet<(String, String)>>) -> Result<String, String> {
     let packages: BTreeMap<String, Pkg> = meta
         .get("packages")
         .and_then(|p| p.as_array())
@@ -78,7 +199,7 @@ fn notices_of(meta: &json::Value, roots: &[&str]) -> Result<String, String> {
             stack.extend(nodes.get(&id).cloned().unwrap_or_default());
         }
     }
-    let mut third: Vec<&Pkg> = seen.iter().filter_map(|id| packages.get(id)).filter(|p| p.registry).collect();
+    let mut third: Vec<&Pkg> = seen.iter().filter_map(|id| packages.get(id)).filter(|p| p.registry).filter(|p| built.is_none_or(|b| b.contains(&(p.name.clone(), p.version.clone())))).collect();
     third.sort_by(|a, b| (a.name.as_str(), a.version.as_str()).cmp(&(b.name.as_str(), b.version.as_str())));
     let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut out = String::new();
@@ -358,7 +479,7 @@ mod tests {
             deps.push(format!("{{\"pkg\":\"{name}\",\"dep_kinds\":[{{\"kind\":null}}]}}"));
         }
         let meta = format!("{{\"packages\":[{}],\"resolve\":{{\"nodes\":[{{\"id\":\"root\",\"deps\":[{}]}}]}}}}", packages.join(","), deps.join(","));
-        let text = notices_of(&json::parse(meta.as_bytes()).expect("metadata"), &["root"]).expect("notices");
+        let text = notices_of(&json::parse(meta.as_bytes()).expect("metadata"), &["root"], None).expect("notices");
         for line in [
             "expr 1.0.0 \u{b7} MIT\n",
             "fileonly 1.0.0 \u{b7} see COPYRIGHT.txt\n",

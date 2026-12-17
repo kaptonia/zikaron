@@ -14,7 +14,7 @@ impl Flag {
 
 use Flag::{File, Out, Place, Value};
 
-pub const HOME: [(&str, &[(&str, Flag)]); 80] = [
+pub const HOME: [(&str, &[(&str, Flag)]); 84] = [
     ("init", &[("statement", Value)]),
     ("history", &[("file", File), ("note", Value), ("dir", Place), ("repo", Place), ("for-app", Value), ("for-identity", Value), ("for-ref", Value), ("for-seat", Value)]),
     ("grant", &[("grantee", Value), ("work", Value), ("terms", Value), ("history", Value), ("window-from", Value), ("window-to", Value), ("scope", Value), ("upstream", Value), ("supersedes", Value), ("exclusive", Value), ("terms-file", Place)]),
@@ -69,8 +69,12 @@ pub const HOME: [(&str, &[(&str, Flag)]); 80] = [
     ("chain-add", &CHAIN_CELLS),
     ("chain-remove", &[("chain", Value)]),
     ("chain-move", &[("chain", Value)]),
+    ("chain-bridge", &[("amount", Value), ("to-chain", Value), ("estimate", Value)]),
+    ("chain-bridge-list", &[("scan", Value), ("tx", Value), ("chain", Value)]),
     ("rest-add", &[("chain", Value), ("base", Value), ("rest-key-file", Place)]),
     ("rest-remove", &[("chain", Value), ("base", Value)]),
+    ("log-index-add", &[("chain", Value), ("url", Value)]),
+    ("log-index-remove", &[("chain", Value), ("url", Value)]),
     ("rest-mode", &[("state", Value)]),
     ("log-asks", &[("asks", Value)]),
     ("face-consent", &[("identity", Value), ("role", Value)]),

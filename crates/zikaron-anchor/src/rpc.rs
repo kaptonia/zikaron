@@ -136,6 +136,8 @@ pub fn shapeless(url: &str) -> Trouble {
 
 pub const BROADCAST: &str = "eth_sendRawTransaction";
 
+pub const GET_LOGS: &str = "eth_getLogs";
+
 fn node_word(v: &W, id: u64) -> Option<Result<W, Trouble>> {
     if !matches!(v.body, Body::Obj(_)) {
         return None;

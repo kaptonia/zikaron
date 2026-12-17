@@ -199,6 +199,27 @@ fn only_a_window_or_a_source_set_for_a_test_goes_online() {
     assert!(u::may_go(true));
 }
 
+#[test]
+fn this_machines_version_is_the_one_set_for_a_test_and_else_its_own() {
+    let own = u::version_of(app::about::VERSION).expect("this build's version");
+    u::set_here(None);
+    assert_eq!(u::here(), own, "nothing set: this build's own");
+    u::set_here(Some((0, 2, 2)));
+    assert_eq!(u::here(), (0, 2, 2), "set: the one set");
+    u::set_here(None);
+    assert_eq!(u::here(), own, "taken away: this build's own again");
+}
+
+#[test]
+fn the_default_source_reads_the_registry_of_the_deploy_tables_mainnet_row() {
+    u::set_source(None);
+    let mainnet = app::deploy::named("mainnet").expect("the deploy table's mainnet row");
+    let src = u::source();
+    assert_eq!(src.registry, mainnet.registry, "the registry the update is held by");
+    assert_eq!(src.registry, app::own::UPDATE_REGISTRY);
+    assert_eq!(src.chain, mainnet.chain_id);
+}
+
 static PRESSED: std::sync::Mutex<Vec<(std::path::PathBuf, Option<u::Form>)>> = std::sync::Mutex::new(Vec::new());
 
 fn stand_in(path: &std::path::Path, form: Option<u::Form>) -> bool {

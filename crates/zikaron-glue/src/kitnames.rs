@@ -71,9 +71,21 @@ pub fn names_table(names: &[(String, String)]) -> Vec<u8> {
     zikaron::json::canon_bytes(&Value::Obj(vec![(names_member::NAMES.to_string(), Value::Arr(arr))]))
 }
 
+pub fn landed<K: PartialEq>(wanted: &[(String, K)], with_grants: bool, taken: &[String]) -> Vec<(String, bool)> {
+    let mut room: Vec<&str> = taken.iter().map(String::as_str).collect();
+    if with_grants {
+        room.push(crate::grantfile::TERMS_ROOM);
+    }
+    unclashed(wanted, &room)
+}
+
+pub fn kit_own() -> impl Iterator<Item = &'static str> {
+    crate::names::Slot::ALL.into_iter().map(crate::names::Slot::path).chain(std::iter::once(NAMES_FILE))
+}
+
 pub fn unclashed<K: PartialEq>(wanted: &[(String, K)], room: &[&str]) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::with_capacity(wanted.len());
-    let mut taken: Vec<String> = room.iter().map(|r| r.to_string()).collect();
+    let mut taken: Vec<String> = kit_own().map(str::to_string).chain(room.iter().map(|r| r.to_string())).collect();
     for (i, (name, key)) in wanted.iter().enumerate() {
         if let Some(j) = wanted[..i].iter().position(|(n, k)| n == name && k == key) {
             let same = out[j].0.clone();

@@ -46,7 +46,7 @@ impl Win {
         }
         let rows: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
         let home_key = self.shell.home.as_ref().map(|h| h.root().display().to_string()).unwrap_or_default();
-        let key = format!("{}|{}|{}|{}|{}|{}", home_key, self.shell.rows_gen, self.typed.pick_from.trim(), self.typed.pick_to.trim(), self.typed.pick_ids.trim(), rows.len());
+        let key = format!("{:?}|{}|{}|{}|{}|{}|{}", super::common::spoken(), home_key, self.shell.rows_gen, self.typed.pick_from.trim(), self.typed.pick_to.trim(), self.typed.pick_ids.trim(), rows.len());
         if self.ux.u3.kit_preview.as_ref().map(|(k, _)| k != &key).unwrap_or(true) {
             let parsed = crate::kitx::Pick::parse_ids(&self.typed.pick_from, &self.typed.pick_to, &self.typed.pick_ids);
             let landed: Option<(Result<(Vec<String>, Vec<String>), String>, Result<Vec<crate::kitx::Listed>, String>, Option<crate::kitx::Originals>)> = match (self.shell.home.as_ref(), &parsed) {
@@ -184,7 +184,8 @@ impl Win {
                     if !pending.is_empty() && !self.shell.tasks.in_flight(crate::task::Kind::Vet) {
                         self.auto(Action::VetAttachments { paths: pending }, now);
                     }
-                    let landed = if !lines_in.is_empty() && self.ux.u3.kit_names.as_ref().map(|(k, _)| k != &self.typed.kit_attach).unwrap_or(true) {
+                    let names_key = format!("{:?}|{}", super::common::spoken(), self.typed.kit_attach);
+                    let landed = if !lines_in.is_empty() && self.ux.u3.kit_names.as_ref().map(|(k, _)| k != &names_key).unwrap_or(true) {
                         match self.peek(crate::peekx::Ask::Names { paths: lines_in.clone() }, now) {
                             Some(crate::peekx::Got::Names(v)) => Some(v),
                             _ => None,
@@ -207,7 +208,7 @@ impl Win {
                                 Err(f) => (x.clone(), Err(f.human().to_string())),
                             })
                             .collect();
-                        self.ux.u3.kit_names = Some((self.typed.kit_attach.clone(), names));
+                        self.ux.u3.kit_names = Some((names_key, names));
                     }
                     let admit = self.ux.u3.kit_admit.as_ref().and_then(|(_, a)| a.clone());
                     let landing = self.kit_landing_names(in_pick.iter().any(|r| r.kind == zikaron_glue::book::Kind::Grant));

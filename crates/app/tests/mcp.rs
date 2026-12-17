@@ -220,8 +220,8 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         ("show", &["ledger", "entry", "path"], true),
         ("audit", &["ledger", "root", "input", "fragment"], true),
         ("scan", &["home"], true),
-        ("check-grant", &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint"], true),
-        ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint"], true),
+        ("check-grant", &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint", "log-index"], true),
+        ("chain-check", &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", "log-index"], true),
         ("badge", &["decode"], true),
         ("kit-verify", &["kit", "fragment", "originals-to", "work", "file", "home"], false),
         ("contract", &[], true),
@@ -241,14 +241,14 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     }
     let mut names: Vec<&str> = got.iter().map(|(n, _, _)| n.as_str()).collect();
     names.sort_unstable();
-    let mut every: Vec<&str> = zikaron_cli::verbs::VERBS.iter().copied().filter(|v| !["keygen", "mcp"].contains(v) && !zikaron_cli::verbs_own::at_desk(v)).collect();
+    let mut every: Vec<&str> = zikaron_cli::verbs::VERBS.iter().copied().filter(|v| !["keygen", "mcp", zikaron_cli::verbs_own::BUILD].contains(v) && !zikaron_cli::verbs_own::at_desk(v)).collect();
     every.sort_unstable();
     assert_eq!(names, every, "every verb the credential can do is a tool");
     for (name, ro) in [("hand-over", false), ("take-over", false), ("key-export", false), ("vault-backup", false), ("vault-status", true), ("chain-list", true), ("chain-add", false), ("face-consent", true), ("ledger-fetch", false), ("home-move", false)] {
         assert_eq!(got.iter().find(|(n, _, _)| n == name).map(|(_, _, r)| *r), Some(ro), "{name}");
     }
     assert_eq!(got.iter().find(|(n, _, _)| n == "migrate").map(|(_, _, r)| *r), Some(false), "migrate, out of the hand list, is a tool that writes");
-    for withheld in ["keygen", "init", "key-words", "key-primary", "vault-reseal", "mcp", "depth"] {
+    for withheld in ["keygen", "init", "key-words", "key-primary", "vault-reseal", "mcp", "vault-init", "depth"] {
         assert!(!got.iter().any(|(n, _, _)| n == withheld), "{withheld} is withheld");
         let e = s.call(9, withheld, "{}");
         assert!(e.member("error").is_some(), "{withheld}: {e:?}");
@@ -452,6 +452,26 @@ fn closed_and_cancellations_are_said_as_they_are() {
 }
 
 #[test]
+fn calls_piped_in_before_the_input_closes_are_each_done_and_answered() {
+    let b = Bench::new("piped");
+    let mut c = b.command(&["mcp"], EN);
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("mcp starts");
+    let mut input = child.stdin.take().expect("stdin");
+    for line in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"contract","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"contract","arguments":{}}}"#,
+    ] {
+        input.write_all(line.as_bytes()).expect("writes");
+        input.write_all(b"\n").expect("writes");
+    }
+    drop(input);
+    let out = child.wait_with_output().expect("ends");
+    let ids: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| zikaron::json::parse_tests_1_3(l.as_bytes()).ok()).filter_map(|v| v.member("id").cloned()).collect();
+    assert_eq!(ids, [Value::Int(1), Value::Int(2), Value::Int(3)], "every call in the queue is answered before the server ends; victim: a script that pipes its requests and closes, told nothing of calls never done");
+}
+
+#[test]
 fn each_read_tool_answers_as_the_terminal() {
     let b = Bench::new("reads");
     let none = b.root.join("none.json").display().to_string();
@@ -551,7 +571,7 @@ fn parameters_are_laid_out_as_the_table_says() {
 }
 
 #[test]
-fn a_call_not_started_is_not_done() {
+fn a_call_queued_when_the_input_closes_is_done_and_a_cancelled_one_is_not() {
     let b = Bench::new("notyet");
     let home = b.home.display().to_string();
     let (came_tx, came) = mpsc::channel::<()>();
@@ -577,6 +597,7 @@ fn a_call_not_started_is_not_done() {
         drop(s.child.stdin.take());
         std::thread::sleep(Duration::from_secs(1));
         let _ = go.send(());
+        let _ = go.send(());
         let mut got = Vec::new();
         while let Some((l, _)) = s.next(30) {
             got.push(l);
@@ -586,9 +607,10 @@ fn a_call_not_started_is_not_done() {
     assert_eq!(s.child.wait().expect("ends").code(), Some(0));
     closer.close();
     let asked: Vec<Request> = rx.try_iter().collect();
-    assert_eq!(asked.iter().map(|q| q.verb.as_str()).collect::<Vec<_>>(), ["history"], "only the call being done reached the desktop");
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("\"id\":1"), "{lines:?}");
+    assert_eq!(asked.iter().map(|q| q.verb.as_str()).collect::<Vec<_>>(), ["history", "annotate"], "the call queued when the input closed reached the desktop, the cancelled one did not; victim: a script that pipes its requests and closes");
+    assert!(asked[1].args.iter().any(|(_, v)| v == "after the input closes"), "the queued one, not the cancelled one: {:?}", asked[1].args);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("\"id\":1") && lines[1].contains("\"id\":3"), "{lines:?}");
 }
 
 #[test]
@@ -690,3 +712,96 @@ fn the_key_road_leaves_the_tools_that_write_no_entry_as_they_are() {
     }
 }
 
+
+#[test]
+fn the_key_road_reads_a_plain_folder_and_leaves_a_desktop_home_where_it_went() {
+    const EP: &str = "11155111=http://127.0.0.1:9";
+    let mut rows: Vec<String> = Vec::new();
+    let mut wrong: Vec<String> = Vec::new();
+    for state in ["none", "credential", "desktop"] {
+        let b = Bench::new(&format!("kr-{state}"));
+        let (plain, key, junk, pw) = (b.root.join("plain"), b.root.join("key"), b.root.join("junk.bak"), b.root.join("pw"));
+        let (code, out, _) = b.typed(&["keygen"], EN);
+        assert_eq!(code, 0);
+        let made = zikaron::json::parse_tests_1_3(&out).expect("keygen answers");
+        let address = made.member("address").and_then(Value::as_str).expect("an address").to_string();
+        let privkey = made.member("privkey").and_then(Value::as_str).expect("a key").to_string();
+        for (at, bytes) in [(&key, format!("{privkey}\n")), (&pw, "pw".to_string())] {
+            let mut o = zikaron_os::Options::new();
+            o.write(true).create_new(true);
+            zikaron_os::owner_only(&mut o).open(at).expect("a file only the owner reads").write_all(bytes.as_bytes()).expect("its bytes");
+        }
+        std::fs::write(&junk, b"not a backup").expect("junk");
+        let (plain_s, key_s, junk_s, pw_s) = (plain.display().to_string(), key.display().to_string(), junk.display().to_string(), pw.display().to_string());
+        assert_eq!(b.typed(&["init", "--ledger", &plain_s, "--key-file", &key_s, "--statement", "a plain ledger"], EN).0, 0, "a plain ledger");
+        std::fs::create_dir_all(zikaron_seal::envelope::label_path(&b.home).parent().expect("settings")).expect("settings");
+        std::fs::write(zikaron_seal::envelope::label_path(&b.home), b"{}").expect("a label: a home the desktop keeps");
+        let home_s = b.home.display().to_string();
+        let sealed_ledger = b.home.join(zikaron_seal::envelope::LEDGER_DIR).display().to_string();
+        let machine_s = b.machine.display().to_string();
+        if state == "credential" {
+            zikaron_seal::credential::issue(&b.machine, "acct", zikaron_seal::credential::Term { issued: 10, expires: None }).expect("issued");
+        }
+        let desk = (state == "desktop").then(|| desktop(&b.door(), |_| Some(Reply::OnDesktop.to_bytes())));
+        let mut s = b.session_with(&["mcp", "--key-file", &key_s, "--endpoint", EP], EN);
+        let mut id = 1;
+        for tool in ["face-table", "face-joined", "vault-backup-peek"] {
+            let own: Vec<(&str, &str)> = match tool {
+                "face-joined" => vec![("root", address.as_str()), ("to", address.as_str())],
+                "vault-backup-peek" => vec![("file", junk_s.as_str()), ("backup-password-file", pw_s.as_str())],
+                _ => Vec::new(),
+            };
+            let flags: Vec<String> = own.iter().map(|(k, _)| format!("--{k}")).collect();
+            let takes_data = zikaron_cli::verbs::accepts(tool, false).unwrap_or_default().contains(&"data");
+            let takes_endpoint = zikaron_cli::verbs::accepts(tool, false).unwrap_or_default().contains(&"endpoint");
+            for kind in ["plain", "home"] {
+                let folder = if kind == "plain" { &plain_s } else { &home_s };
+                let mut args = format!(r#"{{"home":"{folder}""#);
+                for (k, v) in &own {
+                    args.push_str(&format!(r#","{k}":"{v}""#));
+                }
+                args.push('}');
+                let r = s.call(id, tool, &args);
+                id += 1;
+                let r = result(&r);
+                let mut typed: Vec<&str> = vec![tool];
+                match (kind, state) {
+                    ("plain", _) => {
+                        if takes_endpoint {
+                            typed.extend(["--endpoint", EP]);
+                        }
+                        typed.extend(["--ledger", plain_s.as_str()]);
+                    }
+                    (_, "credential") => {
+                        if takes_data {
+                            typed.extend(["--data", machine_s.as_str()]);
+                        }
+                        typed.extend(["--ledger", sealed_ledger.as_str()]);
+                    }
+                    _ => typed.extend(["--home", home_s.as_str()]),
+                }
+                for ((_, v), flag) in own.iter().zip(&flags) {
+                    typed.push(flag);
+                    typed.push(v);
+                }
+                let (code, out, err) = b.typed(&typed, EN);
+                let out = if code == 2 { err.into_bytes() } else { out };
+                let said = text_of(r);
+                rows.push(format!("ROW {tool} {state} {kind} exit={:?} {}", exit_of(r), said.trim().chars().take(160).collect::<String>()));
+                if (said.trim_end(), exit_of(r)) != (String::from_utf8_lossy(&out).trim_end(), Some(code as u64)) {
+                    wrong.push(format!("{tool} {state} {kind}: mcp {said:?} against typed {:?} {}", typed, String::from_utf8_lossy(&out)));
+                }
+            }
+        }
+        if let Some((closer, rx)) = desk {
+            closer.close();
+            let asked: Vec<String> = rx.try_iter().map(|q| q.verb).collect();
+            rows.push(format!("ROW desktop asked {asked:?}"));
+        }
+        s.end();
+    }
+    for r in &rows {
+        eprintln!("{r}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

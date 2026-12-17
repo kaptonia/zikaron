@@ -2,7 +2,7 @@ use zikaron_cli::codes::Field;
 
 pub fn old_grant(ledger: &std::path::Path, key_hex: &str, grantee: &str, work: &str, terms: &str) -> String {
     let at = ledger.to_string_lossy().into_owned();
-    let dir = zikaron_cli::ledger::open(&at).expect("a ledger");
+    let dir = zikaron_cli::ledger::open_to_write(&at).expect("a ledger");
     let items = zikaron_cli::ledger::pile(&dir).expect("its entries");
     let root = zikaron_cli::ledger::root_of(&items).expect("its root");
     let (seq, prev) = zikaron_cli::ledger::tip(&root, &items).expect("its tip");

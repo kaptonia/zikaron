@@ -125,3 +125,49 @@ fn an_input_box_keeps_focus_when_a_row_comes_or_goes_above_it() {
     assert_ne!(after.id, before.id, "a counted id moves when a row comes above it");
     assert!(!after.focus && text.is_empty(), "and the plain box lost focus and the keystroke");
 }
+
+const PUBLIC_TEST_WORDS: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+
+fn grid(f: &mut Frames, words: &mut [zikaron_ui::secret::Secret; 12], events: Vec<Event>) {
+    f.run(0.05, events, |ctx| {
+        central(ctx, egui::CentralPanel::default(), |ui| {
+            let _ = zikaron_ui::pin::words_grid(ui, "typed-or-pasted", words);
+        });
+    });
+}
+
+fn into_first_cell() -> (Frames, [zikaron_ui::secret::Secret; 12]) {
+    let mut f = Frames::new();
+    let mut words: [zikaron_ui::secret::Secret; 12] = std::array::from_fn(|_| zikaron_ui::secret::Secret::new());
+    grid(&mut f, &mut words, vec![]);
+    grid(&mut f, &mut words, vec![Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::default() }]);
+    grid(&mut f, &mut words, vec![]);
+    (f, words)
+}
+
+fn shown(words: &[zikaron_ui::secret::Secret; 12]) -> Vec<String> {
+    words.iter().map(|w| w.expose().to_string()).collect()
+}
+
+#[test]
+fn twelve_words_typed_one_key_at_a_time_land_like_twelve_words_pasted() {
+    let want: Vec<String> = PUBLIC_TEST_WORDS.split(' ').map(str::to_string).collect();
+    let (mut f, mut pasted) = into_first_cell();
+    grid(&mut f, &mut pasted, vec![Event::Paste(PUBLIC_TEST_WORDS.to_string())]);
+    grid(&mut f, &mut pasted, vec![]);
+    assert_eq!(shown(&pasted), want, "pasting the twelve words fills the twelve cells in order");
+    grid(&mut f, &mut pasted, typed("x"));
+    for ending in ["", " "] {
+        let (mut f, mut keyed) = into_first_cell();
+        for ch in format!("{PUBLIC_TEST_WORDS}{ending}").chars() {
+            grid(&mut f, &mut keyed, typed(&ch.to_string()));
+        }
+        grid(&mut f, &mut keyed, vec![]);
+        assert_eq!(shown(&keyed), want, "typed key by key, ending {ending:?}: each word lands in its own cell with no space left in any");
+        grid(&mut f, &mut keyed, typed("x"));
+        assert_eq!(shown(&keyed), shown(&pasted), "ending {ending:?}: after the words the keyboard is on the twelfth cell, at its end, as after pasting");
+    }
+    let mut last = want.clone();
+    last[11].push('x');
+    assert_eq!(shown(&pasted), last, "the next key after the twelve words goes to the end of the twelfth cell");
+}

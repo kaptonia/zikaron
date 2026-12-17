@@ -88,7 +88,7 @@ fn the_lines_for_people_follow_the_systems_language() {
         let r = run(&args, &env);
         let second = r.err.lines().nth(1).unwrap_or("");
         assert_eq!((r.code, first_line(&r)), (2, "E_ARGS --basis"), "{env:?}");
-        assert_eq!(second == "读录制那一路不用这一旗", zh, "{env:?}: {second}");
+        assert_eq!(second == "读取录制时不接受此选项", zh, "{env:?}: {second}");
         assert_eq!(second == "a run over recordings does not take this flag", !zh, "{env:?}: {second}");
     }
 }

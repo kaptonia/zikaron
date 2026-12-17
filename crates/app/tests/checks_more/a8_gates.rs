@@ -157,6 +157,8 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::SetRestMode { on: true },
         Action::AddRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into(), key: app::secret::Secret::of("a8-key") },
         Action::RemoveRest { chain: "31337".into(), base: "https://api.etherscan.io/v2/api".into() },
+        Action::AddLogIndex { chain: "31337".into(), url: "https://logs.example.org/x".into() },
+        Action::RemoveLogIndex { chain: "31337".into(), url: "https://logs.example.org/x".into() },
         Action::Genesis { statement: "a8 again".into() },
         Action::Adopt { dir: s() },
         Action::ReadLedger,
@@ -247,6 +249,8 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::RemoveChain { chain: s() },
         Action::ReadChains,
         Action::ReadChainGas,
+        Action::Bridge { from: None, to: None, amount: s(), estimate: false },
+        Action::ReadBridges { scan: false, find: None },
         Action::ListChains,
         Action::ListKits,
         Action::ReadCliPath,
@@ -352,6 +356,15 @@ fn every_ledger_write_is_refused_as_read_only_in_both_reader_modes() {
     settle(&mut w);
     let n = drive_read_only(&mut r, "reader", &root, &ids, &content);
     assert_eq!(n, set.len() + 1, "every member, and recording with files");
+    let before = files(&root, &[app::lock::LOCK_FILE]);
+    for a in [Action::Bridge { from: None, to: None, amount: "0.1".into(), estimate: false }, Action::ReadBridges { scan: true, find: None }, Action::ReadBridges { scan: false, find: Some((11_155_111, format!("0x{}", "ab".repeat(32)))) }] {
+        let name = format!("{a:?}");
+        match apply_settled(&mut r, a) {
+            Applied::Trouble(f) => assert_eq!(f.which(), Some(Known::ReadOnly), "reader {name}: a deposit record is written only by the writer; victim: a deposit kept by two processes at once"),
+            other => panic!("reader {name}: not refused: {other:?}"),
+        }
+    }
+    assert_eq!(files(&root, &[app::lock::LOCK_FILE]), before, "reader: no deposit record written");
     drop(r);
     drop(w);
     let home = app::home::Home::open(&root).expect("the home");
@@ -693,4 +706,46 @@ fn a_backup_counts_only_once_read_back_and_reopened() {
     let m = record("landed again");
     assert_eq!((m.backup.as_ref().map(|b| b.at), m.backup_failed), (Some(t3), None));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_reader_judges_deposits_in_flight_arrived_and_reverted_and_writes_nothing_in_the_home() {
+    use super::bridge::{arrives, bridge, homes, read, reverts, rows};
+    use app::task::Done;
+    if super::alone_in(module_path!(), "a_reader_judges_deposits_in_flight_arrived_and_reverted_and_writes_nothing_in_the_home") {
+        return;
+    }
+    let (mut w, world, _l1, _l2) = super::bridge::bench("reader", true);
+    w.commit_settings(|_| {}).expect("the chains kept");
+    let root = homes("reader").join("home");
+    assert!(matches!(bridge(&mut w, "0.1", false), Ok(Done::Bridged(_))), "sent");
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut r = Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let opened = apply(&mut r, Action::OpenHome { root: root.display().to_string() });
+    assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::Reader, .. }), "{opened:?}");
+    r.endpoints = app::chainx::nodes_of(&r.settings);
+    let before = files(&root, &[app::lock::LOCK_FILE]);
+    let (now, arrived, _, _) = rows(read(&mut r, false, None));
+    assert_eq!(now.iter().map(|x| x.0).collect::<Vec<_>>(), vec![zikaron_ethbridge::judge::State::Arriving], "the reader judges the deposit in flight");
+    assert!(arrived.is_empty());
+    assert_eq!(files(&root, &[app::lock::LOCK_FILE]), before, "in flight: the reader writes nothing; victim: one with the same home open in two processes");
+    arrives(&world, true);
+    let (now, arrived, _, _) = rows(read(&mut r, false, None));
+    assert!(now.is_empty() && arrived.is_empty(), "an arrival is not shown in the reader and not told there: {now:?} {arrived:?}");
+    assert_eq!(files(&root, &[app::lock::LOCK_FILE]), before, "arrived: the reader writes nothing");
+    let (now, arrived, _, _) = rows(read(&mut w, false, None));
+    assert!(now.is_empty(), "{now:?}");
+    assert_eq!(arrived, vec![11_155_420], "the writer tells the arrival once and drops the record");
+    arrives(&world, false);
+    assert!(matches!(bridge(&mut w, "0.1", false), Ok(Done::Bridged(_))), "sent again");
+    reverts(&world);
+    let before = files(&root, &[app::lock::LOCK_FILE]);
+    let (now, arrived, _, _) = rows(read(&mut r, false, None));
+    assert!(now.is_empty() && arrived.is_empty(), "a reverted deposit is not shown in the reader: {now:?}");
+    assert_eq!(files(&root, &[app::lock::LOCK_FILE]), before, "reverted: the reader writes nothing");
+    let (now, _, _, _) = rows(read(&mut w, false, None));
+    assert!(now.is_empty());
+    assert!(app::bridge::flows(&app::home::Home::bare(root.clone())).expect("reads").is_empty(), "the writer drops the reverted record");
+    drop(r);
+    drop(w);
 }

@@ -129,3 +129,72 @@ fn a_chains_notice_input_is_read_whole_or_named_as_not_read() {
     assert_eq!(acc.len(), 1);
     assert_eq!((row(&acc[0], "holder"), row(&acc[0], "to"), row(&acc[0], "root")), (hex(&key_addr), hex(&other_addr), hex(&key_addr)));
 }
+
+fn refusing_logs_in_front_of(upstream: String) -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let at = l.local_addr().expect("an address");
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let upstream = upstream.clone();
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut got: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 4096];
+                let (head_end, length) = loop {
+                    let Ok(n) = s.read(&mut buf) else { return };
+                    if n == 0 {
+                        return;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&got[..i]).to_ascii_lowercase();
+                        let length = head.lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                        break (i + 4, length);
+                    }
+                };
+                while got.len() < head_end + length {
+                    let Ok(n) = s.read(&mut buf) else { return };
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let one = |q: &Value| -> String {
+                    let id = q.member("id").map(|v| String::from_utf8_lossy(&zikaron::json::canon_bytes(v)).into_owned()).unwrap_or_else(|| "1".into());
+                    let method = q.member("method").and_then(Value::as_str).unwrap_or_default().to_string();
+                    if method == "eth_getLogs" {
+                        return format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32005,"message":"query limit exceeded"}}}}"#);
+                    }
+                    let params = q.member("params").cloned().unwrap_or(Value::Arr(Vec::new()));
+                    match call(&upstream, &method, params) {
+                        Some(r) => format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{r}}}"#),
+                        None => format!(r#"{{"jsonrpc":"2.0","id":{id},"result":null}}"#),
+                    }
+                };
+                let body = match zikaron::json::parse(&got[head_end..]) {
+                    Ok(Value::Arr(items)) => format!("[{}]", items.iter().map(one).collect::<Vec<_>>().join(",")),
+                    Ok(q) => one(&q),
+                    Err(_) => return,
+                };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    format!("http://{at}/v3/k3y0f7h3s3rv1c3")
+}
+
+#[test]
+fn a_notice_read_that_no_node_answers_names_each_node_by_its_host_and_never_its_path() {
+    let Some(a) = anvil() else { return };
+    zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
+    let venue = zikaron_anchor::revoke::venue(CHAIN).expect("the chain's venue");
+    set_code(&a.1, &venue.contract, REVOCATION_CODE);
+    set_code(&a.1, &venue.book, BOOK_CODE);
+    let keyed = refusing_logs_in_front_of(a.1.clone());
+    let got = read(&eps(&keyed), CHAIN, zikaron_anchor::revoke::Sites::table(CHAIN), &asked());
+    let said = format!("{got:?}");
+    assert!(matches!(got, Err(Unread::Trouble(_))), "no node read the notices: {said}");
+    assert!(said.contains(&zikaron_net::sayable(&keyed)), "the node is named: {said}");
+    assert!(!said.contains("k3y0f7h3s3rv1c3"), "never by the key in its path; victim: one whose node address carries a service key, shown it in the gap: {said}");
+}

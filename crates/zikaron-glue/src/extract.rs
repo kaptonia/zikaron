@@ -272,15 +272,15 @@ pub mod code {
 }
 
 pub mod words {
-    pub const PATH: (&str, &str) = ("记录包里有不合记录包路径形制的路径,没有取出。", "A path in the record package is not of the package path form. Nothing was taken out.");
-    pub const NOTHING: (&str, &str) = ("记录包里没有与记录对得上的原件,没有取出。", "The record package holds no original that matches its record. Nothing was taken out.");
-    pub const CLASH: (&str, &str) = ("有两份原件要取成同一个名字,没有取出。", "Two originals would take the same name. Nothing was taken out.");
-    pub const NAME: (&str, &str) = ("这台电脑建不成记录包里的这些名字,没有取出。", "This computer can't create these names from the record package. Nothing was taken out.");
-    pub const NOT_A_FOLDER: (&str, &str) = ("所选的不是一个文件夹,没有取出。", "What was chosen is not a folder. Nothing was taken out.");
-    pub const EXISTS: (&str, &str) = ("所选文件夹里已有同名的文件或文件夹,没有取出。", "The chosen folder already holds items with these names. Nothing was taken out.");
-    pub const LINK: (&str, &str) = ("所选文件夹里这个名字是一个链接,没有取出。", "This name in the chosen folder is a link. Nothing was taken out.");
-    pub const CHANGED: (&str, &str) = ("取出的原件与记录对不上,记录包可能在取出时变了,没有取出。", "An original taken out does not match its record; the package may have changed meanwhile. Nothing was taken out.");
-    pub const LANDING: (&str, &str) = ("写盘失败,已撤回,没有取出。", "Writing to disk failed and was taken back. Nothing was taken out.");
+    pub const PATH: (&str, &str) = ("记录包中有不符合包内路径规则的路径,未取出。", "A path in the record package is not of the package path form. Nothing was taken out.");
+    pub const NOTHING: (&str, &str) = ("记录包中没有与记录一致的原件,未取出。", "The record package holds no original that matches its record. Nothing was taken out.");
+    pub const CLASH: (&str, &str) = ("有 2 个原件要取出为同一个名称,未取出。", "2 originals would take the same name. Nothing was taken out.");
+    pub const NAME: (&str, &str) = ("本机无法创建记录包中的这些名称,未取出。", "This computer can't create these names from the record package. Nothing was taken out.");
+    pub const NOT_A_FOLDER: (&str, &str) = ("所选的不是文件夹,未取出。", "What was chosen is not a folder. Nothing was taken out.");
+    pub const EXISTS: (&str, &str) = ("所选文件夹中已有同名的文件或文件夹,未取出。", "The chosen folder already holds items with these names. Nothing was taken out.");
+    pub const LINK: (&str, &str) = ("所选文件夹中的该名称是一个链接,未取出。", "This name in the chosen folder is a link. Nothing was taken out.");
+    pub const CHANGED: (&str, &str) = ("取出的原件与记录不一致,记录包可能在取出时被改动,未取出。", "An original taken out does not match its record; the package may have changed meanwhile. Nothing was taken out.");
+    pub const LANDING: (&str, &str) = ("写入磁盘失败,已撤回,未取出。", "Writing to disk failed and was taken back. Nothing was taken out.");
 }
 
 impl Refused {
@@ -401,22 +401,6 @@ fn plan_of(entries: &[Vec<u8>], grant: Option<&crate::grantfile::Granted>, held:
         return Err(Refused::Name(unheld));
     }
     take.sort_by(|a, b| a.landing_name().cmp(b.landing_name()));
-    let mut clash: Vec<String> = Vec::new();
-    for (i, o) in take.iter().enumerate() {
-        let n = o.landing_name();
-        if take[..i].iter().any(|p| p.landing_name().to_lowercase() == n.to_lowercase()) && !clash.iter().any(|c| c == n) {
-            clash.push(n.to_string());
-        }
-        if o.kept == Kept::Dir {
-            let rels: Vec<String> = o.members.iter().map(|m| o.landing_rel(m).join("/").to_lowercase()).collect();
-            if rels.iter().enumerate().any(|(k, r)| rels[..k].contains(r)) && !clash.iter().any(|c| c == n) {
-                clash.push(n.to_string());
-            }
-        }
-    }
-    if !clash.is_empty() {
-        return Err(Refused::Clash(clash));
-    }
     Ok(Plan { take, left })
 }
 

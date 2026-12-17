@@ -19,6 +19,9 @@ impl Port for Desk {
         if verb == STATUS {
             return Ok(());
         }
+        if verb == BUILD {
+            return crate::cli_local::build_of(args).map(|_| ());
+        }
         crate::cli_local::action_of(verb, args).map(|_| ())
     }
 
@@ -30,6 +33,15 @@ impl Port for Desk {
 const STATUS: &str = "vault-status";
 
 const PEEK: &str = "vault-backup-peek";
+
+const BUILD: &str = zikaron_cli::verbs_own::BUILD;
+
+fn opened(now: u64) -> Result<crate::keybox::Opened, zikaron_seal::Trouble> {
+    match zikaron_cli::sealed::passcode() {
+        Some(pin) => crate::keybox::open_with_passcode(pin),
+        None => zikaron_cli::sealed::by_credential(now, crate::keybox::open_with_credential),
+    }
+}
 
 fn machine_of(data: &str) -> std::path::PathBuf {
     let dir = match std::fs::canonicalize(data) {
@@ -62,6 +74,9 @@ fn acted(verb: &str, args: &[(String, String)]) -> Action {
 }
 
 fn run(verb: &str, args: &[(String, String)], data: Option<&str>) -> Answer {
+    if verb == BUILD {
+        return built(args);
+    }
     let machine = data.map(machine_of);
     if verb == PEEK {
         return peeked(verb, args);
@@ -73,7 +88,7 @@ fn run(verb: &str, args: &[(String, String)], data: Option<&str>) -> Answer {
     if verb == STATUS {
         return status(now);
     }
-    let opened = match zikaron_cli::sealed::by_credential(now, crate::keybox::open_with_credential) {
+    let opened = match opened(now) {
         Ok(o) => o,
         Err(t) => return zikaron_cli::sealed::refused(&t),
     };
@@ -128,6 +143,137 @@ fn run(verb: &str, args: &[(String, String)], data: Option<&str>) -> Answer {
     answer
 }
 
+fn built(args: &[(String, String)]) -> Answer {
+    let b = match crate::cli_local::build_of(args) {
+        Ok(b) => b,
+        Err((flag, reason, said)) => out::misuse(reason, out::Subject::flag(flag), said),
+    };
+    let Some(pin) = zikaron_cli::sealed::passcode().map(crate::secret::Secret::of) else {
+        out::misuse(Reason::Args, out::Subject::flag(zikaron_cli::verbs_own::PASSCODE_FILE), Said::Missing)
+    };
+    let data = match zikaron_cli::sealed::machine_here() {
+        Ok(m) => m,
+        Err(a) => return a,
+    };
+    let refused = |f: &Fault| zikaron_cli::desk::answer_of(crate::door::refused(f), BUILD, "");
+    let fresh = match crate::keybox::state() {
+        Ok(crate::keybox::State::Absent) => true,
+        Ok(_) => false,
+        Err(f) => return refused(&f),
+    };
+    if fresh {
+        if b.words.is_none() {
+            out::misuse(Reason::Args, out::Subject::Flags(WORDS.to_vec()), Said::OneOf);
+        }
+        if let Some(t) = crate::keybox::pin_trouble(pin.expose()) {
+            return refused(&Fault::known(Known::PinShape, t.as_str().to_string()));
+        }
+    } else {
+        if let Err(t) = crate::keybox::open_with_passcode(pin.expose()) {
+            return zikaron_cli::sealed::refused(&t);
+        }
+        if first_run_done() {
+            return refused(&Fault::known(Known::PinSet, data.display().to_string()));
+        }
+    }
+    if let Some(crate::cli_local::Words::Given(w)) = &b.words {
+        if let Err(f) = crate::identity::from_words(w.expose()) {
+            return refused(&f);
+        }
+    }
+    let mut shell = Shell::boot(zikaron_ui::skin::Dressed { found: zikaron_ui::fonts::Found::none(), missing: Vec::new() });
+    crate::action::start(&mut shell);
+    let _ = settle(&mut shell);
+    let seated = |shell: &Shell| shell.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r);
+    if !fresh {
+        let given: Vec<&'static str> = CONTINUE_REFUSES.iter().copied().filter(|f| args.iter().any(|(k, _)| k == f)).collect();
+        if seated(&shell).is_some() && !given.is_empty() {
+            out::misuse(Reason::Args, out::Subject::Flags(given), Said::BuildContinues);
+        }
+    } else {
+        match step(&mut shell, Action::SetPin { pin: pin.clone(), again: pin }) {
+            Applied::Unlocked => {}
+            other => return zikaron_cli::desk::answer_of(said(&shell, BUILD, args, &other), BUILD, ""),
+        }
+    }
+    if seated(&shell).is_none() {
+        let identity = match b.words {
+            Some(crate::cli_local::Words::Given(w)) => Action::ImportIdentity { form: crate::action::ImportForm::Words(w), seat: crate::roles::Role::Author, label: b.label, network: b.network.clone() },
+            Some(crate::cli_local::Words::Out(out)) => Action::MakeIdentity { label: b.label, role: None, out },
+            None => out::misuse(Reason::Args, out::Subject::Flags(WORDS.to_vec()), Said::OneOf),
+        };
+        let made = step(&mut shell, identity);
+        if !matches!(made, Applied::IdentityMade { .. }) {
+            return zikaron_cli::desk::answer_of(said(&shell, BUILD, args, &made), BUILD, "");
+        }
+    }
+    if shell.machine.network.is_none() {
+        let chosen = step(&mut shell, Action::ChooseNetwork { name: b.network.clone() });
+        if !matches!(chosen, Applied::NetworkChosen { .. }) {
+            return zikaron_cli::desk::answer_of(said(&shell, BUILD, args, &chosen), BUILD, "");
+        }
+    }
+    if shell.unfetched.is_some() {
+        let _ = step(&mut shell, Action::CheckTail { every: true });
+    }
+    let entry = if shell.unfetched.is_some() || shell.rooted {
+        None
+    } else {
+        match step(&mut shell, Action::Genesis { statement: b.statement }) {
+            Applied::Genesised { id, .. } => Some(id),
+            other => return zikaron_cli::desk::answer_of(said(&shell, BUILD, args, &other), BUILD, ""),
+        }
+    };
+    let _ = settle_kind(&mut shell, Kind::Keep);
+    let Some(row) = seated(&shell) else { return refused(&Fault::known(Known::NoIdentity, String::new())) };
+    let seats: Vec<(crate::roles::Role, crate::key::Address)> = row.seats().into_iter().filter_map(|s| row.address(s).map(|a| (s, a))).collect();
+    let network = shell.machine.network.clone().unwrap_or(b.network);
+    let left = crate::cli_local::build_left(shell.unfetched.as_ref());
+    let answer = zikaron_cli::desk::answer_of(crate::cli_local::built(&shell, &row.id, &seats, &network, entry.as_deref(), left, &data), BUILD, "");
+    match left {
+        crate::cli_local::BuildLeft::Rooted => answer,
+        crate::cli_local::BuildLeft::TailUnchecked => answer.telling(Said::TailUnchecked.text().to_string()),
+        crate::cli_local::BuildLeft::NewerElsewhere => answer.telling(Said::LedgerElsewhere.text().to_string()),
+    }
+}
+
+fn first_run_done() -> bool {
+    let Some((row, seat)) = crate::register::view().ok().and_then(|r| crate::identity::now_row(&r)) else { return false };
+    let Some(home) = row.home(seat).and_then(|d| crate::home::Home::open(&d).ok()) else { return false };
+    crate::ledgerx::rooted(&home) && matches!(crate::restorex::read(&home), Ok(None))
+}
+
+const WORDS: [&str; 2] = ["mnemonic-file", "mnemonic-out"];
+
+const CONTINUE_REFUSES: [&str; 4] = ["mnemonic-file", "mnemonic-out", "label", "name"];
+
+fn step(shell: &mut Shell, act: Action) -> Applied {
+    let got = crate::action::apply(shell, act);
+    let Applied::Started(mut kind) = got else { return got };
+    loop {
+        let landed = settle_kind(shell, kind);
+        let back = if crate::cli_local::back_said(kind) {
+            shell.said.remove(&kind)
+        } else if crate::cli_local::back_vault(kind) {
+            shell.vault_said.take()
+        } else if crate::cli_local::back_gate(kind) {
+            shell.gate_said.take()
+        } else {
+            None
+        };
+        match back {
+            Some(Applied::Started(k)) if shell.tasks.in_flight(k) => kind = k,
+            Some(a) => return a,
+            None => {
+                return match landed.iter().rev().find(|o| o.kind == kind && !o.stale).map(|o| &o.result) {
+                    Some(Err(f)) => Applied::Trouble(f.clone()),
+                    _ => Applied::Trouble(Fault::known(Known::OutcomeLost, kind.as_str().to_string())),
+                }
+            }
+        }
+    }
+}
+
 fn peeked(verb: &str, args: &[(String, String)]) -> Answer {
     let reply = match acted(verb, args) {
         Action::PeekBackup { path, password } => {
@@ -147,7 +293,11 @@ fn status(now: u64) -> Answer {
     };
     let locked = matches!(state, crate::keybox::State::LockedOut);
     let wrong = crate::keybox::WRONG_LIMIT.saturating_sub(left);
-    let listed = zikaron_cli::sealed::by_credential(now, crate::keybox::open_with_credential).ok().and_then(|_| crate::register::view().ok()).map(|view| {
+    let tried = opened(now);
+    if let (Some(_), Err(t)) = (zikaron_cli::sealed::passcode(), &tried) {
+        return zikaron_cli::sealed::refused(t);
+    }
+    let listed = tried.ok().and_then(|_| crate::register::view().ok()).map(|view| {
         let primary = crate::keybox::primary().ok().flatten().map(|(p, _)| p);
         crate::cli_local::keys(&view, primary.as_deref(), None)
     });
@@ -263,7 +413,7 @@ fn applied(shell: &mut Shell, act: Action, opened: crate::keybox::Opened, verb: 
             Some(o) => crate::cli_local::landed_here(shell, &o.result).unwrap_or_else(|| lost(kind)),
             None => lost(kind),
         };
-        if let (Reply::Verified { .. }, Some(crate::task::Done::Verified(v)), false) = (&reply, own.and_then(|o| o.result.as_ref().ok()), then_to.is_empty()) {
+        if let (Reply::Verified { .. } | Reply::Entries { .. }, Some(crate::task::Done::Verified(v)), false) = (&reply, own.and_then(|o| o.result.as_ref().ok()), then_to.is_empty()) {
             let take = Action::ExtractOriginals { kit: v.path.clone(), to: then_to };
             return match crate::action::apply(shell, take) {
                 Applied::Started(k) => {

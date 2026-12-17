@@ -51,7 +51,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 51] = [
+pub const TABLE: [Landing; 55] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     Landing { kept: Kept::Failed, ..row(Kind::Chain, TOAST, SAID) },
@@ -81,6 +81,10 @@ pub const TABLE: [Landing; 51] = [
     row(Kind::ChainCheck, TOAST, SAID),
     row(Kind::ChainReads, QUIET, SAID),
     row(Kind::ChainGas, QUIET, SAID),
+    row(Kind::TestChains, QUIET, SAID),
+    row(Kind::BridgeTrial, QUIET, SAID),
+    Landing { then: Then::ReadChain, ..row(Kind::BridgeSend, TOAST, SAID) },
+    row(Kind::BridgeRead, QUIET, SAID),
     row(Kind::Gas, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Take, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
     row(Kind::Record, OnOk::Back(Back::Said), OnErr::Back(Back::Said)),
@@ -132,6 +136,7 @@ pub fn paid_on(d: &Done) -> Option<u64> {
         Done::RerootFee(f) => f.sent.as_ref().map(|_| f.chain),
         Done::Withdrew { chain, .. } => Some(*chain),
         Done::Rotation { went_on, .. } => *went_on,
+        Done::Bridged(b) => Some(b.from),
         _ => None,
     }
 }

@@ -74,6 +74,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("update.rs", "crate::own::UPDATE_REPO", "own.rs", "pub const UPDATE_REPO"),
     ("update.rs", "crate::own::UPDATE_PUBLISHER", "own.rs", "pub const UPDATE_PUBLISHER"),
     ("update.rs", "crate::own::UPDATE_DEPLOY", "own.rs", "pub const UPDATE_DEPLOY"),
+    ("update.rs", "crate::own::UPDATE_REGISTRY", "own.rs", "pub const UPDATE_REGISTRY"),
     ("update.rs", "crate::own::UPDATE_PACKAGES", "own.rs", "pub const UPDATE_PACKAGES"),
     ("window/update.rs", "self.own_update_go(", "window/own.rs", "fn own_update_go("),
 ];

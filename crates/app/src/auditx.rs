@@ -13,7 +13,7 @@ pub fn complete() -> &'static str {
 }
 
 pub fn whole(label: &str, asked: usize, unanswered: &[String]) -> bool {
-    zikaron_send::keep::whole(label, asked, unanswered.len())
+    zikaron_send::keep::whole(label, asked, !unanswered.is_empty())
 }
 
 pub struct Verdict {
@@ -146,7 +146,7 @@ fn empty_basis() -> Value {
 
 fn no_root(n: book::NoRoot) -> Fault {
     match n {
-        book::NoRoot::Empty => Fault::known(Known::NoGenesis, "这本账里没有创世条目".to_string()),
+        book::NoRoot::Empty => Fault::known(Known::NoGenesis, crate::lang::both_of(|| crate::fault::spoken(crate::fault::translate(Known::NoGenesis)))),
         book::NoRoot::Forked(n) => Fault::known(Known::ForkedRoot, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail079, &[&(n).to_string()]))),
     }
 }
@@ -457,7 +457,8 @@ pub fn scan_table_picked(eps: &[Endpoint], basis_bytes: &[u8], pick: &scan::Pick
             _ => Err(Unread { fault: no_label(), unanswered: before }),
         };
     }
-    let said = words(&tried);
+    let mut said = words(&tried);
+    said.extend(chains.iter().flat_map(|c| zikaron_anchor::action::index_misses(*c)).map(|m| format!("{} {}", m.chain, m.evidence())));
     let refused: Vec<scan::Refusal> = tried.into_iter().filter_map(|(_, _, r)| r.err()).collect();
     Err(Unread { fault: Fault::scan_refused(said.join("; "), &refused), unanswered: said })
 }
@@ -516,7 +517,7 @@ pub fn scan_agreed_bytes_picked(eps: &[Endpoint], basis_bytes: &[u8], facts: Fac
     }?;
     let said = |w: &[zikaron_send::Why]| w.iter().map(crate::chainx::said_of).collect::<Vec<String>>();
     Ok(match got {
-        zikaron_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: said(&a.unanswered), unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
+        zikaron_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: if a.partial { said(&a.unanswered) } else { Vec::new() }, unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
         zikaron_send::agree::Scan::NoLabel { report, unanswered, asked } => Scan::NoLabel { report, unanswered: said(&unanswered), asked },
     })
 }
@@ -656,5 +657,16 @@ mod first_anchor_by_tests {
         let frag = zikaron::json::parse(br#"{"anchors":[{"blockTimestamp":300,"hash":"0xAB","sender":"0x01"},{"blockTimestamp":200,"hash":"0xab","sender":"0x01"},{"blockTimestamp":100,"hash":"0xab","sender":"0x02"},{"blockTimestamp":50,"hash":"0xcd","sender":"0x01"}],"basis":{"chains":[]}}"#).ok().expect("json");
         assert_eq!(super::first_anchor_by(&frag, "0xab", "0x01"), Some(200), "its author's earliest anchor of it");
         assert_eq!(super::first_anchor_by(&frag, "0xef", "0x01"), None, "not anchored");
+    }
+}
+
+#[cfg(test)]
+mod no_root_words {
+    #[test]
+    fn a_ledger_with_no_creation_entry_is_said_in_both_languages_by_the_one_table() {
+        let f = super::root_of(&[]).expect_err("no root");
+        let (zh, en) = crate::fault::translate(crate::fault::Known::NoGenesis);
+        assert_eq!((f.tail_in(crate::lang::Lang::Zh), f.tail_in(crate::lang::Lang::En)), (zh, en), "the words of the one table, in each language");
+        assert!(!f.tail_in(crate::lang::Lang::Zh).contains("创世"), "the word the first page never shows is not said");
     }
 }

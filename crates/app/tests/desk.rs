@@ -79,8 +79,8 @@ const ZH: &str = "zh_CN.UTF-8";
 fn no_desktop_for_that_home_is_no_answer() {
     let b = Bench::new("none");
     for (lang, line) in [
-        (EN, "The desktop is locked, not running, or has another data folder open (another role or identity); switch to this folder's identity and role on the desktop, or give --home the data folder in Settings > Local data"),
-        (ZH, "桌面锁着、没有运行,或开着的不是这个数据目录(停在另一个角色或身份上);在桌面上切到它所属的身份与角色,或把 --home 改成「设置 > 本机数据」里的数据目录"),
+        (EN, "The desktop is locked, not running, or has another data folder open (another role or identity); switch to this folder's identity and role on the desktop, or give --home the data folder in Settings › Local data"),
+        (ZH, "桌面已锁定、未运行,或打开的不是此数据目录(处于另一个角色或身份);请在桌面上切换到它所属的身份与角色,或把 --home 改为设置 › 本机数据中的数据目录"),
     ] {
         let (code, out, err) = b.run(&["annotate", "--home", b.home.to_str().unwrap(), "--subject", "x"], lang);
         assert_eq!(code, 4, "{err}");
@@ -165,7 +165,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
             Reply::Refused { code, .. } if code == "NOT_A_CODE" => assert!(!line.is_empty(), "{reply:?}: {err}"),
             Reply::Refused { en, .. } | Reply::RuleRefused { en, .. } => assert_eq!(&line, en),
             Reply::Noticed { .. } => {}
-            Reply::Closed => assert_eq!(line, "The desktop locked, closed this data folder or quit before it answered"),
+            Reply::Closed => assert_eq!(line, "The desktop locked, closed this data folder or quit before it responded"),
             _ => assert!(err.is_empty(), "{reply:?}: {err}"),
         }
     }
@@ -293,7 +293,7 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
         closer.close();
         let v = json(&out);
         assert_eq!((code, text(&v, "reason"), text(&v, "detail")), (4, "E_DESKTOP".into(), "BROKEN".into()), "{err}");
-        assert_eq!(err.lines().next(), Some("The desktop broke off, or answered in a form this version cannot read"));
+        assert_eq!(err.lines().next(), Some("The desktop broke off, or responded in a form this version cannot read"));
     }
     let deep = b.root.join("d".repeat(120));
     std::fs::create_dir_all(&deep).expect("deep");
@@ -303,7 +303,7 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
     std::fs::write(b.user.join(zikaron_os::machine::POINTER), b"../relative\n").expect("pointer");
     let (code, out, err) = b.run(&["annotate", "--home", b.home.to_str().unwrap()], ZH);
     assert_eq!((code, text(&json(&out), "detail")), (4, "NO_MACHINE".into()));
-    assert_eq!(err.lines().next(), Some("找不到本机数据所在的文件夹"));
+    assert_eq!(err.lines().next(), Some("未找到本机数据所在的文件夹"));
 }
 
 #[test]

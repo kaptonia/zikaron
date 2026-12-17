@@ -185,8 +185,8 @@ impl Win {
         let b = crate::queue::last_batch(&self.shell.queue, self.shell.sent.as_ref())?;
         let count = |n: usize| fill1(Key::U3EntriesCount, &n.to_string());
         let (m, said) = match b.stands {
-            crate::queue::Stands::Awaited(n) => (Mark::Busy, format!("{} \u{b7} {}", count(n), t(Key::LampSubmitted))),
-            crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", count(n), t(Key::LampAnchored))),
+            crate::queue::Stands::Awaited(n) => (Mark::Busy, format!("{} \u{b7} {}", t(Key::LampSubmitted), count(n))),
+            crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", t(Key::LampAnchored), count(n))),
             crate::queue::Stands::Ended { confirmed, sent, dropped } => (if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())),
         };
         let _ = f.info(ui, t(Key::U3LastSend), card::Show::Mark(m, &said));
@@ -580,10 +580,15 @@ mod amounts {
     }
 }
 
+pub(super) fn spoken() -> (crate::lang::Lang, crate::when::Zone) {
+    (crate::lang::lang(), crate::when::zone())
+}
+
 pub(super) fn kept<K: std::hash::Hash, V: Send + Sync + 'static>(ctx: &egui::Context, moved: u64, salt: &'static str, key: K, make: impl FnOnce() -> V) -> (std::sync::Arc<V>, u64) {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (moved, salt, crate::lang::lang() as u8, crate::when::zone() as u8).hash(&mut h);
+    let (lang, zone) = spoken();
+    (moved, salt, lang as u8, zone as u8).hash(&mut h);
     key.hash(&mut h);
     let k = h.finish();
     let id = egui::Id::new(("zikaron-kept", salt));

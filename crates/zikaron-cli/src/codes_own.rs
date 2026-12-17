@@ -37,6 +37,7 @@ pub enum Reason {
     HomeHeld,
     HomeOtherMachine,
     Adopted,
+    NoMachine,
     Records,
     HandedOff,
     Handoff,
@@ -100,6 +101,7 @@ impl Reason {
             Reason::HomeHeld => "E_HOME_HELD",
             Reason::HomeOtherMachine => "E_HOME_OTHER_MACHINE",
             Reason::Adopted => "E_ADOPTED",
+            Reason::NoMachine => "E_NO_MACHINE",
             Reason::Records => "E_RECORDS",
             Reason::HandedOff => "E_HANDED_OFF",
             Reason::Handoff => "E_HANDOFF",
@@ -124,7 +126,7 @@ impl Reason {
         }
     }
 
-    pub const ALL: [Reason; 57] = [
+    pub const ALL: [Reason; 58] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -161,6 +163,7 @@ impl Reason {
         Reason::HomeHeld,
         Reason::HomeOtherMachine,
         Reason::Adopted,
+        Reason::NoMachine,
         Reason::Records,
         Reason::HandedOff,
         Reason::Handoff,
@@ -231,6 +234,7 @@ pub enum Key {
     SingleSourceChains,
     SingleSourceHistory,
     Unanswered,
+    Rejected,
     Unproven,
     Differed,
     Book,
@@ -308,6 +312,7 @@ impl Key {
             Key::SingleSourceChains => "singleSourceChains",
             Key::SingleSourceHistory => "singleSourceHistory",
             Key::Unanswered => "unanswered",
+            Key::Rejected => "rejected",
             Key::Unproven => "unproven",
             Key::Differed => "differed",
             Key::Book => "book",
@@ -357,7 +362,7 @@ impl Key {
             Key::Sealed => "sealed",
         }
     }
-    pub const ALL: [Key; 72] = [
+    pub const ALL: [Key; 73] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -383,6 +388,7 @@ impl Key {
         Key::SingleSourceChains,
         Key::SingleSourceHistory,
         Key::Unanswered,
+        Key::Rejected,
         Key::Unproven,
         Key::Differed,
         Key::Book,

@@ -62,6 +62,9 @@ jobs:
           cargo build --release --locked -p zikaron-pack
           CARGO_ENCODED_RUSTFLAGS="$(target/release/zikaron-pack rustflags --target-dir "$PWD/target")" cargo build --release --locked -p app -p zikaron-cli
           target/release/zikaron-pack no-paths target/release/app target/release/zikaron
+      - name: headless command line
+        if: matrix.name == 'linux'
+        run: cargo build --release --locked -p app --no-default-features --bin zikaron
 
   nix:
     if: github.event_name != 'workflow_dispatch'

@@ -133,6 +133,71 @@ pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, cra
     Ok(shell.endpoints.len())
 }
 
+fn log_index_chain(shell: &Shell, chain: &str) -> Result<u64, crate::fault::Fault> {
+    let c = crate::fault::whole_within_ceiling(chain, crate::lang::Key::Tail024)?;
+    if shell.settings.chain(c).is_none() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::ChainNotAdded, c.to_string()));
+    }
+    Ok(c)
+}
+
+fn log_index_url(chain: u64, typed: &str) -> Result<String, crate::fault::Fault> {
+    let text = typed.trim();
+    let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
+    if text.chars().any(char::is_whitespace) {
+        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::NetRpcSpace).to_string())));
+    }
+    if zikaron_anchor::rest::of_lane(text).is_some() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&zikaron_send::node::address_said(text)))));
+    }
+    let e = crate::chainx::Endpoint::typed(&format!("{chain}={text}")).map_err(|w| crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&w))))?;
+    Ok(e.url.for_transport().to_string())
+}
+
+pub fn log_index_refused(chain: u64, typed: &str) -> Option<crate::fault::Fault> {
+    log_index_url(chain, typed).err()
+}
+
+pub(super) fn add_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<(String, bool), crate::fault::Fault> {
+    shell.may_save_settings()?;
+    let c = log_index_chain(shell, chain)?;
+    let url = log_index_url(c, url)?;
+    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.contains(&url)) {
+        return Ok((url, false));
+    }
+    shell.commit_settings(|s| {
+        if let Some(x) = s.chain_mut(c) {
+            x.log_indexes.push(url.clone());
+        }
+    })?;
+    watched_changed(shell, &[c]);
+    if let Err(f) = remember_custom(shell) {
+        shell.faults.push(f);
+    }
+    Ok((url, true))
+}
+
+pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<usize, crate::fault::Fault> {
+    shell.may_save_settings()?;
+    let c = log_index_chain(shell, chain)?;
+    let url = log_index_url(c, url)?;
+    let said = zikaron_net::sayable(&url);
+    let ours = |u: &String| *u == url || zikaron_net::sayable(u) == said;
+    if !shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(ours)) {
+        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, said));
+    }
+    shell.commit_settings(|s| {
+        if let Some(x) = s.chain_mut(c) {
+            x.log_indexes.retain(|u| !ours(u));
+        }
+    })?;
+    watched_changed(shell, &[c]);
+    if let Err(f) = remember_custom(shell) {
+        shell.faults.push(f);
+    }
+    Ok(shell.settings.chain(c).map_or(0, |x| x.log_indexes.len()))
+}
+
 pub(super) fn watched_changed(shell: &mut Shell, chains: &[u64]) {
     shell.chain_reads.retain(|(c, _)| !chains.contains(c));
     shell.chain_gas.forget(chains);
@@ -163,10 +228,10 @@ pub(super) fn endpoints_changed(shell: &mut Shell) {
 
 pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testing: Option<bool>) -> Result<(), crate::fault::Fault> {
     shell.commit_settings(|s| {
-        network_into(s, n);
         if let Some(t) = testing {
-            s.testing = t;
+            set_testing(s, t);
         }
+        network_into(s, n);
     })?;
     endpoints_changed(shell);
     Ok(())
@@ -187,10 +252,27 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
                 if !c.rest.is_empty() {
                     w.rest = c.rest.clone();
                 }
+                if !c.log_indexes.is_empty() {
+                    w.log_indexes = c.log_indexes.clone();
+                }
             }
             s.network = Some(crate::deploy::CUSTOM.to_string());
         }
     }
+    if s.testing {
+        for d in crate::deploy::test_watched() {
+            if s.chain(d.chain_id).is_none() {
+                s.put_chain(crate::own::test_watch(d));
+            }
+        }
+    }
+}
+
+pub(super) fn set_testing(s: &mut crate::settings::Settings, on: bool) {
+    if s.testing && !on {
+        s.chains.retain(|c| c.standing != zikaron_seal::ground::Standing::Watch || !crate::deploy::in_test_set(c.chain_id));
+    }
+    s.testing = on;
 }
 
 pub(super) fn chain_nodes(settings: &crate::settings::Settings, chain: u64, row: &crate::deploy::Deployment) -> Vec<String> {
@@ -212,7 +294,7 @@ pub(super) fn clear_network(shell: &mut Shell) -> Result<(), crate::fault::Fault
     shell.commit_settings(|s| {
         s.drop_write();
         s.network = None;
-        s.testing = false;
+        set_testing(s, false);
     })?;
     endpoints_changed(shell);
     Ok(())
@@ -224,7 +306,7 @@ pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fau
     if w.nodes.is_empty() {
         return Ok(());
     }
-    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone() };
+    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone(), log_indexes: w.log_indexes.clone() };
     let changed = crate::register::change_listed(|reg| match crate::identity::owner_of(reg, &root) {
         Some((row, _)) => crate::identity::remember_custom(reg, &row.id, c),
         None => Ok(false),

@@ -56,9 +56,9 @@ pub struct Owed {
     pub complete: bool,
 }
 
-pub fn whole(label: &str, asked: usize, unanswered: usize) -> bool {
+pub fn whole(label: &str, asked: usize, partial: bool) -> bool {
     use zikaron::v2::tokens::Label;
-    (label == Label::Complete.as_str() || label == Label::Gaps.as_str()) && asked > 0 && unanswered == 0
+    (label == Label::Complete.as_str() || label == Label::Gaps.as_str()) && asked > 0 && !partial
 }
 
 pub fn uncovered(q: &Queue, pile: &[Vec<u8>], published: &[String]) -> Vec<String> {
@@ -120,7 +120,7 @@ pub fn owed_on(eps: &[crate::node::Endpoint], chain: u64, registry: &[u8; 20], s
     let crate::agree::Scan::Basis(got) = crate::agree::scan(eps, &basis, facts).ok()? else { return None };
     let read = zikaron_glue::book::read(pile, &got.fragment).ok()?;
     let label = read.label.as_str();
-    if !whole(label, got.asked, got.unanswered.len()) {
+    if !whole(label, got.asked, got.partial) {
         return None;
     }
     Some(Owed { entries: read.entries.iter().map(|e| e.id_hex().to_ascii_lowercase()).collect(), unanchored: zikaron_glue::book::unanchored_in(&read, chain), complete: label == zikaron::v2::tokens::Label::Complete.as_str() })

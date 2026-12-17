@@ -328,7 +328,7 @@ fn every_flag_a_verb_asks_for_lives_in_the_flag_table() {
 #[test]
 fn the_verbs_are_counted_and_each_one_answers() {
     let names = zikaron_cli::verbs::VERBS;
-    assert_eq!(names.len(), 99);
+    assert_eq!(names.len(), 104);
     let text = src("verbs_own.rs");
     for v in names {
         assert!(text.contains(&format!("\"{v}\" =>")), "{v} 没有分发的落点");
@@ -336,7 +336,7 @@ fn the_verbs_are_counted_and_each_one_answers() {
     let mut sorted = names.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    assert_eq!(sorted.len(), 99, "九十九个名字里有重的");
+    assert_eq!(sorted.len(), 104, "一百零四个名字里有重的");
 }
 
 #[test]
@@ -898,7 +898,7 @@ fn a_refused_body_is_said_in_the_systems_language_flags_and_all() {
     assert_eq!(en_out, zh_out, "stdout is the same in either language");
     assert_eq!(en, "mode: missing or malformed; given by --mark and --toolchain (or --file)");
     assert!(!en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "no Chinese on an English system: {en}");
-    assert_eq!(zh, "mode: 缺或不成形,由 --mark 与 --toolchain(或 --file) 给");
+    assert_eq!(zh, "mode: 缺少或格式无效,请用 --mark 与 --toolchain(或 --file) 给出");
 }
 
 #[test]

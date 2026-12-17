@@ -206,7 +206,8 @@ fn a_record_package_is_one_file_unless_a_folder_is_asked_and_both_read_back() {
     let (code, out, _) = run(&w.0, &h, &["kit-verify", "--kit", "cut.zkit"]);
     assert_eq!((code, member(&out, "reason"), member(&out, "state")), (1, "E_KIT".into(), "E_FILE_TRUNCATED".into()), "{out}");
     let (code, out, _) = run(&w.0, &h, &["kit-verify", "--kit", "a"]);
-    assert_eq!((code, member(&out, "reason")), (1, "E_KIT".into()), "{out}");
+    assert_eq!((code, member(&out, "reason")), (3, "E_RECORDS".into()), "a ledger folder is read entry by entry: {out}");
+    assert!(out.contains("\"entries\":2") && out.contains("\"rejected\":[]") && !out.contains("kitId"), "{out}");
 }
 
 #[test]

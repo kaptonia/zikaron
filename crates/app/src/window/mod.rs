@@ -29,6 +29,7 @@ struct Typed {
     adopt: String,
     grant_dir: String,
     node_new: std::collections::BTreeMap<u64, String>,
+    index_new: std::collections::BTreeMap<u64, String>,
     rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
     chain_cells: Vec<String>,
     wiz_cells: Vec<String>,
@@ -613,6 +614,8 @@ impl Win {
             Applied::RestAdded { base } => (fill1(Key::SaidRestAdded, &zikaron_net::sayable(&base)), Tone::Note),
             Applied::RestKeyed { base } => (fill1(Key::SaidRestKeyed, &zikaron_net::sayable(&base)), Tone::Note),
             Applied::RestRemoved { .. } => (t(Key::SaidRestRemoved).to_string(), Tone::Note),
+            Applied::LogIndexAdded { url, .. } => (fill1(Key::SaidLogIndexAdded, &zikaron_net::sayable(&url)), Tone::Note),
+            Applied::LogIndexRemoved { .. } => (t(Key::SaidLogIndexRemoved).to_string(), Tone::Note),
             Applied::Genesised { .. } => {
                 self.shell.reread(crate::shell::Reread::Wrote);
                 self.ux.wiz_statement.clear();
@@ -747,7 +750,7 @@ impl Win {
             }
             Applied::Update(_) => (String::new(), Tone::Note),
             Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
-            Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
+            Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires, crate::when::zone())), Tone::Note),
             Applied::CliAloneSet(None) => (t(Key::SaidCliAloneOff).to_string(), Tone::Note),
             Applied::SendAsked { count } => {
                 self.shell.attention = true;
@@ -1015,6 +1018,9 @@ impl Win {
     }
 
     fn say_fault(&mut self, f: &crate::fault::Fault, now: f64) {
+        if self.bridge_shows(f) {
+            return;
+        }
         let (what, mut next) = match self.import_face(f) {
             Some((what, next)) => (what.to_string(), next.to_string()),
             None => (f.human().to_string(), f.next()),
@@ -1081,6 +1087,7 @@ impl Win {
         .any(|x| x == f)
             || (ux.u4.import_open && ux.u4.import_err.as_ref().is_some_and(|(_, _, raw)| *raw == f.shown()))
             || ((ux.chain_sheet || ux.wiz_own_page) && f.which() == Some(crate::fault::Known::ContractCheck))
+            || self.bridge_shows(f)
     }
 
     fn import_face(&self, f: &crate::fault::Fault) -> Option<(&'static str, &'static str)> {
@@ -1167,6 +1174,13 @@ struct WorkLine {
 
 #[derive(Default)]
 struct Ux {
+    bridge_sheet: Option<crate::bridge::Sheet>,
+    bridge_trying: Option<(crate::bridge::Amount, u64)>,
+    bridge_dropped: Option<u64>,
+    bridge_sending: Option<u64>,
+    bridge_trouble: Option<crate::fault::Fault>,
+    bridge_acting: bool,
+    update_notice: Option<(u64, crate::update::Say)>,
     about_open: bool,
     about_icon: Option<egui::TextureHandle>,
     register_at: Option<String>,
@@ -1231,7 +1245,7 @@ struct Ux {
     rot_sweep_addr: Option<String>,
     rot_sweep_asked: String,
     rot_sweep_said: Option<String>,
-    lang_applied: bool,
+    lang_for: Option<Option<std::path::PathBuf>>,
     page_seen: Option<Page>,
     page_drops: bool,
     now: f64,
@@ -1239,8 +1253,9 @@ struct Ux {
     dir_waiting: bool,
     cap_edit: fields::SavedEdit,
     asks_edit: fields::SavedEdit,
-    node_err: std::collections::BTreeMap<u64, String>,
-    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    node_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    index_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    rest_err: std::collections::BTreeMap<u64, (bool, crate::lang::Words)>,
     chain_sheet: bool,
     chain_tab: usize,
     chain_asked: bool,
@@ -1565,12 +1580,14 @@ use own::{own_delete_effect, own_net_key, own_stage, own_start, task_key, task_l
 
 mod about;
 mod backup;
+mod bridge;
 mod chainmove;
 mod chainpages;
 mod check;
 mod chrome;
 mod common;
 mod drive;
+mod ethbridge;
 mod faces;
 mod gate;
 mod grants;

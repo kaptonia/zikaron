@@ -189,7 +189,8 @@ fn notice_first(shell: &mut Shell, grant: &str, case: &str) -> Result<Applied, c
     match shell.tasks.spawn(Kind::Gate, move || {
         crate::chainx::speak();
         let pass = crate::exitgate::pass_touching(&ask, &crate::exitgate::Touches::None).map_err(|f| f.owned(send_refused()))?;
-        let noticed = zikaron_send::withdraw::notice(zikaron_send::one::Through::Gate(&pass), &eps, &urls, chain, sites, &g, &entry_b, &secret, std::time::Duration::from_secs(60)).map_err(|t| {
+        let machine = crate::home::machine_dir().map_err(|f| f.owned(send_refused()))?;
+        let noticed = zikaron_send::withdraw::notice(zikaron_send::one::Through::Gate(&pass), &machine, &eps, &urls, chain, sites, &g, &entry_b, &secret, std::time::Duration::from_secs(60)).map_err(|t| {
             let included = t.code != zikaron_send::Code::NotIncluded;
             let f = crate::fault::Fault::from(t);
             if included {

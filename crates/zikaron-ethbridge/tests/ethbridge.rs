@@ -1,0 +1,264 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use zikaron_ethbridge::abi::{self, Call};
+use zikaron_ethbridge::deposit::{self, Failed};
+use zikaron_ethbridge::find;
+use zikaron_ethbridge::judge::{self, Judged, State};
+use zikaron_ethbridge::table::{self as eb, Flow};
+use zikaron_ethbridge::{Book, Chains, Decimal, Log, Reads, Receipt, Said, Seen, Sender};
+
+const ME: &str = "0x00000000000000000000000000000000000000a1";
+const SENT: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+fn root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn home_of(id: &str) -> Vec<String> {
+    let seeds = std::fs::read(root().join("family-components.json")).expect("the seeds");
+    let seeds = zikaron::json::parse(&seeds).expect("the seeds read");
+    let one = seeds.member("components").and_then(|c| c.as_arr()).expect("components").iter().find(|c| c.member("id").and_then(|x| x.as_str()) == Some(id)).expect("the component");
+    one.member("home").and_then(|h| h.as_arr()).expect("home").iter().filter_map(|h| h.as_str().map(str::to_string)).collect()
+}
+
+fn code_only(s: &str) -> String {
+    s.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn the_eth_bridge_files_name_no_wallet_standard_or_cli_crate_no_cctp_or_swap_and_no_network_page_hook() {
+    let home = home_of("eth-bridge");
+    assert!(home.iter().any(|p| p.ends_with("crates/zikaron-ethbridge/src/judge.rs")), "the component's home: {home:?}");
+    let me = "crates/zikaron-ethbridge/tests/ethbridge.rs";
+    let banned = ["zikaron_wallet", "zikaron-wallet", "zikaron_standard", "zikaron-standard", "zikaron_cli", "zikaron-cli", "cctp", "CCTP", "Cctp", "swap", "Swap", "own_chain_gas_tail", "own_gas_row", "own_net_frame"];
+    for p in home.iter().filter(|p| p.as_str() != me) {
+        let text = code_only(&std::fs::read_to_string(root().join(p)).unwrap_or_else(|e| panic!("{p}: {e}")));
+        for w in banned {
+            assert!(!text.contains(w), "{p} names {w}: the component reaches the product only through its ports");
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct On {
+    receipts: HashMap<String, Receipt>,
+    values: HashMap<String, [u8; 32]>,
+    logs: Vec<Seen>,
+}
+
+impl Reads for On {
+    fn receipt(&self, tx: &str) -> Result<Option<Receipt>, Said> {
+        Ok(self.receipts.get(tx).cloned())
+    }
+    fn value(&self, tx: &str) -> Result<Option<[u8; 32]>, Said> {
+        Ok(self.values.get(tx).copied())
+    }
+    fn logs(&self, _at: &str, _topics: Vec<Vec<String>>, _index: usize, _from: u64, _to: u64) -> Result<Vec<Seen>, Said> {
+        Ok(self.logs.clone())
+    }
+}
+
+#[derive(Default)]
+struct Net(HashMap<u64, On>);
+
+impl Chains for Net {
+    type On = On;
+    fn on(&self, chain: u64) -> Result<On, String> {
+        self.0.get(&chain).cloned().ok_or_else(|| format!("no node for {chain}"))
+    }
+}
+
+struct Dec;
+
+impl Decimal for Dec {
+    fn decimal(&self, word: &[u8; 32]) -> String {
+        u128::from_be_bytes(word[16..].try_into().unwrap()).to_string()
+    }
+}
+
+#[derive(Default)]
+struct Kept(RefCell<Vec<Flow<()>>>);
+
+impl Book for Kept {
+    type X = ();
+    fn flows(&self) -> Result<Vec<Flow<()>>, Said> {
+        Ok(self.0.borrow().clone())
+    }
+    fn begin(&self, f: Flow<()>) -> Result<(), Said> {
+        self.0.borrow_mut().push(f);
+        Ok(())
+    }
+    fn change(&self, id: &str, f: &mut dyn FnMut(&mut Flow<()>)) -> Result<(), String> {
+        let mut v = self.0.borrow_mut();
+        let x = v.iter_mut().find(|x| x.id == id).ok_or_else(|| "gone".to_string())?;
+        f(x);
+        Ok(())
+    }
+    fn done(&self, id: &str) -> Result<(), String> {
+        self.0.borrow_mut().retain(|x| x.id != id);
+        Ok(())
+    }
+    fn found(&self, _step: &str, _tx: &str, f: Flow<()>) -> Result<(), Said> {
+        self.0.borrow_mut().push(f);
+        Ok(())
+    }
+}
+
+fn word(n: u64) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[24..].copy_from_slice(&n.to_be_bytes());
+    w
+}
+
+fn topic_of(a: &str) -> [u8; 32] {
+    let mut w = [0u8; 32];
+    w[12..].copy_from_slice(&zikaron::hexfmt::decode(a).unwrap());
+    w
+}
+
+fn op_landed(portal: &str, value: u64) -> Log {
+    let mut opaque = Vec::new();
+    opaque.extend_from_slice(&word(value));
+    opaque.extend_from_slice(&word(value));
+    opaque.extend_from_slice(&200_000u64.to_be_bytes());
+    opaque.push(0);
+    let mut data = word(32).to_vec();
+    data.extend_from_slice(&word(opaque.len() as u64));
+    data.extend_from_slice(&opaque);
+    data.resize(data.len().div_ceil(32) * 32, 0);
+    Log { address: portal.to_string(), topics: vec![abi::TRANSACTION_DEPOSITED.topic0(), topic_of(ME), topic_of(ME), [0u8; 32]], data, index: 3, block_hash: [7u8; 32] }
+}
+
+fn finalized(at: &str) -> Log {
+    Log { address: at.to_string(), topics: vec![abi::finalized_topic(true)], data: Vec::new(), index: 0, block_hash: [0u8; 32] }
+}
+
+fn op_lane() -> eb::EthLane {
+    eb::lane(1, 10).expect("mainnet to OP")
+}
+
+fn arrival_for(lane: &eb::EthLane, landed: &Log) -> String {
+    let w = judge::way_of(lane);
+    judge::arrival_of(&Receipt { status: 1, block: 9, logs: vec![landed.clone()] }, w.portal, w.kind).expect("the deposit is known")
+}
+
+#[test]
+fn a_deposit_is_judged_from_signing_through_sent_to_gone_once_the_l2_finalizes_it() {
+    let lane = op_lane();
+    let landed = op_landed(lane.bridge.log, 5);
+    let arrival = arrival_for(&lane, &landed);
+    let book = Kept::default();
+    let mut f: Flow<()> = eb::deposit("d1", 1, 10, ME, "5", 100);
+    book.begin(f.clone()).unwrap();
+    let mut net = Net::default();
+    net.0.insert(1, On::default());
+    net.0.insert(10, On::default());
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::At(State::Signing, None), "no deposit tx yet: still signing");
+    eb::sent(&mut f, SENT);
+    book.change("d1", &mut |x| eb::sent(x, SENT)).unwrap();
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::At(State::Sent, None), "no receipt yet: sent");
+    assert_eq!(judge::judge(&net, &book, 100 + lane.expect_secs + 1, &mut f), Judged::At(State::Late, None), "past the lane's time: late");
+    net.0.get_mut(&1).unwrap().receipts.insert(SENT.into(), Receipt { status: 1, block: 9, logs: vec![landed] });
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::At(State::Arriving, None), "the deposit landed, the L2 has not run it");
+    assert_eq!(eb::step(&f, eb::STEP_ARRIVE).map(|s| s.tx.clone()), Some(arrival.clone()), "the arrival hash is kept on the record");
+    assert_eq!(book.flows().unwrap()[0].steps, f.steps, "and in the book");
+    net.0.get_mut(&10).unwrap().receipts.insert(arrival.clone(), Receipt { status: 1, block: 1, logs: Vec::new() });
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::At(State::Unfinished, None), "the L2 ran it but no finalize log");
+    net.0.get_mut(&10).unwrap().receipts.insert(arrival, Receipt { status: 1, block: 1, logs: vec![finalized(lane.bridge.arrive.unwrap())] });
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::Gone, "finalized: the record leaves");
+    assert!(book.flows().unwrap().is_empty());
+}
+
+#[test]
+fn a_reverted_deposit_leaves_the_book_and_a_lane_not_in_the_table_is_said_as_such() {
+    let book = Kept::default();
+    let mut f: Flow<()> = eb::deposit("d2", 1, 10, ME, "5", 100);
+    eb::sent(&mut f, SENT);
+    book.begin(f.clone()).unwrap();
+    let mut net = Net::default();
+    let mut from = On::default();
+    from.receipts.insert(SENT.into(), Receipt { status: 0, block: 9, logs: Vec::new() });
+    net.0.insert(1, from);
+    assert_eq!(judge::judge(&net, &book, 100, &mut f), Judged::Gone);
+    assert!(book.flows().unwrap().is_empty(), "a reverted deposit moved nothing");
+    let mut voided: Flow<()> = eb::deposit("d5", 1, 10, ME, "5", 100);
+    eb::sent(&mut voided, "0x2222222222222222222222222222222222222222222222222222222222222222");
+    eb::step_mut(&mut voided, eb::STEP_DEPOSIT).state = eb::FAILED.into();
+    book.begin(voided.clone()).unwrap();
+    assert_eq!(judge::judge(&net, &book, 100, &mut voided), Judged::Gone, "victim: one who gave up a stuck deposit and found the lane held by it for good");
+    assert!(book.flows().unwrap().is_empty(), "a deposit given up moved nothing");
+    let mut odd: Flow<()> = eb::deposit("d3", 1, 999, ME, "5", 100);
+    assert_eq!(judge::judge(&net, &book, 100, &mut odd), Judged::NoLane);
+    let mut unread: Flow<()> = eb::deposit("d4", 1, 10, ME, "5", 100);
+    eb::sent(&mut unread, SENT);
+    assert!(matches!(judge::judge(&Net::default(), &book, 100, &mut unread), Judged::At(State::Sent, Some((n, _))) if n == judge::E_FLOW_UNREAD), "no node: said, not dropped");
+}
+
+struct Wire {
+    tx: Result<String, String>,
+    noted: bool,
+}
+
+impl Sender for Wire {
+    type Sent = String;
+    type Fail = String;
+    fn send(&self, _call: &Call, _value: &str, note: &dyn Fn(&str) -> Result<(), String>) -> Result<String, String> {
+        if self.noted {
+            note(SENT).unwrap();
+        }
+        self.tx.clone()
+    }
+    fn tx_of(&self, sent: &String) -> String {
+        sent.clone()
+    }
+}
+
+#[test]
+fn a_send_keeps_the_record_with_its_hash_and_an_unsent_failure_leaves_no_record() {
+    let lane = op_lane();
+    let call = deposit::call_for(lane.bridge.kind, lane.bridge.send).expect("the call");
+    assert_eq!(call.data[..4], abi::BRIDGE_ETH.selector());
+    let book = Kept::default();
+    let got = deposit::send(&book, &Wire { tx: Ok(SENT.into()), noted: false }, eb::deposit("s1", 1, 10, ME, "5", 1), &call, "5");
+    assert_eq!(got.ok(), Some(SENT.to_string()));
+    assert_eq!(eb::step(&book.flows().unwrap()[0], eb::STEP_DEPOSIT).map(|s| s.tx.clone()), Some(SENT.to_string()));
+    assert!(deposit::in_flight(&book.flows().unwrap(), 1, 10), "one deposit in flight on this lane");
+    let book = Kept::default();
+    assert!(matches!(deposit::send(&book, &Wire { tx: Err("refused".into()), noted: false }, eb::deposit("s2", 1, 10, ME, "5", 1), &call, "5"), Err(Failed::Send(_))));
+    assert!(book.flows().unwrap().is_empty(), "never sent: no record left behind");
+    let book = Kept::default();
+    let _ = deposit::send(&book, &Wire { tx: Err("cut after the node took it".into()), noted: true }, eb::deposit("s3", 1, 10, ME, "5", 1), &call, "5");
+    assert_eq!(book.flows().unwrap().len(), 1, "a hash was noted: the record stays to be judged");
+}
+
+#[test]
+fn a_deposit_is_taken_back_from_the_chain_by_scan_and_by_hash_into_the_same_record() {
+    let lane = op_lane();
+    let landed = op_landed(lane.bridge.log, 5);
+    let arrival = arrival_for(&lane, &landed);
+    let initiated = Log { address: lane.bridge.send.to_string(), topics: vec![abi::ETH_DEPOSIT_INITIATED.topic0(), topic_of(ME), topic_of(ME)], data: word(5).to_vec(), index: 1, block_hash: [7u8; 32] };
+    let token_only = Receipt { status: 1, block: 9, logs: vec![landed.clone()] };
+    let receipt = Receipt { status: 1, block: 9, logs: vec![initiated, landed] };
+    let mut from = On::default();
+    from.receipts.insert(SENT.into(), receipt.clone());
+    from.values.insert(SENT.into(), word(5));
+    let mut amount = [0u8; 32];
+    amount[31] = 5;
+    from.logs = vec![Seen { tx: SENT.into(), data: amount.to_vec() }];
+    let mut net = Net::default();
+    net.0.insert(1, from.clone());
+    net.0.insert(10, On::default());
+    let book = Kept::default();
+    assert_eq!(find::scan_lane(&from, &net, &book, &Dec, &lane, ME, 0, 10, &[], 50), Ok((1, 1)));
+    let scanned = book.flows().unwrap().remove(0);
+    let by_hash: Flow<()> = find::find_one(&from, &Dec, &lane, &receipt, ME, SENT, 50).unwrap().expect("known by its hash");
+    let token: Option<Flow<()>> = find::find_one(&from, &Dec, &lane, &token_only, ME, SENT, 50).unwrap();
+    assert!(token.is_none(), "victim: one who looks up a coin deposit through the same portal and gets an ETH record that blocks the lane");
+    for f in [&scanned, &by_hash] {
+        assert_eq!((f.kind.as_str(), f.from, f.to, f.amount.as_str(), f.key.as_str()), (eb::KIND, 1, 10, "5", ME));
+        assert_eq!(eb::step(f, eb::STEP_DEPOSIT).map(|s| (s.tx.clone(), s.state.clone())), Some((SENT.to_string(), eb::LANDED.to_string())));
+        assert_eq!(eb::step(f, eb::STEP_ARRIVE).map(|s| s.tx.clone()), Some(arrival.clone()));
+    }
+    assert_eq!(find::scan_lane(&from, &net, &book, &Dec, &lane, ME, 0, 10, &[scanned], 50), Ok((0, 0)), "a known deposit is not taken twice");
+}

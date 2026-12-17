@@ -341,6 +341,8 @@ pub struct Shell {
     pub vault_said: Option<crate::action::Applied>,
     pub gate_said: Option<crate::action::Applied>,
     pub said: std::collections::BTreeMap<crate::task::Kind, crate::action::Applied>,
+    pub bridge: Option<crate::bridge::Shown>,
+    pub bridge_tried: Option<crate::bridge::Trial>,
     pub machine: crate::machine::Machine,
     held_back: Vec<Outcome>,
     pub audit: Option<AuditRead>,
@@ -561,6 +563,8 @@ impl Shell {
             vault_recoverable: crate::keybox::recoverable().unwrap_or(true),
             vault_said: None,
             said: std::collections::BTreeMap::new(),
+            bridge: None,
+            bridge_tried: None,
             gate_said: None,
             machine,
             held_back: Vec::new(),
@@ -845,7 +849,10 @@ impl Shell {
         self.rooted = crate::ledgerx::rooted(home);
         self.reread_queue(home);
         match Settings::read(home) {
-            Ok(s) => self.settings = s,
+            Ok(s) => {
+                self.settings = s;
+                self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
+            }
             Err(f) => self.faults.push(f),
         }
     }
@@ -921,6 +928,7 @@ impl Shell {
         self.seat_identities(None);
         self.settings = Settings { role: self.settings.role, ..Settings::default() };
         self.endpoints = Vec::new();
+        self.tasks.read_logs_at(crate::chainx::IndexTable::default());
         self.kits_index = None;
         self.kits_root = None;
         self.vetted.clear();
@@ -1218,6 +1226,7 @@ impl Shell {
         if nodes_moved {
             crate::chainx::forget_serving();
         }
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         Ok(())
     }
 
@@ -1403,7 +1412,10 @@ impl Shell {
 
     fn take_settings(&mut self, root: &std::path::Path, st: &Result<Settings, Fault>, at: u64) {
         match st {
-            Ok(st) if self.copies.takes(crate::reads::Copies::Settings, at) => self.settings = st.clone(),
+            Ok(st) if self.copies.takes(crate::reads::Copies::Settings, at) => {
+                self.settings = st.clone();
+                self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
+            }
             Ok(_) => self.leave(Keep::Settings { root: root.to_path_buf() }),
             Err(e) => self.faults.push(e.clone()),
         }
@@ -1785,6 +1797,7 @@ impl Shell {
         let Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, verdicts, kits_root, kits_index, unfetched, handed_off, pens, aside, troubles } = h;
         self.settings = settings;
         self.endpoints = endpoints;
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         self.seen_entries = Some(seen_entries);
         self.seen_queue = Some(seen_queue);
         self.copies.raise(crate::reads::Copies::Baseline, seen_seq);
@@ -1945,6 +1958,8 @@ impl Shell {
         self.tasks.new_epoch();
         let home = scope == Source::Home;
         let Shell {
+            bridge: _,
+            bridge_tried: _,
             page: _,
             documents: _,
             moved: _,
@@ -2641,6 +2656,10 @@ impl Shell {
                     self.chain_reads.sort_by_key(|(c, _)| *c);
                 }
                 Ok(Done::ChainGas { who, chain, gas, turn }) => self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn),
+                Ok(Done::TestChain { checked }) => crate::action::test_chain_landed(self, checked),
+                Ok(Done::BridgeTried(trial)) => self.bridge_tried = Some(trial.clone()),
+                Ok(Done::Bridged(_)) => self.bridge = None,
+                Ok(Done::Bridges { shown, .. }) => self.bridge = Some(shown.clone()),
                 Ok(Done::FileDigests { path, turn, got: Some(got) }) if *turn == crate::verifyx::file_turn() => {
                     if let Some(v) = self.verified.as_mut().filter(|v| v.file.as_ref().is_some_and(|f| f.path == *path)) {
                         let found = crate::verifyx::file_found(path, &v.works, got.clone());

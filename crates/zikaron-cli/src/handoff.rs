@@ -45,8 +45,15 @@ fn now_secs() -> u64 {
 }
 
 enum Place {
-    Dir(zikaron_store::ledger::LedgerDir),
+    Dir(ledger::Writing),
     Home(crate::sealed::Opened),
+}
+
+fn place_machine(place: &Place) -> Result<std::path::PathBuf, Answer> {
+    match place {
+        Place::Home(home) => Ok(home.machine().to_path_buf()),
+        Place::Dir(_) => crate::sealed::machine_here(),
+    }
 }
 
 fn open_place(at: &str, create: bool) -> Result<(Place, Vec<Vec<u8>>), Answer> {
@@ -55,10 +62,10 @@ fn open_place(at: &str, create: bool) -> Result<(Place, Vec<Vec<u8>>), Answer> {
         let items = home.items.clone();
         return Ok((Place::Home(home), items));
     }
-    let dir = if create { ledger::open_or_create(at) } else { ledger::open(at) }.map_err(|t| crate::verbs::ledger_trouble(&t))?;
+    let dir = if create { ledger::create_to_write(at) } else { ledger::open_to_write(at) }.map_err(|t| crate::verbs::ledger_trouble(&t))?;
     let items = ledger::pile(&dir).map_err(|t| crate::verbs::ledger_trouble(&t))?;
     if let Some(root) = root_id(&items) {
-        let machine = crate::sealed::machine_here().map_err(|t| crate::sealed::refused(&t))?;
+        let machine = crate::sealed::machine_here()?;
         match zikaron_seal::adopted::contains(&machine, &root) {
             Ok(false) => {}
             Ok(true) => return Err(out::denied(Reason::Adopted, vec![]).telling(Said::Adopted.text().to_string())),
@@ -86,9 +93,9 @@ pub fn hand_over(a: &Args) -> Answer {
     if !handover::Form::one_line(&Zk, &items) {
         return out::denied(Reason::TipForked, vec![]);
     }
-    let machine = match crate::sealed::machine_here() {
+    let machine = match place_machine(&place) {
         Ok(m) => m,
-        Err(t) => return crate::sealed::refused(&t),
+        Err(answer) => return answer,
     };
     let mut pens = match zikaron_seal::pens::read(&machine) {
         Ok(p) => p,
@@ -170,9 +177,9 @@ pub fn take_over(a: &Args) -> Answer {
         Ok(x) => x,
         Err(answer) => return answer,
     };
-    let machine = match crate::sealed::machine_here() {
+    let machine = match place_machine(&place) {
         Ok(m) => m,
-        Err(t) => return crate::sealed::refused(&t),
+        Err(answer) => return answer,
     };
     let (mut pens, key) = match zikaron_seal::pens::read(&machine).and_then(|p| zikaron_seal::pens::key_of(&machine, &root).map(|k| (p, k))) {
         Ok(x) => x,

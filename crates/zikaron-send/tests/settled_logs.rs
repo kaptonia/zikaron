@@ -450,8 +450,8 @@ fn agreed_scan_to(nodes: &[String], top: u64) {
 const TOP: &str = "ZK_SETTLED_TOP";
 
 #[test]
-fn a_capped_node_beside_another_reads_two_sources_once_the_history_is_kept() {
-    const TEST: &str = "a_capped_node_beside_another_reads_two_sources_once_the_history_is_kept";
+fn a_capped_node_beside_another_is_asked_for_the_facts_on_the_logs_the_other_read() {
+    const TEST: &str = "a_capped_node_beside_another_is_asked_for_the_facts_on_the_logs_the_other_read";
     if std::env::var(ROLE).is_ok() {
         let (_action, nodes) = child_setup();
         let top = std::env::var(TOP).ok().and_then(|t| t.parse().ok()).unwrap_or(HEAD);
@@ -462,15 +462,15 @@ fn a_capped_node_beside_another_reads_two_sources_once_the_history_is_kept() {
     let head = Arc::new(std::sync::atomic::AtomicU64::new(HEAD));
     let ((a, asked_a, _), (b, asked_b, _)) = (node_at(head.clone(), None, true), node_at(head.clone(), Some(100), true));
     let run = |role: &str, top: u64| child_with(TEST, role, &[&a, &b], &file, &[(TOP, &top.to_string())]);
-    assert_eq!(run("first", HEAD), vec!["single=true history=[]"], "the capped node refused the whole range");
+    assert_eq!(run("first", HEAD), vec!["single=false history=[]"], "the capped node refused the whole range and was asked for the facts on the other's logs; victim: one who reads the flag to decide whether to check again");
     take(&asked_a);
     take(&asked_b);
-    assert_eq!(run("second", HEAD), vec![format!("single=false history=[{CHAIN}]")], "both answered the blocks read now");
+    assert_eq!(run("second", HEAD), vec!["single=false history=[]"], "both answered the blocks read now, and kept logs name no history");
     let after = HEAD - settled::MARGIN + 1;
     assert_eq!((take(&asked_a), take(&asked_b)), (vec![(after, HEAD)], vec![(after, HEAD)]), "both asked only the blocks after the kept part");
-    assert!(whole(&file).entries.values().all(|e| e.single_source), "the record's mark stays: one node read the history");
+    assert!(!whole(&file).entries.is_empty(), "the logs are kept");
     head.store(HEAD + 200, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(run("moved", HEAD + 200), vec![format!("single=true history=[{CHAIN}]")], "the new blocks wider than the capped node takes");
+    assert_eq!(run("moved", HEAD + 200), vec!["single=false history=[]"], "the new blocks wider than the capped node takes: it is lent the logs again");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
