@@ -9378,6 +9378,7 @@
     "crates/zikaron-pack/tests/packaging.rs",
     "packaging/linux/build-server.sh",
     "packaging/linux/build.sh",
+    "packaging/linux/check-packages.sh",
     "packaging/linux/control",
     "packaging/linux/cross-build.sh",
     "packaging/linux/make_deb.py",
@@ -9437,6 +9438,10 @@
     {
      "path": "crates/zikaron-pack/src/runtime.rs",
      "name": "only_the_pinned_bytes_pass"
+    },
+    {
+     "path": "crates/zikaron-pack/src/runtime.rs",
+     "name": "what_is_cut_from_an_appimage_is_its_first_bytes_and_only_the_pinned_ones"
     },
     {
      "path": "crates/zikaron-pack/src/sha256.rs",
@@ -9688,6 +9693,10 @@
     },
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
      "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     }
    ],
@@ -9701,6 +9710,7 @@
     "previous": 8
    },
    "home": [
+    ".github/workflows/package-preview.yml",
     ".github/workflows/package-windows.yml",
     ".github/workflows/test.yml",
     "Cargo.toml",
@@ -9737,6 +9747,10 @@
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",
      "name": "the_path_mappings_are_spelled_in_one_place"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
     },
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",

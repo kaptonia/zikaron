@@ -5,11 +5,13 @@
 # machine and for one user, and writes what it found; the higher and lower installers it makes for that are
 # removed when it ends. The package is uploaded whenever it was made, and the readings whatever the check
 # found. Both steps call cargo, which runs the workspace's own packaging crate (`zikaron-pack windows`,
-# `zikaron-pack windows-check`); no script outside Rust is written for it.
+# `zikaron-pack windows-check`); no script outside Rust is written for it. Started by hand, or called by another
+# workflow of this repository.
 name: package-windows
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   windows:

@@ -158,9 +158,16 @@ fn run(args: &[String]) -> Result<String, String> {
         }
         Some("appimage-runtime") => {
             let (f, arch) = match &args[1..] {
+                [url, flag, a] if url == "--url" && flag == "--arch" => return zikaron_pack::runtime::url_for(a),
+                [cut, from, flag, a, to, out] if cut == "--cut" && flag == "--arch" && to == "--out" => {
+                    let file = std::fs::File::open(from).map_err(|e| format!("{from}: {e}"))?;
+                    let head = zikaron_pack::runtime::cut(a, file).map_err(|e| format!("{from}: {e}"))?;
+                    std::fs::write(out, &head).map_err(|e| format!("{out}: {e}"))?;
+                    return Ok(format!("appimage-runtime: {out} is the first {} bytes of {from}", head.len()));
+                }
                 [f] => (f, "x86_64"),
                 [f, flag, a] if flag == "--arch" => (f, a.as_str()),
-                _ => return Err("usage: appimage-runtime <file> [--arch <arch>]".into()),
+                _ => return Err("usage: appimage-runtime <file> [--arch <arch>] | appimage-runtime --url --arch <arch> | appimage-runtime --cut <AppImage> --arch <arch> --out <file>".into()),
             };
             let digest = zikaron_pack::runtime::check_for(arch, &read(f)?).map_err(|e| format!("{f}: {e}"))?;
             Ok(format!("appimage-runtime: {f} is type2-runtime {} for {arch} (sha256 {digest})", zikaron_pack::runtime::COMMIT))

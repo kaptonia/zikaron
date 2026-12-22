@@ -35,6 +35,8 @@ fn the_appimage_is_made_of_the_pinned_runtime_only() {
         let code: String = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
         assert!(!code.contains("appimagetool"), "{s} runs no appimagetool");
         assert!(code.contains("appimage-runtime \"$RUNTIME\" --arch"), "{s} checks the runtime against its architecture's pin");
+        assert!(code.contains("appimage-runtime --url --arch") && !text.contains("releases/download"), "{s} fetches it from where the pin says, spelling no address of its own");
+        assert!(code.contains("appimage-runtime --cut \"$WORK/released.AppImage\" --arch") && code.matches("released.AppImage").count() == 2, "{s} cuts the runtime off the fetched AppImage, and does nothing else with it");
         assert!(code.contains("mksquashfs") && code.contains("cat \"$RUNTIME\" \"$WORK/image.squashfs\""), "{s} lays the image after the runtime");
     }
 }
@@ -220,4 +222,45 @@ fn the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise() {
     let pin = nix.split("cachix/install-nix-action@").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("");
     assert!(pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()), "the Nix install is pinned by commit: {pin}");
     assert!(nix.contains("continue-on-error: true") && nix.contains("nix build -L"), "nix builds the flake and is not required");
+}
+
+fn commit_pins(workflow: &str) -> Vec<(&str, &str)> {
+    workflow.lines().filter_map(|l| l.trim().trim_start_matches("- ").strip_prefix("uses: ")).map(|u| u.split_whitespace().next().unwrap_or(u)).map(|u| u.split_once('@').unwrap_or((u, ""))).collect()
+}
+
+#[test]
+fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand() {
+    let w = read(".github/workflows/package-preview.yml");
+    let said: String = w.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+    let on = said.split("\non:\n").nth(1).and_then(|r| r.split("\npermissions:").next()).expect("its triggers come before its permissions");
+    let starts: Vec<&str> = on.lines().filter_map(|l| l.strip_prefix("  ").filter(|l| !l.starts_with(' '))).collect();
+    assert_eq!(starts, ["push:", "workflow_dispatch:"], "no pull request starts it");
+    let push: Vec<&str> = on.lines().filter_map(|l| l.strip_prefix("    ").filter(|l| !l.starts_with(' '))).collect();
+    assert_eq!(push, ["tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+']", "inputs:"], "of pushes, four-part tags alone");
+    assert_eq!(said.matches("permissions:").count(), 1, "one say on what the token may do");
+    assert!(said.contains("\npermissions:\n  contents: read\n\n"), "and it may read");
+    assert!(!said.contains("secrets.") && !said.contains("github.token") && !said.contains("GITHUB_TOKEN"), "no secret and no token is handed to a step");
+    let pins = commit_pins(&w);
+    assert!(pins.len() >= 5);
+    for (action, at) in pins {
+        assert!(action.starts_with("actions/"), "{action}: GitHub's own actions only");
+        assert!(at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()), "{action} is pinned by commit: {at}");
+    }
+    assert!(said.matches("persist-credentials: false").count() == said.matches("uses: actions/checkout@").count(), "the token is not left in a checkout");
+    let zig = said.lines().find_map(|l| l.trim().strip_prefix("ZIG_SHA256: ")).unwrap_or("");
+    assert!(zig.len() == 64 && zig.bytes().all(|b| b.is_ascii_hexdigit()) && said.contains("sha256sum -c -"), "zig is checked against its digest: {zig}");
+    let jobs = jobs(&w);
+    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "source"]);
+    for (name, body) in &jobs[1..] {
+        assert!(body.contains("    needs: version\n"), "{name} waits for the version to be the one asked for");
+    }
+    for line in said.lines().filter(|l| l.contains("inputs.") || l.contains("github.ref_name")) {
+        assert_eq!(line.trim(), "ASKED: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}", "a name given from outside reaches the shell only through the environment");
+    }
+    for script in ["packaging/linux/cross-build.sh", "packaging/linux/build-server.sh", "packaging/linux/check-packages.sh"] {
+        assert!(said.contains(&format!("run: {script}")) && root().join(script).is_file(), "{script} is run, and is in the tree");
+    }
+    assert!(!said.contains("packaging/linux/build.sh"), "built for glibc 2.31, not for the runner's own");
+    let windows = read(".github/workflows/package-windows.yml");
+    assert!(windows.contains("\non:\n  workflow_dispatch:\n  workflow_call:\n"), "the Windows workflow is started by hand or called by another");
 }

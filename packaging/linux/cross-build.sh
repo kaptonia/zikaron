@@ -21,10 +21,10 @@ NOTICE_TARGET="$TRIPLE"
 # Every date the packages record: the moment of the commit being built, unless SOURCE_DATE_EPOCH says another
 # (make_deb.py and mksquashfs read it).
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
-# The AppImage runtime is pinned by its bytes (`zikaron-pack appimage-runtime`: type2-runtime 8f39b89, the one
-# the shipped AppImages carry). The download below is the moving `continuous` build; when it is no longer
-# that build the check stops here, and the pinned file is given as APPIMAGE_RUNTIME.
-RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64"
+# The AppImage runtime (type2-runtime 8f39b89) is pinned by its bytes. It is the head of the AppImage of an
+# earlier full release of ours, whose files stay as they are: that AppImage is fetched and its first bytes are cut
+# off and checked, without running it (`zikaron-pack appimage-runtime` says which release, and cuts). A file given
+# as APPIMAGE_RUNTIME is used instead, checked alike.
 
 # Keep local paths (home directory, checkout, build directory) out of the shipped binaries: the packaging tool
 # is built first and gives the flags, from the one table of path mappings (`zikaron-pack rustflags`).
@@ -87,7 +87,11 @@ exec "$HERE/usr/bin/zikaron-desk" "$@"
 EOF
 chmod 755 "$APPDIR/AppRun"
 RUNTIME="${APPIMAGE_RUNTIME:-$WORK/runtime-x86_64}"
-[ -f "$RUNTIME" ] || curl -fsSL -o "$RUNTIME" "$RUNTIME_URL"
+if [ ! -f "$RUNTIME" ]; then
+  RUNTIME_URL="$("$PACK" appimage-runtime --url --arch x86_64)"
+  curl -fsSL -o "$WORK/released.AppImage" "$RUNTIME_URL"
+  "$PACK" appimage-runtime --cut "$WORK/released.AppImage" --arch x86_64 --out "$RUNTIME"
+fi
 "$PACK" appimage-runtime "$RUNTIME" --arch x86_64
 mksquashfs "$APPDIR" "$WORK/image.squashfs" -root-owned -noappend -comp zstd -quiet -no-xattrs
 APPIMAGE="$DIST/ZIKARON-$VERSION-x86_64.AppImage"
