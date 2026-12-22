@@ -1,7 +1,7 @@
 use crate::fault::{classify, Fault, Known};
 use std::path::{Path, PathBuf};
 
-pub use crate::chainx::kitsindex::{bytes_of, default_link, rel_of, Row, RowFacts, DIR, FILE, FORM, OVERRIDES};
+pub use crate::chainx::kitsindex::{bytes_of, default_link, rel_of, HandLink, Row, RowFacts, DIR, FILE, FORM, OVERRIDES};
 use crate::chainx::kitsindex::Unread;
 
 pub const EXPORTS: [Export; 6] = [
@@ -61,13 +61,13 @@ pub fn ensure(machine: &Path) -> Result<bool, Fault> {
     Ok(true)
 }
 
-pub fn overrides(machine: &Path) -> Result<Vec<(String, String)>, Fault> {
+pub fn overrides(machine: &Path) -> Result<Vec<HandLink>, Fault> {
     let p = machine.join(DIR).join(OVERRIDES);
     let Some(bytes) = crate::local::read(&p, crate::local::Doc::KitLinks)? else { return Ok(Vec::new()) };
     crate::chainx::kitsindex::overrides_of(&bytes).map_err(|u| unread(u, &p, Known::SettingsShape))
 }
 
-fn write_overrides(machine: &Path, o: &[(String, String)]) -> Result<(), Fault> {
+fn write_overrides(machine: &Path, o: &[HandLink]) -> Result<(), Fault> {
     crate::local::put(&machine.join(DIR), OVERRIDES, crate::local::Doc::KitLinks, &crate::chainx::kitsindex::overrides_bytes(o))
 }
 
@@ -95,7 +95,10 @@ pub fn add(machine: &Path, home: &crate::home::Home, kit: &Path, id: &str, creat
     let root = crate::ledgerx::root_of(home)?;
     let mut rows = read(machine)?.unwrap_or_default();
     let o = overrides(machine)?;
-    let row = crate::chainx::kitsindex::add(&mut rows, crate::chainx::kitsindex::Kit { path: kit, id, created, root, facts }, &o, publish, &home.dir(crate::home::Slot::Kits));
+    let (row, links) = crate::chainx::kitsindex::add(&mut rows, crate::chainx::kitsindex::Kit { path: kit, id, created, root, facts }, &o, publish, &home.dir(crate::home::Slot::Kits));
+    if let Some(l) = links {
+        write_overrides(machine, &l)?;
+    }
     write(machine, &rows)?;
     Ok(row)
 }
@@ -108,13 +111,13 @@ pub fn set_link(machine: &Path, path: &str, link: &str, root: &str, kits_room: &
     let mut rows = read(machine)?.unwrap_or_default();
     let at = row_here(&rows, path, root)?;
     let mut o = overrides(machine)?;
-    o.retain(|(k, _)| k != path);
+    o.retain(|h| h.path != path);
     let t = link.trim();
     let now = if t.is_empty() {
         default_for(publish, kits_room, Path::new(&rows[at].path))
     } else {
         let u = crate::fetchx::base_of(t)?.as_str().to_string();
-        o.push((path.to_string(), u.clone()));
+        o.push(HandLink { path: path.to_string(), link: u.clone(), id: Some(rows[at].id.clone()) });
         Some(u)
     };
     rows[at].link = now.clone();
@@ -128,7 +131,7 @@ pub fn relink(machine: &Path, root: &str, kits_room: &Path, publish: Option<&str
     let o = overrides(machine)?;
     let mut n = 0;
     for r in rows.iter_mut() {
-        if o.iter().any(|(k, _)| *k == r.path) || !r.root.eq_ignore_ascii_case(root) {
+        if o.iter().any(|h| h.stands_for(r)) || !r.root.eq_ignore_ascii_case(root) {
             continue;
         }
         let l = default_for(publish, kits_room, Path::new(&r.path));
@@ -171,7 +174,7 @@ pub fn drop_copy(machine: &Path, path: &str, root: &str) -> Result<(Row, bool, V
     Ok((row, same, left.keep.into_iter().map(|(item, why)| (item.path, why.word().to_string())).collect()))
 }
 
-pub fn forget_links(machine: &Path, links: &[(String, String)], paths: &[String]) -> Result<(), Fault> {
+pub fn forget_links(machine: &Path, links: &[HandLink], paths: &[String]) -> Result<(), Fault> {
     match crate::chainx::kitsindex::overrides_without(links, paths) {
         Some(left) => write_overrides(machine, &left),
         None => Ok(()),
@@ -195,9 +198,9 @@ pub fn rebase(machine: &Path, from: &Path, to: &Path) -> Result<usize, Fault> {
     if n > 0 {
         let mut o = overrides(machine)?;
         let mut touched = false;
-        for (k, _) in o.iter_mut() {
-            if let Some((_, new)) = moved.iter().find(|(old, _)| old == k) {
-                *k = new.clone();
+        for h in o.iter_mut() {
+            if let Some((_, new)) = moved.iter().find(|(old, _)| *old == h.path) {
+                h.path = new.clone();
                 touched = true;
             }
         }

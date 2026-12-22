@@ -136,20 +136,50 @@ pub fn rows_of(bytes: &[u8]) -> Result<Vec<Row>, Unread> {
     Ok(out)
 }
 
-pub fn overrides_of(bytes: &[u8]) -> Result<Vec<(String, String)>, Unread> {
-    match json::parse(bytes).map_err(|t| Unread::Json(format!("{t:?}")))? {
-        Value::Obj(m) => m.into_iter().map(|(k, v)| if let Value::Str(s) = v { Some((k, s)) } else { None }).collect::<Option<Vec<_>>>().ok_or(Unread::Shape),
-        _ => Err(Unread::Shape),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandLink {
+    pub path: String,
+    pub link: String,
+    pub id: Option<String>,
+}
+
+impl HandLink {
+    pub fn stands_for(&self, row: &Row) -> bool {
+        self.path == row.path && self.id.as_deref().is_none_or(|id| id.eq_ignore_ascii_case(&row.id))
     }
 }
 
-pub fn overrides_bytes(o: &[(String, String)]) -> Vec<u8> {
-    json::canon_bytes(&Value::Obj(o.iter().map(|(k, s)| (k.clone(), Value::Str(s.clone()))).collect()))
+fn id_of_key(k: &str) -> Option<(&str, &str)> {
+    k.split_once(' ').filter(|(id, _)| id.starts_with("0x") && zikaron::hexfmt::decode(id).is_some())
 }
 
-pub fn overrides_without(o: &[(String, String)], gone: &[String]) -> Option<Vec<(String, String)>> {
-    let left: Vec<(String, String)> = o.iter().filter(|(k, _)| !gone.contains(k)).cloned().collect();
+pub fn overrides_of(bytes: &[u8]) -> Result<Vec<HandLink>, Unread> {
+    let Value::Obj(m) = json::parse(bytes).map_err(|t| Unread::Json(format!("{t:?}")))? else { return Err(Unread::Shape) };
+    let all = m.into_iter().map(|(k, v)| if let Value::Str(s) = v { Some((k, s)) } else { None }).collect::<Option<Vec<_>>>().ok_or(Unread::Shape)?;
+    let id_for = |path: &str, link: &str| all.iter().filter(|(_, l)| l == link).find_map(|(k, _)| id_of_key(k).filter(|(_, p)| *p == path).map(|(id, _)| id.to_string()));
+    Ok(all.iter().filter(|(k, _)| id_of_key(k).is_none()).map(|(path, link)| HandLink { path: path.clone(), link: link.clone(), id: id_for(path, link) }).collect())
+}
+
+pub fn overrides_bytes(o: &[HandLink]) -> Vec<u8> {
+    let named = o.iter().filter_map(|h| h.id.as_ref().map(|id| (format!("{id} {}", h.path), Value::Str(h.link.clone()))));
+    json::canon_bytes(&Value::Obj(o.iter().map(|h| (h.path.clone(), Value::Str(h.link.clone()))).chain(named).collect()))
+}
+
+pub fn overrides_without(o: &[HandLink], gone: &[String]) -> Option<Vec<HandLink>> {
+    let left: Vec<HandLink> = o.iter().filter(|h| !gone.contains(&h.path)).cloned().collect();
     (left.len() < o.len()).then_some(left)
+}
+
+fn settled_for(o: &[HandLink], path: &str, id: &str, listed: Option<&str>) -> (Option<String>, Option<Vec<HandLink>>) {
+    let Some(at) = o.iter().position(|h| h.path == path) else { return (None, None) };
+    let mut next = o.to_vec();
+    if !o[at].id.as_deref().or(listed).is_some_and(|x| x.eq_ignore_ascii_case(id)) {
+        next.remove(at);
+        return (None, Some(next));
+    }
+    let named = o[at].id.is_some();
+    next[at].id = Some(id.to_string());
+    (Some(o[at].link.clone()), (!named).then_some(next))
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -223,13 +253,40 @@ pub struct Kit<'a> {
     pub facts: RowFacts,
 }
 
-pub fn add(rows: &mut Vec<Row>, kit: Kit, overrides: &[(String, String)], publish: Option<&str>, kits_room: &Path) -> Row {
+pub fn add(rows: &mut Vec<Row>, kit: Kit, overrides: &[HandLink], publish: Option<&str>, kits_room: &Path) -> (Row, Option<Vec<HandLink>>) {
     let Kit { path: kit, id, created, root, facts } = kit;
     let RowFacts { contents, note_md, anchored_on, one_time } = facts;
     let path = zikaron_os::plain_path(kit.to_path_buf()).display().to_string();
-    let link = overrides.iter().find(|(k, _)| *k == path).map(|(_, l)| l.clone()).or_else(|| default_for(publish, kits_room, kit));
+    let (own, links) = settled_for(overrides, &path, id, rows.iter().find(|r| r.path == path).map(|r| r.id.as_str()));
+    let link = own.or_else(|| default_for(publish, kits_room, kit));
     let row = Row { id: id.to_string(), created, root, path, contents, note_md, link, anchored_on, one_time };
     rows.retain(|r| r.path != row.path);
     rows.push(row.clone());
-    row
+    (row, links)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_link_names_its_package_beside_the_path_and_one_changed_by_the_version_before_names_none() {
+        let (a, b) = (format!("0x{}", "a1".repeat(32)), format!("0x{}", "b2".repeat(32)));
+        let kept = vec![HandLink { path: "/k/one two.zkit".into(), link: "https://x.example/1/".into(), id: Some(a.clone()) }, HandLink { path: "/k/3.zkit".into(), link: "https://x.example/3/".into(), id: None }];
+        let bytes = overrides_bytes(&kept);
+        let mut back = overrides_of(&bytes).ok().expect("reads");
+        back.sort_by(|x, y| y.path.cmp(&x.path));
+        assert_eq!(back, kept, "read back as kept, a path with a space too");
+        let Ok(Value::Obj(mut m)) = json::parse(&bytes) else { panic!("an object") };
+        for (k, v) in m.iter_mut() {
+            if k == "/k/one two.zkit" {
+                *v = Value::Str("https://x.example/2/".into());
+            }
+        }
+        let changed = overrides_of(&json::canon_bytes(&Value::Obj(m))).ok().expect("reads");
+        let one = changed.iter().find(|h| h.path == "/k/one two.zkit").expect("the path");
+        assert_eq!((one.link.as_str(), one.id.as_deref()), ("https://x.example/2/", None), "the link set since by the version before is not said to be the first package's");
+        assert_eq!(settled_for(&changed, &one.path, &b, Some(&b)).0.as_deref(), Some("https://x.example/2/"), "it is the one's listed there; victim: one who goes back a version, sets a link, and loses it on returning");
+        assert_eq!(settled_for(&changed, &one.path, &a, Some(&b)).0, None);
+    }
 }

@@ -788,3 +788,98 @@ fn with_the_links_unread_nothing_is_cleaned_or_dropped() {
     let done = app::exports::clean(&machine).expect("cleaned");
     assert!(done.remove.len() == 2 && !out.exists() && !proofs.exists(), "readable again: cleaned");
 }
+
+fn listed_noted(shell: &Shell, out: &Path, note: &str) -> app::kitsindex::Row {
+    let home = shell.home.as_ref().expect("a home");
+    let pile = home.ledger().expect("a ledger").pile().expect("its entries").items;
+    let bundle = zikaron_glue::pack::Bundle { root: app::auditx::root_of(&pile).ok(), entries: pile, note: note.into(), ..Default::default() };
+    let landed = zikaron_glue::pack::export_as(out, bundle, zikaron_glue::pack::Form::File).expect("a package");
+    let facts = app::kitsindex::facts_of(out).expect("its facts");
+    app::kitsindex::add(&app::home::machine_dir().expect("machine"), home, out, &landed.kit_id, 1, None, facts).expect("listed on this machine")
+}
+
+fn link_of(out: &Path) -> Option<String> {
+    let rows = app::kitsindex::read(&app::home::machine_dir().expect("machine")).expect("the index").unwrap_or_default();
+    rows.into_iter().find(|r| Path::new(&r.path) == out).unwrap_or_else(|| panic!("{} is listed", out.display())).link
+}
+
+fn links_kept() -> String {
+    let at = app::home::machine_dir().expect("machine").join(app::kitsindex::DIR).join(app::kitsindex::OVERRIDES);
+    String::from_utf8(app::local::read(&at, app::local::Doc::KitLinks).expect("the links").unwrap_or_default()).expect("text")
+}
+
+#[test]
+fn a_link_set_by_hand_is_that_packages_and_not_the_next_ones_at_its_path() {
+    if super::alone_in(module_path!(), "a_link_set_by_hand_is_that_packages_and_not_the_next_ones_at_its_path") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("hand-link");
+    let machine = app::home::machine_dir().expect("machine");
+    let at = |name: &str| b.root.join(name);
+    let away = |out: &Path, to: &str| std::fs::rename(out, at(to)).expect("moved away by hand");
+    let set = |shell: &mut Shell, out: &Path, link: &str| assert!(matches!(apply(shell, Action::SetKitLink { path: out.display().to_string(), link: link.into() }), Applied::KitLinked { .. }));
+    let hand = |s: &str| Some(format!("https://hand.example/{s}/"));
+
+    let out = at("a.zkit");
+    let first = listed_noted(&shell, &out, "the first");
+    set(&mut shell, &out, "https://hand.example/a/");
+    assert_eq!(link_of(&out), hand("a"));
+    away(&out, "a-moved.zkit");
+    let second = listed_noted(&shell, &out, "another");
+    assert_ne!(first.id, second.id);
+    assert_eq!((second.link, link_of(&out)), (None, None), "victim: one who follows the new row's link and fetches the old package");
+    assert!(!links_kept().contains("hand.example/a/"), "the old one's link is void with it: {}", links_kept());
+    let r = served(&mut shell, send(&b.place(), b.ask("kit-link", &[("copy", &out.display().to_string()), ("url", "https://hand.example/a2/")]).to_bytes()));
+    assert!(matches!(r, Some(Reply::Done { .. })), "set by the command line");
+    away(&out, "a2-moved.zkit");
+    assert_eq!(listed_noted(&shell, &out, "a third").link, None, "one set by the command line, judged alike");
+
+    let same = at("same.zkit");
+    listed_noted(&shell, &same, "kept");
+    set(&mut shell, &same, "https://hand.example/same/");
+    let set_publish = app::action::apply_settled(&mut shell, Action::SetPublish { url: "https://records.example/kits/".into() });
+    assert_eq!(shell.settings.publish.as_deref(), Some("https://records.example/kits/"), "{set_publish:?}");
+    assert_eq!(link_of(&same), hand("same"), "the publish address changed: the link set by hand stays; victim: one whose link is taken by a setting");
+    away(&same, "same-moved.zkit");
+    assert_eq!(listed_noted(&shell, &same, "kept").link, hand("same"), "the same package written there again keeps its link");
+
+    let (left, right) = (at("left.zkit"), at("right.zkit"));
+    for (out, s) in [(&left, "left"), (&right, "right")] {
+        listed_noted(&shell, out, s);
+        set(&mut shell, out, &format!("https://hand.example/{s}/"));
+    }
+    assert!(matches!(apply(&mut shell, Action::DropKitCopy { path: left.display().to_string() }), Applied::KitDropped { .. }));
+    assert_eq!(link_of(&right), hand("right"), "one dropped, the other's link stays");
+    app::exports::clean(&machine).expect("cleaned");
+    assert_eq!(listed_noted(&shell, &right, "right").link, None, "cleaned with its package, not back with the next");
+}
+
+#[test]
+fn a_link_kept_with_no_package_named_is_taken_only_for_the_one_listed_there_and_stays_readable_to_the_version_before() {
+    if super::alone_in(module_path!(), "a_link_kept_with_no_package_named_is_taken_only_for_the_one_listed_there_and_stays_readable_to_the_version_before") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("hand-link-old");
+    use zikaron::json::Value;
+    let room = app::home::machine_dir().expect("machine").join(app::kitsindex::DIR);
+    let before = |out: &Path| {
+        let plain = zikaron::json::canon_bytes(&Value::Obj(vec![(out.display().to_string(), Value::Str("https://hand.example/old/".into()))]));
+        app::local::put(&room, app::kitsindex::OVERRIDES, app::local::Doc::KitLinks, &plain).expect("as the version before kept it");
+    };
+    let out = b.root.join("old.zkit");
+    listed_noted(&shell, &out, "one");
+    before(&out);
+    std::fs::remove_file(&out).expect("moved");
+    assert_eq!(listed_noted(&shell, &out, "one").link.as_deref(), Some("https://hand.example/old/"), "the one listed there written again: its link stays");
+    before(&out);
+    std::fs::remove_file(&out).expect("moved");
+    assert_eq!(listed_noted(&shell, &out, "two").link, None, "another written there: not taken; victim: one who updates and follows the new row to the old package");
+    before(&out);
+    std::fs::remove_file(&out).expect("moved");
+    std::fs::write(app::kitsindex::path_in(&app::home::machine_dir().expect("machine")), app::kitsindex::bytes_of(&[])).expect("the index lost");
+    assert_eq!(listed_noted(&shell, &out, "three").link, None, "nothing listed there to tell whose it was: not taken");
+    assert!(matches!(apply(&mut shell, Action::SetKitLink { path: out.display().to_string(), link: "https://hand.example/new/".into() }), Applied::KitLinked { .. }));
+    let Ok(Value::Obj(kept)) = zikaron::json::parse(links_kept().as_bytes()) else { panic!("{}", links_kept()) };
+    assert!(kept.iter().all(|(_, v)| v.as_str().is_some()), "every value is text, as the version before reads them; victim: one who goes back a version and can neither export nor clean");
+    assert!(kept.iter().any(|(k, v)| *k == out.display().to_string() && v.as_str() == Some("https://hand.example/new/")), "the path and its link as before: {}", links_kept());
+}

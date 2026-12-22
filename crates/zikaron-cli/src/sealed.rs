@@ -510,7 +510,7 @@ impl Reading {
         self.write_exports_list(&rows)
     }
 
-    pub fn kit_links(&self) -> Result<Vec<(String, String)>, Trouble> {
+    pub fn kit_links(&self) -> Result<Vec<zikaron_send::kitsindex::HandLink>, Trouble> {
         use zikaron_send::kitsindex as ix;
         let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
         match self.sealed(&self.machine, &rel, Doc::KitLinks, Owner::Machine)? {
@@ -519,11 +519,14 @@ impl Reading {
         }
     }
 
-    pub fn forget_links(&self, links: &[(String, String)], gone: &[String]) -> Result<(), Trouble> {
+    pub fn forget_links(&self, links: &[zikaron_send::kitsindex::HandLink], gone: &[String]) -> Result<(), Trouble> {
+        zikaron_send::kitsindex::overrides_without(links, gone).map_or(Ok(()), |left| self.write_kit_links(&left))
+    }
+
+    fn write_kit_links(&self, links: &[zikaron_send::kitsindex::HandLink]) -> Result<(), Trouble> {
         use zikaron_send::kitsindex as ix;
-        let Some(left) = ix::overrides_without(links, gone) else { return Ok(()) };
         let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
-        let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Machine, doc: Doc::KitLinks, logical: rel }, &ix::overrides_bytes(&left))?;
+        let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Machine, doc: Doc::KitLinks, logical: rel }, &ix::overrides_bytes(links))?;
         zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::OVERRIDES, &sealed)
     }
 
@@ -538,7 +541,10 @@ impl Reading {
         let overrides = self.kit_links()?;
         let facts = ix::facts_of(&at).map_err(|u| shape(&at.display().to_string(), u))?;
         let publish = self.ground()?.publish;
-        ix::add(&mut rows, ix::Kit { path: &at, id, created: now, root, facts }, &overrides, publish.as_deref(), &self.home.join(env::KITS_DIR));
+        let (_, links) = ix::add(&mut rows, ix::Kit { path: &at, id, created: now, root, facts }, &overrides, publish.as_deref(), &self.home.join(env::KITS_DIR));
+        if let Some(l) = links {
+            self.write_kit_links(&l)?;
+        }
         zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::FILE, &ix::bytes_of(&rows))
     }
 

@@ -10511,6 +10511,14 @@
     },
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_link_kept_with_no_package_named_is_taken_only_for_the_one_listed_there_and_stays_readable_to_the_version_before"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_link_set_by_hand_is_that_packages_and_not_the_next_ones_at_its_path"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
      "name": "a_reader_keeps_no_door"
     },
     {

@@ -1657,3 +1657,48 @@ fn a_clean_up_by_the_credential_with_the_links_unread_removes_nothing() {
     assert!(!out.exists() && !proofs.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_of_its_link() {
+    if super::alone_in(module_path!(), "a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_of_its_link") {
+        return;
+    }
+    let root = scratch("handlink");
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    let node = super::a8_send::node(|m, _| {
+        use super::a8_send::Reply;
+        match m {
+            "eth_chainId" => Reply::Result("\"0x7a69\"".into()),
+            "eth_blockNumber" => Reply::Result("\"0x10\"".into()),
+            "eth_getBlockByNumber" => Reply::Result(format!("{{\"number\":\"0x10\",\"hash\":\"0x{}\",\"timestamp\":\"0x66e00000\",\"baseFeePerGas\":\"0x1\"}}", "ab".repeat(32))),
+            "eth_getLogs" => Reply::Result("[]".into()),
+            _ => Reply::Result("null".into()),
+        }
+    });
+    let url = node.url.clone();
+    shell.commit_settings(|s| s.put_write(31337, app::key::Address([0x11; 20]), 0, vec![url])).expect("a chain");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let user = user_pointing_at(&machine, &root);
+    let key = credentialed(&mut shell);
+    let ledger = home.join("ledger").display().to_string();
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    let out = std::fs::canonicalize(&root).expect("root").join("k.zkit");
+    let place = out.display().to_string();
+    let export = |note: &str| {
+        let r = alone(&["kit-export", "--ledger", ledger.as_str(), "--out", place.as_str(), "--originals", "none", "--note", note], &user, &pass);
+        assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+        let rows = app::kitsindex::read(&machine).expect("the index").unwrap_or_default();
+        rows.into_iter().find(|x| x.path == place).unwrap_or_else(|| panic!("listed: {}", r.stdout))
+    };
+    let first = export("the first");
+    answers!(apply(&mut shell, Action::SetKitLink { path: place.clone(), link: "https://hand.example/old/".into() }), Applied::KitLinked { .. });
+    std::fs::rename(&out, root.join("moved.zkit")).expect("moved away by hand");
+    let second = export("another");
+    assert_ne!(first.id, second.id);
+    assert_eq!(second.link, None, "victim: one who follows the new row's link and fetches the old package");
+    let links = app::local::read(&machine.join(app::kitsindex::DIR).join(app::kitsindex::OVERRIDES), app::local::Doc::KitLinks).expect("the links").unwrap_or_default();
+    assert!(!String::from_utf8_lossy(&links).contains("hand.example"), "void with its package, by this way too: {}", String::from_utf8_lossy(&links));
+    let _ = std::fs::remove_dir_all(&root);
+}
