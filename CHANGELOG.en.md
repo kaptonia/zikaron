@@ -2,6 +2,72 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.4.2
+
+A preview release on top of 0.2.4.1: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page; 0.2.4.1's update check offers it, and a full release's does not unless "Receive preview releases" is on under "Settings › About".
+
+This version mainly keeps one ledger from being written in two places: after a restore, or after another machine takes over the writing, the ledger is first checked against the chain, and writing opens once it matches. A transaction that was sent and never reached a block is sent again as it was instead of being signed anew each time.
+
+### Known issues
+
+- After changing computers or moving the data folder, **do not write with the old copy again**: writing on both sides leaves two entries at the same position, and one is stopped when it is sent.
+- Upgrading to this version has not been tried out separately; the packages of each platform are made the way 0.2.4.1's were.
+
+### Upgrading from 0.2.4.1
+
+- **Install over it; existing data is used as it is**, with no step by hand. The formats of ledgers and record kits have not changed.
+- 0.2.4.1 still reads data this version has written, with the ledger, the keys and the settings all there; do not have both versions open on one data folder at once. Back on 0.2.4.1, that version does as it did: a transaction that never reached a block is signed anew, and data that was restored or taken over still cannot be written until it has been checked against the chain.
+- On a chain whose nodes are all on this machine or a private network, the log index node the app comes with is no longer used and reads "Not in use", also where you added that same address by hand.
+- A record package copy that already carries the wrong fetch address from 0.2.4.1 cannot be told apart; correct it once in its "Fetch address".
+- For scripts:
+  - After a whole-machine backup is restored, after `take-writer` takes over data another machine wrote, and after `adopt` takes in new entries, writing an entry answers `E_READ_ONLY` and sending answers `E_SEND_REFUSED`, both with `token` `LEDGER_NOT_FETCHED`. Run `tail-check` first, and write once it matches the chain.
+  - The same `anchor --key` run again, and `anchor --ledger` with "Send automatically" on, answers, while the earlier transaction can still go out, the hash of that transaction as `tx`, no longer a new one.
+  - `clean` lists the on-chain proofs folder beside each record package as a `proofs` row, wherever the package is listed.
+  - `clean` and `kit-drop` refuse at once, deleting nothing, when a local file they have to change does not read.
+  - `log-index-add`, given the address the app comes with in another spelling, answers and keeps the app's own spelling as `url`, and answers `added` `false` when it is already there.
+  - `reconcile` does what it did: it checks the ledger on this machine without reading the chain. The contract said it reconciled with the chain, and has been corrected.
+
+### Checked first, then written
+
+- **After a restore from a whole-machine backup, the ledger is first checked against the chain**, since the backup may be older. With a network set the app checks by itself, and writing opens once it matches; when the chain holds newer entries, fetch the newer ledger first.
+- **After "Write from this machine" takes over data another machine wrote, the same check comes first**, and also after "Adopt in place" takes in a ledger.
+- **Offline, writing stays closed after these three** until the check has been made. Nothing changes otherwise.
+- When the first line of "Local data" says it is paused and a network is set, "Reconcile now" beside it checks against the chain, and writing opens if it matches; otherwise it still checks the ledger on this machine only, and its result says "Checked on this machine".
+
+### Sending
+
+- **A transaction that never reached a block is sent again as it was**: when no node holds it any more, running again first sends the same transaction, signing nothing new. Only when its fee cap is below the current price, or its gas is too low, is it signed anew at the same nonce, with both fee rates at least a tenth higher; at most one transaction at a nonce reaches a block. When the current price does not read, nothing new is signed.
+- "Send again at the price now" is also at least a tenth above the last one, so nodes do not refuse it for too small a raise.
+
+### Record packages and clearing
+
+- **"Clear plain exports" also clears the on-chain proofs folder**: for a package exported only on the command line, that folder used to stay behind. A folder holding other files is kept, and the answer says so.
+- Before clearing, and before deleting a copy, the local files to be changed are read first; if one does not read, it is refused and nothing is deleted.
+- **A fetch address set by hand stays with its package**: after a package is moved away and another is exported to the same place, the new one no longer takes the old one's address.
+
+### Log index nodes
+
+- When a chain's nodes are all on this machine or a private network, the log index node the app comes with is not asked, whichever way the chain was added. Before, keeping it in "Add network" and then changing the nodes to this machine made new records on a fork read as not on chain.
+- One you clear is not put back when the chain later has a public node again, and the first-run page does not fill it in again when opened once more.
+- The app's own address with a slash at its end, its host in capitals or its port written out is known as the same one.
+
+### Preview releases and updates
+
+- What was called an interim release is now a **preview release**, and the switch under "Settings › About" is "Receive preview releases". It works as before.
+- The update check knows two forms of package file name: today's, and one with `-preview` or `-stable` after the version.
+
+### Interface
+
+- Sheets leave the same space between the title and what is under it, and a note at the lower left stands apart from the keys at the right.
+- Choosing another file clears the last one's failure when restoring from a backup, importing a key file, or recovering the passcode with a backup.
+- When a restore moves aside old files that do not open, the message saying the restore succeeded says where they went, with no separate red notice, and "Alerts" keeps a line for it while the app runs.
+
+### Fixes
+
+- One data folder opened by another spelling of its path, such as through a symbolic link, is still the same one. Before, the window stayed paused after the check against the chain had passed, until the app was started again.
+- After changing the data folder, the check against the chain reads the new one, with no restart.
+- Choosing the test network again while already in test mode changes nothing; before, it was refused when you had added chains of your own.
+
 ## 0.2.4.1
 
 A preview release on top of 0.2.4: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page, and a full release's update check does not offer it unless "Receive interim releases" (its name in this build; "Receive preview releases" from the next one) is on under "Settings › About". That switch starts with this version, so from 0.2.4 download it from the release page.
@@ -10,7 +76,7 @@ This version comes with three chains, Ethereum Mainnet, OP Mainnet and Base; rea
 
 ### Known issue
 
-- After restoring from an older whole-machine backup, **press "Sync" at the bottom of the sidebar first**, and write new entries only once the ledger has been checked against the chain. An entry written before that may fork from one already on chain and is stopped when it is sent. The next preview release fixes this.
+- After restoring from an older whole-machine backup, **press "Sync" at the bottom of the sidebar first**, and write new entries only once the ledger has been checked against the chain. An entry written before that may fork from one already on chain and is stopped when it is sent. Fixed in 0.2.4.2.
 
 ### Upgrading from 0.2.4
 
