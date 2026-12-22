@@ -710,7 +710,7 @@ fn listed_kit(b: &Bench, shell: &Shell, name: &str, extra: Option<&str>) -> (Pat
     let bundle = zikaron_glue::pack::Bundle { root: app::auditx::root_of(&pile).ok(), entries: pile, note: "n".into(), ..Default::default() };
     let landed = zikaron_glue::pack::export_as(&out, bundle, zikaron_glue::pack::Form::File).expect("a package");
     let facts = app::kitsindex::facts_of(&out).expect("its facts");
-    app::kitsindex::add(&b.machine, home, &out, &landed.kit_id, 1, None, facts).expect("listed on this machine");
+    app::kitsindex::add(&app::home::machine_dir().expect("machine"), home, &out, &landed.kit_id, 1, None, facts).expect("listed on this machine");
     let proofs = zikaron_glue::anchorproofs::beside(&out);
     std::fs::create_dir_all(&proofs).expect("the proofs folder");
     std::fs::write(proofs.join(zikaron_glue::anchorproofs::file_of(&[0x5a; 32])), b"{}").expect("a proof");
@@ -748,10 +748,11 @@ fn a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_ap
         return;
     }
     let (b, shell) = Bench::new("clean-once");
+    let machine = app::home::machine_dir().expect("machine");
     let kinds = |p: &app::exports::Plan| (p.remove.iter().map(|i| (i.kind.word(), i.path.clone())).collect::<Vec<_>>(), p.keep.len());
     let at = |p: &std::path::Path| p.display().to_string();
     let (window, window_proofs) = listed_kit(&b, &shell, "window.zkit", None);
-    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (vec![("kit", at(&window)), ("proofs", at(&window_proofs))], 0), "a package only the window listed, as before");
+    assert_eq!(kinds(&app::exports::plan(&machine).expect("a plan")), (vec![("kit", at(&window)), ("proofs", at(&window_proofs))], 0), "a package only the window listed, as before");
     let (both, both_proofs) = listed_kit(&b, &shell, "both.zkit", None);
     app::exports::record_plain(&both, app::exports::Kind::Kit).expect("on the exports list too");
     let mirror = b.root.join("plain-mirror");
@@ -759,8 +760,8 @@ fn a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_ap
     std::fs::write(mirror.join("a.txt"), b"a").expect("its file");
     app::exports::record_plain(&mirror, app::exports::Kind::Mirror).expect("only on the exports list");
     let each = vec![("kit", at(&window)), ("proofs", at(&window_proofs)), ("kit", at(&both)), ("proofs", at(&both_proofs)), ("mirror", at(&mirror))];
-    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (each.clone(), 0), "one item a path");
-    assert_eq!(kinds(&app::exports::clean(&b.machine).expect("cleaned")), (each, 0), "removed once, nothing said as left");
+    assert_eq!(kinds(&app::exports::plan(&machine).expect("a plan")), (each.clone(), 0), "one item a path");
+    assert_eq!(kinds(&app::exports::clean(&machine).expect("cleaned")), (each, 0), "removed once, nothing said as left");
     assert!(!window.exists() && !both.exists() && !mirror.exists(), "gone");
-    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (vec![], 0), "and on neither list");
+    assert_eq!(kinds(&app::exports::plan(&machine).expect("a plan")), (vec![], 0), "and on neither list");
 }

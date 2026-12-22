@@ -1341,6 +1341,20 @@ mod tests {
         assert_eq!(heads.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
+    fn holds_the_doors(file: &str) -> bool {
+        file.rsplit(['/', '\\']).take(3).eq(["action.rs", "src", "zikaron-anchor"])
+    }
+
+    #[test]
+    fn the_file_of_the_two_doors_is_known_by_its_parts_whichever_way_a_system_writes_a_path() {
+        for its in ["/w/crates/zikaron-anchor/../zikaron-anchor/src/action.rs", r"D:\w\crates\zikaron-anchor\..\zikaron-anchor\src\action.rs", r"\\?\D:\w\crates\zikaron-anchor/src\action.rs"] {
+            assert!(holds_the_doors(its), "{its}; victim: a build on Windows, where the two doors are told as waits outside them");
+        }
+        for other in ["/w/crates/zikaron-send/src/action.rs", r"D:\w\crates\zikaron-anchor\src\scan\action.rs", r"D:\w\crates\not-zikaron-anchor\src\action.rs", "/w/crates/zikaron-anchor/src/transaction.rs", "action.rs"] {
+            assert!(!holds_the_doors(other), "{other}; victim: a wait in another file that passes as a door");
+        }
+    }
+
     #[test]
     fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors() {
         const DOORS: [&str; 2] = ["after_a_beat", "step_aside"];
@@ -1410,8 +1424,8 @@ mod tests {
             found.extend(here.into_iter().map(|(n, k)| (f.display().to_string(), n, k)));
         }
         assert!(tests.iter().any(|t| t.ends_with("scan/vouch_tests.rs")), "the test files are told apart: {tests:?}");
-        let at_doors: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| f.ends_with("zikaron-anchor/src/action.rs") && DOORS.contains(&n.as_str())).collect();
-        let elsewhere: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| !(f.ends_with("zikaron-anchor/src/action.rs") && DOORS.contains(&n.as_str()))).collect();
+        let at_doors: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| holds_the_doors(f) && DOORS.contains(&n.as_str())).collect();
+        let elsewhere: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| !(holds_the_doors(f) && DOORS.contains(&n.as_str()))).collect();
         assert!(elsewhere.is_empty(), "a wait outside the two doors; wait for the world through `after_a_beat`, make way through `step_aside`; victim: a wait that keeps a moving answer it should ask again, or drops one it should keep: {elsewhere:?}");
         assert_eq!(at_doors.iter().map(|(_, n, k)| (n.as_str(), *k)).collect::<std::collections::BTreeSet<_>>(), DOORS.iter().map(|d| (*d, 1)).collect(), "each door sleeps in one place");
     }
