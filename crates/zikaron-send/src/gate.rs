@@ -112,6 +112,7 @@ pub struct Reading {
     pub senders: Vec<String>,
     pub anchored: Vec<String>,
     pub on_chain: Vec<(u64, String)>,
+    pub earliest: Vec<(String, (u64, String))>,
     pub verified: Vec<String>,
     pub missing: Vec<String>,
     pub unread: Vec<Why>,
@@ -182,10 +183,12 @@ pub fn read<H: Held>(ask: &Ask, end: &H) -> Result<Reading, H::Fail> {
     anchored.dedup();
     let mut owners: Vec<&str> = ask.own.as_deref().into_iter().collect();
     owners.extend(moved_to.as_deref());
-    let missing = missing_of(&pile, &fragment, &owners, &anchored, &verified);
+    let book = zikaron_glue::book::read(&pile, &fragment).ok();
+    let missing = missing_in(book.as_ref(), &pile, &owners, &anchored, &verified);
+    let earliest = book.map(|b| zikaron_glue::book::earliest_anchors(&b.rows("anchored"))).unwrap_or_default();
     let unanchored: Vec<String> = verified.iter().filter(|h| anchored.binary_search(h).is_err()).cloned().collect();
     let on_unread = on_unread_of(&unanchored, &unread_chains, &end.placed());
-    Ok(Reading { senders, anchored, on_chain, verified, missing, unread, unread_codes, on_unread })
+    Ok(Reading { senders, anchored, on_chain, earliest, verified, missing, unread, unread_codes, on_unread })
 }
 
 pub fn on_unread_of(unanchored: &[String], unread: &[u64], placed: &[Placed]) -> Vec<String> {
@@ -255,7 +258,11 @@ fn read_lane(lane: &Lane, senders: &[String], facts: &dyn Facts) -> Result<zikar
 }
 
 pub fn missing_of(pile: &[Vec<u8>], fragment: &zikaron::json::Value, owners: &[&str], anchored: &[String], verified: &[String]) -> Vec<String> {
-    let Ok(read) = zikaron_glue::book::read(pile, fragment) else {
+    missing_in(zikaron_glue::book::read(pile, fragment).ok().as_ref(), pile, owners, anchored, verified)
+}
+
+fn missing_in(read: Option<&zikaron_glue::book::Ledger>, pile: &[Vec<u8>], owners: &[&str], anchored: &[String], verified: &[String]) -> Vec<String> {
+    let Some(read) = read else {
         return anchored.iter().filter(|h| verified.binary_search(h).is_err()).cloned().collect();
     };
     let hash = |r: &zikaron::json::Value, k: &str| r.member(k).and_then(zikaron::json::Value::as_str).map(bare);
@@ -287,6 +294,10 @@ impl Pass {
 
     pub fn root(&self) -> &std::path::Path {
         &self.root
+    }
+
+    pub fn anchors(&self) -> Vec<zikaron_glue::pack::Anchor> {
+        self.reading.earliest.iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id: entry_id.clone(), chain_id: *chain_id, tx: tx.clone() }).collect()
     }
 }
 

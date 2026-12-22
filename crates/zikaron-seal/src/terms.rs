@@ -152,7 +152,7 @@ pub fn package_parts<E>(
     code: String,
     mut terms_of: impl FnMut(&str) -> Result<Option<(String, Vec<u8>)>, E>,
     ground: &crate::ground::Ground,
-    last: Option<&crate::lastaudit::Anchored>,
+    anchors: Vec<zikaron_glue::pack::Anchor>,
 ) -> Result<zikaron_glue::grantfile::Parts, E> {
     let mut terms = Vec::new();
     for h in chain {
@@ -171,7 +171,7 @@ pub fn package_parts<E>(
             (Some(chain_id), Some(r)) => Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block(), registry: zikaron::hexfmt::encode(&r) }),
             _ => None,
         },
-        anchors: last.map(|a| a.rows.iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id: entry_id.clone(), chain_id: *chain_id, tx: tx.clone() }).collect()).unwrap_or_default(),
+        anchors,
         upstream: upstream.to_vec(),
         ..Default::default()
     })

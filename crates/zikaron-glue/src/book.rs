@@ -421,6 +421,22 @@ impl Ledger {
     }
 }
 
+pub fn earliest_anchors(anchored: &[Value]) -> Vec<(String, (u64, String))> {
+    let int = |v: &Value, k: &str| match v.member(k) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let text = |v: &Value, k: &str| v.member(k).and_then(Value::as_str).map(str::to_string);
+    anchored
+        .iter()
+        .filter_map(|r| {
+            let id = text(r, "entry_id")?;
+            let first = r.member("anchors").and_then(Value::as_arr)?.iter().min_by_key(|a| (int(a, "blockTimestamp").unwrap_or(u64::MAX), int(a, "blockNumber").unwrap_or(u64::MAX)))?;
+            Some((id, (int(first, "chainId").unwrap_or(0), text(first, "tx").unwrap_or_default())))
+        })
+        .collect()
+}
+
 pub fn anchored_on(report: &Value, chain: u64) -> BTreeSet<String> {
     let on = |row: &Value| matches!(row.member("anchors"), Some(Value::Arr(rs)) if rs.iter().any(|r| matches!(r.member("chainId"), Some(Value::Int(c)) if chain == 0 || *c == chain)));
     let mut out = BTreeSet::new();
@@ -1143,6 +1159,13 @@ pub fn genesis_body(statement_md: &str, continues: Option<(&str, &str)>) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_entry_is_named_with_its_earliest_anchor() {
+        let rows = zikaron::json::parse(br#"[{"anchors":[{"blockNumber":9,"blockTimestamp":200,"chainId":10,"tx":"0xbb"},{"blockNumber":7,"blockTimestamp":100,"chainId":1,"tx":"0xaa"}],"entry_id":"0x01"},{"anchors":[],"entry_id":"0x02"},{"anchors":[{"blockNumber":8,"blockTimestamp":100,"chainId":1,"tx":"0xdd"},{"blockNumber":7,"blockTimestamp":100,"chainId":1,"tx":"0xcc"}],"entry_id":"0x03"}]"#).expect("json");
+        let got = super::earliest_anchors(rows.as_arr().expect("rows"));
+        assert_eq!(got, vec![("0x01".to_string(), (1, "0xaa".to_string())), ("0x03".to_string(), (1, "0xcc".to_string()))], "the first in time, then in block; an entry with none is not named");
+    }
 
     #[test]
     fn the_office_moves_once_per_position_and_a_migration_closes_it() {

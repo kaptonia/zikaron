@@ -272,22 +272,10 @@ fn one_line(s: &str, cap: usize) -> String {
 }
 
 pub fn anchored_of(report: &Value) -> Vec<(String, (u64, String))> {
-    use zikaron::v2::tokens::Key;
-    let mut out = Vec::new();
-    let Some(Value::Arr(rows)) = member(report, Key::Anchored.as_str()) else {
-        return out;
-    };
-    for r in rows {
-        let Some(id) = text(r, Key::EntryId.as_str()) else { continue };
-        let Some(Value::Arr(anchors)) = member(r, Key::Anchors.as_str()) else {
-            continue;
-        };
-        let Some(first) = anchors.iter().min_by_key(|a| (int(a, Key::BlockTimestamp.as_str()).unwrap_or(u64::MAX), int(a, Key::BlockNumber.as_str()).unwrap_or(u64::MAX))) else { continue };
-        let chain = int(first, Key::ChainId.as_str()).unwrap_or(0);
-        let tx = text(first, Key::Tx.as_str()).unwrap_or("").to_string();
-        out.push((id.to_string(), (chain, tx)));
+    match member(report, zikaron::v2::tokens::Key::Anchored.as_str()) {
+        Some(Value::Arr(rows)) => zikaron_glue::book::earliest_anchors(rows),
+        _ => Vec::new(),
     }
-    out
 }
 
 pub fn anchors_of(report: &Value, id: &str) -> Vec<(u64, String)> {

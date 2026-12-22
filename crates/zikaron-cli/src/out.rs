@@ -336,6 +336,7 @@ pub enum Said {
     HandoffAhead,
     HandoffNotOneLine,
     RecordsNotAll,
+    NoRecords,
     WorkNotMatched,
     EntriesNotAll,
     EntriesNeedLedger,
@@ -408,7 +409,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 139] = [
+    pub const ALL: [Said; 140] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -479,6 +480,7 @@ impl Said {
         Said::HandoffAhead,
         Said::HandoffNotOneLine,
         Said::RecordsNotAll,
+        Said::NoRecords,
         Said::WorkNotMatched,
         Said::EntriesNotAll,
         Said::EntriesNeedLedger,
@@ -634,6 +636,7 @@ impl Said {
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
             Said::OnChain => ("链上已有该条目(已在其他设备上链),未重复发送", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
             Said::RecordsNotAll => ("并非每条记录都成立:请查看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::NoRecords => ("包里没有存证条目,没有可核验的内容。核验授权文件请用 check-grant。", "The package holds no record of a work, so there is nothing to verify. To verify a grant file, use check-grant."),
             Said::WorkNotMatched => ("给出的原件在记录包中没有对应的记录:请查看 fileFound、workFound 与 mismatches", "The original given has no matching record in the package: see fileFound, workFound and mismatches"),
             Said::EntriesNotAll => ("部分条目核验未通过或尚未确认上链,请查看 rejected 与各条的 anchored", "Some entries failed verification or are not confirmed on chain; see rejected and each entry's anchored"),
             Said::EntriesNeedLedger => ("所给记录文件中没有创建账本的条目,无法单独判定是否已上链。请提供整个账本文件夹或记录包。", "The record files given hold no ledger-creation entry, so whether they are on chain cannot be judged from them alone. Provide the whole ledger folder or the record kit."),

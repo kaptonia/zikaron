@@ -95,12 +95,12 @@ fn a_grant_package_carries_its_home_by_one_assembly() {
     let first = grant(2, &h, &work, (100, 200));
     let pile = vec![g.clone(), h, first.clone()];
     let ground = zikaron_seal::ground::Ground { list: vec![zikaron_seal::ground::Chain::new(7, zikaron_seal::ground::Standing::Write, [0x11; 20], 3)], publish: Some("https://example.org/p/".into()), ..Default::default() };
-    let last = zikaron_seal::lastaudit::Anchored { rows: vec![(id(&g), (7, h32(9)))], at: 1, whole: true };
+    let anchors = vec![zikaron_glue::pack::Anchor { entry_id: id(&g), chain_id: 7, tx: h32(9) }];
     let terms = |hid: &str| -> Result<Option<(String, Vec<u8>)>, ()> { Ok((hid == id(&first)).then(|| ("terms/t.txt".to_string(), b"t".to_vec()))) };
-    let p = zikaron_seal::terms::package_parts(&[first.clone()], &pile, &pile, &[], "code".into(), terms, &ground, Some(&last)).expect("parts");
+    let p = zikaron_seal::terms::package_parts(&[first.clone()], &pile, &pile, &[], "code".into(), terms, &ground, anchors).expect("parts");
     assert_eq!(p.publish.as_deref(), Some("https://example.org/p/"), "the publish address");
     assert_eq!(p.terms.len(), 1, "the kept terms");
-    assert_eq!(p.anchors.len(), 1, "the last self-audit's anchors");
+    assert_eq!(p.anchors.len(), 1, "the anchors handed in");
     assert_eq!(p.anchored_on.as_ref().map(|a| (a.chain_id, a.from_block)), Some((7, 3)), "where it anchors");
 }
 

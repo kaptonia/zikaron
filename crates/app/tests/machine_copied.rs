@@ -526,3 +526,129 @@ fn a_home_copied_to_another_machine_and_taken_over_writes_only_once_checked_agai
     drop(chain);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+fn anchors_in(package: &Path) -> (Vec<String>, Vec<(String, String)>) {
+    let opened;
+    let dir = if package.is_dir() {
+        package
+    } else {
+        opened = zikaron_glue::read::unpack(package).expect("the package opens");
+        opened.dir.as_path()
+    };
+    let m = zikaron::json::parse(&std::fs::read(dir.join(zikaron_glue::names::MANIFEST)).expect("a manifest")).expect("json");
+    let list = |k: &str| m.member(k).and_then(zikaron::json::Value::as_arr).cloned().unwrap_or_default();
+    let text = |v: &zikaron::json::Value, k: &str| v.member(k).and_then(zikaron::json::Value::as_str).unwrap_or_default().to_string();
+    let mut entries: Vec<String> = list("entries").iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+    let mut anchors: Vec<(String, String)> = list("anchors").iter().map(|a| (text(a, "entry_id"), text(a, "tx"))).collect();
+    entries.sort();
+    anchors.sort();
+    (entries, anchors)
+}
+
+fn by_the_command_line(root: &Path, key: &str, args: &[&str]) -> zikaron::json::Value {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_zikaron"))
+        .args(args)
+        .env(zikaron_os::HOME_VAR, root)
+        .env(zikaron_seal::credential::PASS_ENV, key)
+        .env("LANG", "en_US.UTF-8")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the command line runs");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{args:?}: {} {text} {}", out.status, String::from_utf8_lossy(&out.stderr));
+    zikaron::json::parse(text.as_bytes()).unwrap_or_else(|_| panic!("{args:?}: {text}"))
+}
+
+fn grant_laid(shell: &app::shell::Shell, work: &str) -> String {
+    let home = shell.home.as_ref().expect("a home");
+    let secret = app::key::load(app::register::account_now().expect("the register").as_deref()).expect("the vault").expect("the seat's key");
+    let (seq, prev) = app::ledgerx::head(home).expect("the ledger reads").expect("a head");
+    let ledger = home.ledger().expect("the ledger");
+    let root = app::auditx::root_of(&ledger.pile().expect("the entries").items).expect("the root");
+    let body = app::grantx::grant_body(&app::grantx::Draft { grantee: format!("0x{}", "33".repeat(20)), work: work.to_string(), terms: format!("0x{}", "44".repeat(32)), ledger: root, ..Default::default() }).expect("a body");
+    let e = app::entryx::seal(&secret, zikaron_glue::book::Kind::Grant.as_str(), seq + 1, Some(&prev), body).expect("a grant");
+    let name = zikaron_store::EntryName::parse(e.id.trim_start_matches("0x")).expect("an entry's name");
+    ledger.append(&name, &e.bytes).expect("laid");
+    e.id
+}
+
+#[test]
+fn a_package_made_right_after_an_entry_is_anchored_names_its_anchor() {
+    const TEST: &str = "a_package_made_right_after_an_entry_is_anchored_names_its_anchor";
+    match std::env::var(ROLE).as_deref() {
+        Ok("lay") => {
+            let mut shell = opened(true);
+            lay(&mut shell);
+            on_chain(&mut shell);
+            return println!("SAID anchor={}", shell.anchor.map(|a| a.hex()).expect("a seated key"));
+        }
+        Ok(role) if role.starts_with("package ") => {
+            let to = PathBuf::from(role.trim_start_matches("package "));
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            assert_eq!(written(&mut shell, "a work"), "recorded", "{:?}", shell.faults);
+            let grant = grant_laid(&shell, &zikaron::hexfmt::encode(&zikaron_glue::recording::content_of(b"a work")));
+            assert!(!matches!(apply(&mut shell, Action::QueueEntry { id: grant.clone() }), Applied::Trouble(_)), "{:?}", shell.faults);
+            let _ = apply_settled(&mut shell, Action::SetCliAnchor { to: app::machine::CliAnchor::Send });
+            let _ = apply_settled(&mut shell, Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: PIN.into() });
+            let key = match apply_settled(&mut shell, Action::CliPassAdd { note: "tests".into(), pin: PIN.into() }) {
+                Applied::CliPassAdded { pass, .. } => pass.expose().to_string(),
+                other => panic!("a program key: {other:?}"),
+            };
+            let home = shell.home.as_ref().expect("a home").root().to_path_buf();
+            let machine = app::home::machine_dir().expect("the machine");
+            let user = to.join("user");
+            let pointer = app::home::pointer_dir(&user);
+            std::fs::create_dir_all(&pointer).expect("a folder");
+            std::fs::write(pointer.join(app::home::POINTER), app::home::machine_pointer_bytes(&machine)).expect("the pointer");
+            drop(shell);
+            let ledger = home.join("ledger").display().to_string();
+            let kit = to.join("by-hand");
+            let sent = by_the_command_line(&user, &key, &["anchor", "--ledger", &ledger]);
+            assert!(!home.join("settings").join(app::lastread::ANCHORED_FILE).exists(), "no self-audit has been made here");
+            by_the_command_line(&user, &key, &["kit-export", "--ledger", &ledger, "--out", &kit.display().to_string(), "--as", "folder", "--originals", "none", "--note", ""]);
+            let file = by_the_command_line(&user, &key, &["grant-package", "--ledger", &ledger, "--grant", &grant, "--out", &to.join("grants").display().to_string()]);
+            println!("SAID grant={}", file.member("path").and_then(zikaron::json::Value::as_str).unwrap_or_default());
+            let tx = sent.member("tx").and_then(zikaron::json::Value::as_str).unwrap_or_default().to_string();
+            return println!("SAID tx={tx}");
+        }
+        Ok(role) if role.starts_with("window ") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            return export(&mut shell, Path::new(role.trim_start_matches("window ")));
+        }
+        Ok(role) => panic!("{role}"),
+        Err(_) => {}
+    }
+    let Some(chain) = anvil() else {
+        eprintln!("anvil or forge is not on this machine: the local-chain check is not run");
+        return;
+    };
+    let work = scratch("fresh-anchor");
+    let registry = deploy_registry(&chain.1, &work);
+    let nodes = format!("{} {}", chain.1, chain.1.replace("127.0.0.1", "localhost"));
+    let run = |role: &str, machine: &Path| -> Vec<String> {
+        let me = std::env::current_exe().expect("this test binary");
+        let out = std::process::Command::new(me).args([TEST, "--exact", "--nocapture", "--test-threads=1"]).env(ROLE, role).env(MACHINE, machine).env(NODE, &nodes).env(REGISTRY, &registry).output().expect("the child runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success() && text.contains("1 passed"), "{role}: {}\n{text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        text.lines().filter_map(|l| l.split_once("SAID ").map(|(_, said)| said.to_string())).collect()
+    };
+    let machine = work.join("machine");
+    let key = run("lay", &machine).join("");
+    rpc(&chain.1, "anvil_setBalance", &format!("[\"{}\",\"0x8ac7230489e80000\"]", key.trim_start_matches("anchor=")));
+    let said = run(&format!("package {}", work.display()), &machine);
+    let one = |k: &str| said.iter().find_map(|l| l.strip_prefix(k).map(str::to_string)).unwrap_or_else(|| panic!("{k} {said:?}"));
+    let tx = one("tx=");
+    let (entries, anchors) = anchors_in(&work.join("by-hand"));
+    assert_eq!(entries.len(), 3, "the first entry, the work and the grant");
+    assert_eq!(anchors, entries.iter().map(|e| (e.clone(), tx.clone())).collect::<Vec<_>>(), "victim: one who publishes from the command line and whose readers' update check says this version is not on chain");
+    let (granted, at) = anchors_in(Path::new(&one("grant=")));
+    assert!(!granted.is_empty());
+    assert_eq!(at, granted.iter().map(|e| (e.clone(), tx.clone())).collect::<Vec<_>>(), "a grant file names its entries' anchors alike");
+    let said = run(&format!("window {}", work.join("by-window").display()), &machine).join(" ");
+    assert_eq!(said, "export=ok lacks=");
+    assert_eq!(anchors_in(&work.join("by-window")), (entries, anchors), "the window's package names the same anchors, with no self-audit made either");
+    drop(chain);
+    let _ = std::fs::remove_dir_all(&work);
+}

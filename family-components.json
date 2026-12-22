@@ -12421,6 +12421,10 @@
    "tests": [
     {
      "path": "crates/zikaron-glue/src/book.rs",
+     "name": "each_entry_is_named_with_its_earliest_anchor"
+    },
+    {
+     "path": "crates/zikaron-glue/src/book.rs",
      "name": "the_office_moves_once_per_position_and_a_migration_closes_it"
     },
     {

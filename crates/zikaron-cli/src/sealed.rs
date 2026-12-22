@@ -548,10 +548,6 @@ impl Reading {
         zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::FILE, &ix::bytes_of(&rows))
     }
 
-    pub fn last_anchored(&self) -> Result<Option<zikaron_seal::lastaudit::Anchored>, Trouble> {
-        last_anchored_at(&self.local, &self.names, &self.home, &self.number)
-    }
-
     pub fn kept_ledgers(&self) -> Result<Vec<Vec<Vec<u8>>>, Trouble> {
         kept_ledgers_at(&self.local, &self.names, &self.home, &self.number)
     }

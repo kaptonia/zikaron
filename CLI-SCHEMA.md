@@ -84,7 +84,7 @@ Each line: reason, exit, when.
 - `E_HOME_OTHER_MACHINE` 1: the home's writer mark names another machine.
 - `E_ADOPTED` 1: a plain folder this machine's desktop adopted; written through the desktop.
 - `E_NO_MACHINE` 1: this machine's data folder cannot be found (no `HOME` and no `ZIKARON_DATA`, or the pointer in the home does not read); `token` `NO_HOME`, `POINTER_SHAPE`, `POINTER_UNREAD`; a plain folder's write (`hand-over`, `take-over` included), a direct `anchor`, a revocation notice, `vault-init` and opening a vault need it. A home inside a machine folder, and a `--data` folder, is that machine folder whatever `HOME` says; with no credential there the answer is `E_CREDENTIAL_MISSING`.
-- `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded, or a `--work` or `--file` with no matching record).
+- `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded, or a `--work` or `--file` with no matching record; 3 also when the package holds no record of a work: `records` is empty).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
 - `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue first; a queue that cannot be written answers `E_UNREADABLE` (`token`) instead.

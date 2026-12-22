@@ -1642,8 +1642,9 @@ pub(crate) fn kit_export(a: &Args) -> Answer {
         (Some(SealTo::Address(_)), None) => None,
     };
     if let Some(r) = &home {
-        if let Err(answer) = crate::sealedsend::export_gate(r) {
-            return answer;
+        match crate::sealedsend::export_gate(r) {
+            Ok(pass) => bundle.anchors = pass.anchors(),
+            Err(answer) => return answer,
         }
     }
     let out_path = std::path::Path::new(&out_dir);
@@ -1956,9 +1957,6 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
     if let (Some(chain_id), Some(registry)) = (ground.chain_id(), ground.registry()) {
         b.anchored_on = Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block(), registry: hexfmt::encode(&registry) });
     }
-    if let Some(a) = r.last_anchored().map_err(|t| crate::sealed::refused(&t))? {
-        b.anchors = a.rows.into_iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id, chain_id, tx }).collect();
-    }
     Ok((taken, left_out))
 }
 
@@ -2236,7 +2234,9 @@ pub(crate) fn records_answer(kit_id: &str, entries: u64, rows: &[zikaron_glue::d
     if !unanswered.is_empty() {
         members.push((Key::Unanswered, Value::Arr(unanswered.iter().map(|x| s(x)).collect())));
     }
-    concluded(rows.iter().any(|r| r.original == Original::Mismatch), rows.iter().all(|r| r.original == Original::Match && matches!(r.chain, OnChain::Anchored { .. })), members, out::Said::RecordsNotAll)
+    let said = if rows.is_empty() { out::Said::NoRecords } else { out::Said::RecordsNotAll };
+    let holds = !rows.is_empty() && rows.iter().all(|r| r.original == Original::Match && matches!(r.chain, OnChain::Anchored { .. }));
+    concluded(rows.iter().any(|r| r.original == Original::Mismatch), holds, members, said)
 }
 
 pub(crate) fn with_taken(records: Answer, names: &[String], to: &str) -> Answer {

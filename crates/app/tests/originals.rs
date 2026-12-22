@@ -410,3 +410,22 @@ fn one_ledger_given_as_a_folder_or_inside_a_kit_reaches_one_conclusion() {
     assert_eq!(lc, kc, "guards one ledger reaching one conclusion on both roads; victim: one told a folder failed that passes as a kit: {lo}");
     assert_eq!(member(&lo, "reason"), member(&ko, "reason"), "{lo} {ko}");
 }
+
+#[test]
+fn a_package_that_holds_no_record_of_a_work_is_not_said_to_hold() {
+    let w = scratch("no-record");
+    let items = entries(&[hex(b"one work")]);
+    let laid = |name: &str, entries: &[Vec<u8>]| {
+        let out = w.0.join(name);
+        zikaron_glue::pack::export_as(&out, zikaron_glue::pack::Bundle { entries: entries.to_vec(), note: String::new(), ..Default::default() }, zikaron_glue::pack::Form::File).expect("exports");
+        out.display().to_string()
+    };
+    let (none, one) = (laid("none.zkit", &items[..1]), laid("one.zkit", &items));
+    let (code, out, err) = run(&w.0, &["kit-verify", "--kit", &none]);
+    assert_eq!((code, member(&out, "ok"), member(&out, "reason").as_str().map(str::to_string)), (3, Value::Bool(false), Some("E_RECORDS".to_string())), "victim: a script that reads exit 0 as every record checked: {out}");
+    assert_eq!((member(&out, "records"), member(&out, "entries")), (Value::Arr(Vec::new()), Value::Int(1)), "{out}");
+    assert!(err.starts_with("The package holds no record of a work"), "said as it is, not as a record that fails: {err}");
+    let (code, out, err) = run(&w.0, &["kit-verify", "--kit", &one]);
+    assert_eq!((code, rows(&out).len()), (3, 1), "{out}");
+    assert!(err.starts_with("Not every record holds"), "{err}");
+}

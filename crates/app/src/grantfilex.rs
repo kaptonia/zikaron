@@ -142,14 +142,13 @@ pub enum Pick<'a> {
     At(&'a Path),
 }
 
-pub fn export(_pass: &crate::exitgate::Pass, home: &Home, id: &str, folder: &Path, original: Pick<'_>, to: Option<&[u8; 33]>) -> Result<Exported, Fault> {
+pub fn export(pass: &crate::exitgate::Pass, home: &Home, id: &str, folder: &Path, original: Pick<'_>, to: Option<&[u8; 33]>) -> Result<Exported, Fault> {
     let pool = crate::badgex::pool(home)?;
     let chain = crate::badgex::chain_for(&pool, id)?;
     let mine: Vec<Vec<u8>> = home.ledger()?.pile()?.items;
     let ledger: Vec<Vec<u8>> = chain.iter().any(|h| mine.contains(h)).then(|| mine.clone()).unwrap_or_default();
     let work = chain.last().and_then(|h| zikaron_glue::book::check(h).ok()).and_then(|e| e.body.member("work").and_then(|v| v.as_str()).map(str::to_string)).unwrap_or_default();
     let settings = crate::settings::Settings::read(home)?;
-    let last = crate::lastread::load_anchored(home)?.map(|a| zikaron_seal::lastaudit::Anchored { rows: a.rows, at: a.at, whole: a.whole });
     let upstream: Vec<Vec<Vec<u8>>> = kept(home)?.into_iter().map(|(_, o)| o.ledger).collect();
     let mut parts = zikaron_seal::terms::package_parts(
         &chain,
@@ -162,7 +161,7 @@ pub fn export(_pass: &crate::exitgate::Pass, home: &Home, id: &str, folder: &Pat
             None => Ok(None),
         },
         &settings.ground(),
-        last.as_ref(),
+        pass.anchors(),
     )?;
     let terms = parts.terms.len();
     let (taken, left_out) = match original {

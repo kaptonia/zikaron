@@ -374,10 +374,8 @@ pub fn anchored_on(home: &Home) -> Result<Option<crate::kitsindex::AnchoredOn>, 
     })
 }
 
-pub fn kit_anchors(home: &Home) -> Result<Vec<zikaron_glue::pack::Anchor>, Fault> {
-    Ok(crate::lastread::load_anchored(home)?
-        .map(|a| a.rows.into_iter().map(|(entry_id, (chain_id, tx))| zikaron_glue::pack::Anchor { entry_id, chain_id, tx }).collect())
-        .unwrap_or_default())
+pub fn kit_anchors(pass: &crate::exitgate::Pass) -> Vec<zikaron_glue::pack::Anchor> {
+    pass.anchors()
 }
 
 pub struct Made {
@@ -393,7 +391,7 @@ pub struct Made {
 }
 
 pub fn export(
-    _pass: &crate::exitgate::Pass,
+    pass: &crate::exitgate::Pass,
     home: &Home,
     pick: &Pick,
     attachments: &[String],
@@ -401,12 +399,12 @@ pub fn export(
     out: &Path,
     form: zikaron_glue::pack::Form,
 ) -> Result<Made, Fault> {
-    export_to(_pass, home, pick, attachments, note, out, form, None, false)
+    export_to(pass, home, pick, attachments, note, out, form, None, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn export_to(
-    _pass: &crate::exitgate::Pass,
+    pass: &crate::exitgate::Pass,
     home: &Home,
     pick: &Pick,
     attachments: &[String],
@@ -434,7 +432,7 @@ pub fn export_to(
         note: note.to_string(),
         root: crate::auditx::root_of(&pile).ok(),
         anchored_on: anchored_on(home)?,
-        anchors: kit_anchors(home)?,
+        anchors: kit_anchors(pass),
         ..Default::default()
     };
     let read = attachments.iter().map(|one| one.trim()).filter(|t| !t.is_empty()).map(|t| read_original(Path::new(t), &originals)).collect::<Result<Vec<_>, _>>()?;

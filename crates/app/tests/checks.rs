@@ -3662,11 +3662,11 @@ fn every_exit_effect_takes_the_gates_pass() {
     let batch = code_only(&read_crate_file("zikaron-send", "batch.rs").expect("读不出发送器 batch.rs"));
     assert!(batch.contains("pub fn cast(_pass: &gate::Pass,"), "batch.rs:出口那一处效果不收闸的令牌");
     let effects: [(&str, &str); 5] = [
-        ("kitx.rs", "pub fn export(\n    _pass: &crate::exitgate::Pass,"),
-        ("kitx.rs", "pub fn export_to(\n    _pass: &crate::exitgate::Pass,"),
+        ("kitx.rs", "pub fn export(\n    pass: &crate::exitgate::Pass,"),
+        ("kitx.rs", "pub fn export_to(\n    pass: &crate::exitgate::Pass,"),
         ("badgex.rs", "pub fn export(_pass: &crate::exitgate::Pass,"),
         ("mirror.rs", "pub fn export(_pass: &crate::exitgate::Pass,"),
-        ("grantfilex.rs", "pub fn export(_pass: &crate::exitgate::Pass,"),
+        ("grantfilex.rs", "pub fn export(pass: &crate::exitgate::Pass,"),
     ];
     for (file, sig) in effects {
         let code = code_only(&read_src_file(file).unwrap_or_else(|_| panic!("读不出 {file}")));

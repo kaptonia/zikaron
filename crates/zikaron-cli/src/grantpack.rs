@@ -84,22 +84,18 @@ fn export(a: &Args) -> Answer {
     if with_original && home.is_none() {
         left_out = zikaron_glue::grantfile::left_out(&work, false, Vec::new());
     }
-    let parts = match &home {
+    let mut parts = match &home {
         None => zikaron_glue::grantfile::Parts { root: zikaron_glue::grantfile::first_root(&chain, &items), code, hops: chain.clone(), ledger: items.clone(), ..Default::default() },
         Some(r) => {
             let ground = match r.ground() {
                 Ok(g) => g,
                 Err(t) => return crate::sealed::refused(&t),
             };
-            let last = match r.last_anchored() {
-                Ok(l) => l,
-                Err(t) => return crate::sealed::refused(&t),
-            };
             let upstream = match r.kept_ledgers() {
                 Ok(u) => u,
                 Err(t) => return crate::sealed::refused(&t),
             };
-            let mut parts = match zikaron_seal::terms::package_parts(&chain, &items, &items, &upstream, code, |id| r.terms_of(id), &ground, last.as_ref()) {
+            let mut parts = match zikaron_seal::terms::package_parts(&chain, &items, &items, &upstream, code, |id| r.terms_of(id), &ground, Vec::new()) {
                 Ok(p) => p,
                 Err(t) => return crate::sealed::refused(&t),
             };
@@ -116,12 +112,6 @@ fn export(a: &Args) -> Answer {
             parts
         }
     };
-    let (bytes, landed) = match zikaron_glue::grantfile::lay(parts) {
-        Ok(x) => x,
-        Err(zikaron_glue::grantfile::Unbuilt::Name(n)) => return verbs::kit_out_refused(&crate::kitout::Trouble::BadPath(n)),
-        Err(zikaron_glue::grantfile::Unbuilt::Kit(t)) => return verbs::kit_out_refused(&t),
-        Err(zikaron_glue::grantfile::Unbuilt::Package(token, subject)) => return verbs::grant_file_refused(zikaron_glue::grantfile::Refused::Package(token, subject)),
-    };
     let key = match (to, seek) {
         (Some(root), Some(seek)) => match verbs::key_by(seek, &root, home.as_ref(), a.one("proxy").is_some()) {
             Ok(k) => Some(k),
@@ -131,10 +121,17 @@ fn export(a: &Args) -> Answer {
     };
     if let Some(r) = &home {
         verbs::rest_keys_from(a);
-        if let Err(answer) = crate::sealedsend::export_gate(r) {
-            return answer;
+        match crate::sealedsend::export_gate(r) {
+            Ok(pass) => parts.anchors = pass.anchors(),
+            Err(answer) => return answer,
         }
     }
+    let (bytes, landed) = match zikaron_glue::grantfile::lay(parts) {
+        Ok(x) => x,
+        Err(zikaron_glue::grantfile::Unbuilt::Name(n)) => return verbs::kit_out_refused(&crate::kitout::Trouble::BadPath(n)),
+        Err(zikaron_glue::grantfile::Unbuilt::Kit(t)) => return verbs::kit_out_refused(&t),
+        Err(zikaron_glue::grantfile::Unbuilt::Package(token, subject)) => return verbs::grant_file_refused(zikaron_glue::grantfile::Refused::Package(token, subject)),
+    };
     let dir = std::path::PathBuf::from(&folder);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return verbs::kit_out_refused(&crate::kitout::Trouble::Io(folder.clone(), e.to_string()));
