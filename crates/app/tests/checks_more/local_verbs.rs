@@ -1689,7 +1689,7 @@ fn a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_
     let ledger = home.join("ledger").display().to_string();
     let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
     let out = std::fs::canonicalize(&root).expect("root").join("k.zkit");
-    let place = out.display().to_string();
+    let place = app::home::plain_path(out.clone()).display().to_string();
     let export = |note: &str| {
         let r = alone(&["kit-export", "--ledger", ledger.as_str(), "--out", place.as_str(), "--originals", "none", "--note", note], &user, &pass);
         assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);

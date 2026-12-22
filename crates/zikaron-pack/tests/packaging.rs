@@ -94,6 +94,20 @@ fn no_program_says_its_manifests_three_numbers_for_its_version() {
 }
 
 #[test]
+fn the_app_laid_out_alone_is_left_before_anything_signs_and_an_app_given_is_not_built() {
+    let text = read("packaging/macos/build.sh");
+    let code: String = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+    let at = |what: &str| code.find(what).unwrap_or_else(|| panic!("{what}"));
+    let last = at("  echo \"laid out, not signed: $DIST/Zikaron.app\"\n  exit 0\nfi\n");
+    assert!(at("if [ \"$APP_ONLY\" = yes ]; then\n  rm -rf") < last && last < at("codesign "), "--app-only ends before the first signature");
+    assert!(at("if [ -z \"$FROM\" ]; then") < at("cargo build --release --locked -p app") && at("cargo build --release --locked -p app") < at("\nelse\n") && at("\nelse\n") < at("ditto --noextattr --noqtn \"$FROM\" \"$APP\""), "--from-app builds none of the app");
+    assert!(at("[ \"$SAID\" = \"$VERSION\" ] || stop") < at("codesign "), "victim: one whose package of this version holds another version's app");
+    for of in ["\"$FROM", "\"$APP"] {
+        assert!(!code.lines().any(|l| l.trim_start().starts_with(of)) && !code.contains(&format!("$({of}")), "an app fetched from another machine is read, copied and signed, never run: {of}");
+    }
+}
+
+#[test]
 fn the_deb_is_summed_before_the_appimage_is_tried() {
     let text = read("packaging/linux/build.sh");
     let deb_sum = text.find("sha256sum \"$(basename \"$DEB\")\" >").expect("the .deb summed on its own");
@@ -240,8 +254,10 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     assert_eq!(said.matches("permissions:").count(), 1, "one say on what the token may do");
     assert!(said.contains("\npermissions:\n  contents: read\n\n"), "and it may read");
     assert!(!said.contains("secrets.") && !said.contains("github.token") && !said.contains("GITHUB_TOKEN"), "no secret and no token is handed to a step");
-    let pins = commit_pins(&w);
-    assert!(pins.len() >= 5);
+    let windows = read(".github/workflows/package-windows.yml");
+    let ours = "./.github/workflows/package-windows.yml";
+    let pins: Vec<(&str, &str)> = commit_pins(&w).into_iter().chain(commit_pins(&windows)).filter(|(action, _)| *action != ours).collect();
+    assert!(pins.len() >= 10);
     for (action, at) in pins {
         assert!(action.starts_with("actions/"), "{action}: GitHub's own actions only");
         assert!(at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()), "{action} is pinned by commit: {at}");
@@ -250,7 +266,7 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     let zig = said.lines().find_map(|l| l.trim().strip_prefix("ZIG_SHA256: ")).unwrap_or("");
     assert!(zig.len() == 64 && zig.bytes().all(|b| b.is_ascii_hexdigit()) && said.contains("sha256sum -c -"), "zig is checked against its digest: {zig}");
     let jobs = jobs(&w);
-    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "source"]);
+    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "macos", "windows", "source"]);
     for (name, body) in &jobs[1..] {
         assert!(body.contains("    needs: version\n"), "{name} waits for the version to be the one asked for");
     }
@@ -261,6 +277,7 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
         assert!(said.contains(&format!("run: {script}")) && root().join(script).is_file(), "{script} is run, and is in the tree");
     }
     assert!(!said.contains("packaging/linux/build.sh"), "built for glibc 2.31, not for the runner's own");
-    let windows = read(".github/workflows/package-windows.yml");
+    assert!(said.contains(&format!("  windows:\n    needs: version\n    uses: {ours}\n")), "the Windows package is made as it is by hand");
+    assert!(said.contains("run: packaging/macos/build.sh --app-only\n") && !said.contains("codesign") && !said.contains("security ") && !said.contains("--identity"), "the app leaves unsigned, and no certificate is asked for; victim: whoever holds the certificate the shipped apps are signed with");
     assert!(windows.contains("\non:\n  workflow_dispatch:\n  workflow_call:\n"), "the Windows workflow is started by hand or called by another");
 }

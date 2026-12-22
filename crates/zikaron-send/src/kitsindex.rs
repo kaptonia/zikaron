@@ -270,6 +270,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_package_is_listed_by_its_place_written_plainly_and_its_hand_link_found_there() {
+        let (a, b) = (format!("0x{}", "a1".repeat(32)), format!("0x{}", "b2".repeat(32)));
+        let kit = |id: &'static str| Kit { path: Path::new(r"\\?\C:\kits\a.zkit"), id, created: 1, root: "0x01".into(), facts: RowFacts { contents: Vec::new(), note_md: String::new(), anchored_on: None, one_time: None } };
+        let (a, b): (&'static str, &'static str) = (a.leak(), b.leak());
+        let mut rows = Vec::new();
+        let (first, _) = add(&mut rows, kit(a), &[], None, Path::new("/room"));
+        assert_eq!(first.path, r"C:\kits\a.zkit", "victim: one on Windows who names the package as the list or the folder shows it, and is told it is not there");
+        let hand = [HandLink { path: first.path.clone(), link: "https://x.example/1/".into(), id: Some(a.to_string()) }];
+        let (again, _) = add(&mut rows, kit(a), &hand, None, Path::new("/room"));
+        assert_eq!((again.link.as_deref(), rows.len()), (Some("https://x.example/1/"), 1));
+        let (other, left) = add(&mut rows, kit(b), &hand, None, Path::new("/room"));
+        assert_eq!((other.link, left.map(|l| l.len()), rows.len()), (None, Some(0), 1), "another package at that place takes none of its link");
+    }
+
+    #[test]
     fn a_hand_link_names_its_package_beside_the_path_and_one_changed_by_the_version_before_names_none() {
         let (a, b) = (format!("0x{}", "a1".repeat(32)), format!("0x{}", "b2".repeat(32)));
         let kept = vec![HandLink { path: "/k/one two.zkit".into(), link: "https://x.example/1/".into(), id: Some(a.clone()) }, HandLink { path: "/k/3.zkit".into(), link: "https://x.example/3/".into(), id: None }];

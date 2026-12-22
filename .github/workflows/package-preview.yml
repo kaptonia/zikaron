@@ -7,11 +7,15 @@
 #   version  the version the packaging tool says is the one the tag (or the hand-given version) names, else red
 #   linux    the .deb and the AppImage (glibc 2.31) and the two server archives, cross-built with zig as on any
 #            other machine; then unpacked, scanned, installed and started (packaging/linux/check-packages.sh)
+#   macos    the app for Apple silicon, built and laid out but not signed, in one tar, which keeps its programs
+#            executable. No certificate comes here: whoever publishes compares the tar with the sum in this job's
+#            log and signs and packages it on their own machine (packaging/macos/build.sh --from-app)
+#   windows  the package folder and the installer, installed and removed: package-windows.yml as it stands
 #   source   the source archive of the commit, and that what it unpacks to is that commit's files
 #
 # Every action is GitHub's own, pinned by commit; zig is pinned by its SHA-256, cargo-zigbuild by its version and
 # lock file, the AppImage runtime by its SHA-256 in the packaging crate. The dates in the packages are the commit's.
-# Another product takes this file as it is and changes the three names under `env`.
+# Another product takes this file as it is and changes the three names under `env` and the app's name in `macos`.
 name: package-preview
 
 on:
@@ -105,6 +109,40 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS-*.txt
           if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.epoch }}
+      VERSION: ${{ needs.version.outputs.version }}
+      APP: Zikaron.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: the app, not signed
+        run: packaging/macos/build.sh --app-only
+      # The owner, the group and this machine's attributes stay out of the tar.
+      - name: one tar, and the sums to compare with
+        run: |
+          cd dist
+          tar="$ARTIFACT-$VERSION-macos-$(uname -m)-app.tar"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname '' --gname '' -cf "$tar" "$APP"
+          mkdir "$RUNNER_TEMP/upload"
+          shasum -a 256 "$tar" | tee "$RUNNER_TEMP/upload/SHA256SUMS-macos-app.txt"
+          shasum -a 256 "$APP"/Contents/MacOS/*
+          mv "$tar" "$RUNNER_TEMP/upload/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-macos
+          path: ${{ runner.temp }}/upload/
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/package-windows.yml
 
   source:
     needs: version

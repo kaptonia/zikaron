@@ -3,10 +3,10 @@
 # third-party notices for that target, and the installer (.msi) made from that same folder with WiX 5. A second
 # step installs, upgrades, refuses a downgrade of and removes the installer on this machine, for the whole
 # machine and for one user, and writes what it found; the higher and lower installers it makes for that are
-# removed when it ends. The package is uploaded whenever it was made, and the readings whatever the check
-# found. Both steps call cargo, which runs the workspace's own packaging crate (`zikaron-pack windows`,
+# removed when it ends. The package is uploaded whenever it was made, with the sum of each of its files, and the
+# readings whatever the check found. Both steps call cargo, which runs the workspace's own packaging crate (`zikaron-pack windows`,
 # `zikaron-pack windows-check`); no script outside Rust is written for it. Started by hand, or called by another
-# workflow of this repository.
+# workflow of this repository. Every action is GitHub's own, pinned by commit.
 name: package-windows
 
 on:
@@ -17,7 +17,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: installer tools
         run: |
           dotnet tool install --global wix --version 5.0.2
@@ -27,13 +27,20 @@ jobs:
         run: cargo run --release --locked -p zikaron-pack -- windows --out dist
       - name: install check
         run: cargo run --release --locked -p zikaron-pack -- windows-check --dist dist --out check
-      - uses: actions/upload-artifact@v7
+      - name: sums
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: bash
+        run: |
+          cd dist
+          find . -type f ! -name 'SHA256SUMS-*' -print0 | sort -z | xargs -0 sha256sum | tee "$RUNNER_TEMP/sums"
+          mv "$RUNNER_TEMP/sums" SHA256SUMS-windows-x86_64.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: zikaron-windows-x86_64
           path: dist/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: zikaron-windows-install-check
