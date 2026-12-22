@@ -16,7 +16,7 @@ differ, the answer holds.
 7. Time: deadlines and windows are judged by `--now` or the chain's time; a grant check given `--endpoint` and no `--now` takes the latest block's time on the chain it reads; neither, and a window's check is `UNKNOWN`.
 8. A run that could not keep part of what its chain reads settled adds `unkept`.
 9. A grant check with a check `UNKNOWN` for a missing piece adds `gaps`.
-10. Lines for people go to stderr, in Chinese when the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` is `zh…`, English otherwise; they are not part of the contract.
+10. Lines for people go to stderr, in Chinese when the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` is `zh…`, English otherwise; they are not part of the contract. A refusal says what happened, then, on a line of its own, what to do; a desktop that gives no such line is answered with the first alone.
 11. A secret is never echoed: a misuse subject names a typed value by its place and length (`#3 (12 bytes)`), a flag by `--name`.
 12. Secrets come from files (`--key-file`, `--passcode-file`, `--mnemonic-file`, `--keystore-passphrase-file`, `--backup-password-file`, `--rest-key-file`, `--rest-keys`); `--key` also takes a private key typed on the command line, which other users of the machine can see in its process list; the program key comes from `ZIKARON_CLI_PASS`. A file written with a secret (`--mnemonic-out`) is owner-only.
 13. A local verb (section 5, second list) is done by the desktop's own action, through the running desktop (`--home`) or by the credential or the passcode file (`--data`), and answered when that action lands.
@@ -45,6 +45,11 @@ Each line: reason, exit, when.
 - `E_KEY` 2: a private key not a scalar in [1, n−1]; 1 when a key gives no address.
 - `E_RANDOM` 4: no randomness.
 - `E_LEDGER` 1: the store refused (`detail`, `names?`, `count?`).
+- `E_OCCUPIED` 1: a file or package to be written finds something already at its place; nothing overwritten (`path`).
+- `E_IO` 1: a file or package could not be written (`path`, `detail`).
+- `E_BAD_PATH` 1: a file name cannot be used inside the package (`path`).
+- `E_DUPLICATE_PATH` 1: two files inside the package have the same name (`path`).
+- `E_NOT_IN_LIST` 1: the item named is not in the list (`log-index-remove`, `rest-remove`, `kit-drop`, `kit-export --leave-out`; `detail` the item).
 - `E_ENTRY` 1: the core refused the entry (`token`; `E_BODY_FIELD` adds a stderr line naming the flags).
 - `E_TIP_ABSENT` 1: the lineage has no entries.
 - `E_ENTRY_ABSENT` 1: a named entry is not in the ledger.
@@ -79,7 +84,7 @@ Each line: reason, exit, when.
 - `E_HOME_OTHER_MACHINE` 1: the home's writer mark names another machine.
 - `E_ADOPTED` 1: a plain folder this machine's desktop adopted; written through the desktop.
 - `E_NO_MACHINE` 1: this machine's data folder cannot be found (no `HOME` and no `ZIKARON_DATA`, or the pointer in the home does not read); `token` `NO_HOME`, `POINTER_SHAPE`, `POINTER_UNREAD`; a plain folder's write (`hand-over`, `take-over` included), a direct `anchor`, a revocation notice, `vault-init` and opening a vault need it. A home inside a machine folder, and a `--data` folder, is that machine folder whatever `HOME` says; with no credential there the answer is `E_CREDENTIAL_MISSING`.
-- `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded).
+- `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded, or a `--work` or `--file` with no matching record).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
 - `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue first; a queue that cannot be written answers `E_UNREADABLE` (`token`) instead.
@@ -155,7 +160,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `vault-status`: the vault's state, unopened; with `--data` only; `locked`, `wrongCount`, `identities?`.
 - `vault-backup`: a machine backup; needs `--backup-password-file`, `--dir`; with `--data` only; `path`, `summary`.
 - `vault-reset`: delete a vault with no identity, and its credential; with `--data` only; no keys.
-- `network-choose`: the network of a home with no ledger; needs `--name` (a deployment name or `custom`); `network`, `filled`.
+- `network-choose`: the network of a home with no ledger, or with a ledger but no writing chain yet; needs `--name` (a deployment name or `custom`); `mainnet` lays Ethereum mainnet writing with OP Mainnet and Base watched, a test row Sepolia writing with OP Sepolia and Base Sepolia watched; `network`, `filled`.
 - `home-measure`: this home's size; `bytes`, `entries`, `records`.
 - `home-cap`: size cap; needs `--bytes`; `bytes`.
 - `take-writer`: make this machine the home's writer; `path`, `mode`.
@@ -171,9 +176,9 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `reconcile`: reconcile the ledger with the chain; `state`, `entries`.
 - `tail-check`: each role's home against the chain's tail; `homes` (each `role`, `path`, `state` `pass` or `newerElsewhere`, `anchors`, `missing`; or `reason`, `detail`).
 - `self-check`: a self-check; `faces`, `missing`, `sink`, `traceLines`, `marks`.
-- `chain-list`: the home's chains; `chains` (each `chain`, `name`, `standing` `write`, `earlier` or `watch`, `registry`, `nodes`, `logIndexes` as `scheme://host:port`, `logIndexesIdle` those not used now: preset ones on a chain whose nodes hold no preset node).
+- `chain-list`: the home's chains; `chains` (each `chain`, `name`, `standing` `write`, `earlier` or `watch`, `registry`, `nodes`, `logIndexes` as `scheme://host:port`, `logIndexesIdle` those not used now: preset ones on a chain whose nodes are all on this machine or a private network).
 - `chain-test`: check a chain's three contracts, nothing saved; needs `--preset` or `--chain` (with `--name`, `--from-block`, `--endpoint`, `--rest`, `--registry`, `--revocations`, `--book-address`); `chain`, `contracts` (each `contract`, `verdict`, `served?`).
-- `chain-add`: add a chain to watch once its three contracts pass; as `chain-test`, plus `name`.
+- `chain-add`: add a chain to watch once its three contracts pass; as `chain-test`, plus `name` and `logIndexes` (the log index nodes the chain was given, as `scheme://host:port`; empty when none).
 - `chain-remove`: remove a watched chain; needs `--chain`; `chain`.
 - `chain-move`: make an added chain the writing chain; needs `--chain`; `chain`, `queued`.
 - `chain-bridge`: deposit ETH from Ethereum Mainnet (Sepolia in test mode) to an L2 by its official bridge; needs `--amount` (`all`, or ETH with at most 18 decimals); `--to-chain`; `--estimate on` prices only: `amount`, `bridge`, `expectSecs`, `feeCap`, `fromChain`, `held`, `toChain`; sent: `id`, `tx`, `fromChain`, `toChain`, `amount` (wei); a route with a deposit not yet arrived `E_BRIDGE_IN_FLIGHT`.
@@ -189,7 +194,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `publish-check`: the published address against a local kit (`--kit`); `url`, `total`, `missing`, `differ`.
 - `kit-copies`: this home's kit copies; `kits` (each `path`, `id`, `created`, `link`, `sealed`).
 - `kit-link`: a kit copy's link; needs `--copy`, `--url`; `path`, `link`.
-- `kit-drop`: drop a kit copy; needs `--copy`; `path`, `id`, `removed`.
+- `kit-drop`: drop a kit copy, with the proofs folder beside it when it holds anchor proofs alone; needs `--copy`; `path`, `id`, `removed`, `kept?` (a proofs folder left: `kind`, `path`, `why`).
 - `repo-add`: register a git repository; needs `--dir`; `path`.
 - `repo-check`: commits since the last record; `path`, `head`, `grew`.
 - `recheck`: clear this machine's checked facts and send logs; `cleared`.
@@ -243,8 +248,8 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `records`: per record of a package, or a count of records.
 - `content`, `original`, `anchored`, `firstAt`, `deleted`: a record's content, original match, anchoring (`anchored`, `notAnchored`, `unread`, `needsLedger` when a reading was given and the files hold no ledger-creation entry), first anchor time, deleting entry.
 - `originals`, `leftOut`, `companion`: originals taken into a package, places not taken, the package for 0.1.x written beside it.
-- `workFound`, `mismatches`: whether the work given was found, and what did not match.
-- `fileFound`, `fileDigest`, `fileEntryId`: `kit-verify --file`: whether the file given matches a record, its fingerprint computed as when signed, the matching record; `mismatches` holds `file absent` when it does not.
+- `workFound`, `mismatches`: whether the work given was found, and what did not match; a work not found is exit 1, `E_RECORDS`.
+- `fileFound`, `fileDigest`, `fileEntryId`: `kit-verify --file`: whether the file given matches a record, its fingerprint computed as when signed, the matching record; `mismatches` holds `file absent` when it does not, and the answer is exit 1, `E_RECORDS`.
 - `handoff`: a handoff's id.
 - `taken`: originals taken out.
 - `closing`, `continuing`: `migrate`'s closing succession and continuing genesis.
@@ -291,13 +296,13 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--estimate`: `migrate` on a home, `on` estimates the fee only.
 - `--subject`: the entry named (`annotate`, `retract`, `face-release`).
 - `--endpoint`: `<chain id>=<url>`, repeatable.
-- `--log-index`: `<chain id>=<url>`, repeatable; `scan`, `check-grant`, `chain-check` and `anchor` ask it for logs (with its head and chain id) and the rest from `--endpoint`; when it fails they read as without it.
+- `--log-index`: `<chain id>=<url>`, repeatable; taken by every verb that reads the chain through the `--endpoint` nodes it is given. The logs are asked of it alone (with its head and chain id); each of its logs counts on a node only once that node's receipt for its transaction holds it, and a node whose receipt does not reads the range itself, as without it. The blocks past its head, and the facts, come from `--endpoint`; when it fails they read as without it.
 - `--form`: `registry`.
 - `--registry`: hex20 registry address.
 - `--hash`: hex32, repeatable.
 - `--calldata`: hex bytes, instead of `--hash`.
 - `--wait-secs`: seconds to wait for inclusion (default 90).
-- `--proxy`: `system` (default), `none`, or `scheme://[user[:password]@]host:port` (`http`, `https`, `socks5`, `socks5h`, `socks4`).
+- `--proxy`: `system` (default), `none`, or `scheme://[user[:password]@]host:port` (`http`, `https`, `socks5`, `socks5h`, `socks4`). Without it, a verb reading through a home's own nodes uses this machine's proxy setting.
 - `--rest-keys`: a file of `<service> <key>` lines.
 - `--fixture`: a recording file, repeatable.
 - `--basis`: a basis file.
@@ -348,8 +353,8 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--bytes`: `home-cap` the cap.
 - `--on-conflict`: `ledger-fetch` `aside`.
 - `--tx`, `--cap`: `anchor-bump` the transaction and the fee cap.
-- `--preset`: `chain-test`, `chain-add` a preset (`op-mainnet`).
-- `--from-block`, `--rest`, `--revocations`, `--book-address`: a chain's start block, REST rows (repeatable), revocation contract and succession book.
+- `--preset`: `chain-test`, `chain-add` a preset (`op-mainnet`, `base`); a home in test mode refuses it (`E_TEST_MODE_FIXED`).
+- `--from-block`, `--rest`, `--revocations`, `--book-address`: a chain's start block, REST rows (repeatable), revocation contract and succession book. A start block earlier than a preset contract's deployment block is read from that block.
 - `--base`, `--rest-key-file`: a REST row's Base URL and its key file.
 - `--asks`: 1 to 1000.
 - `--identity`: `face-consent` the identity the consent is for.
@@ -364,6 +369,16 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `ZKA_MAX_ANSWER_BYTES`: largest node answer (default 67108864; 0 none).
 - `ZIKARON_DATA`: a full folder path holding this machine's data (pointer and machine folder); unset or empty, the platform's default; any other path `E_ARGS` 2.
 - `ZIKARON_TRACE`: a file to append trace marks to.
+- `ZIKARON_ASKS_OUT`: a file to append one line to for each node exchange this process makes (a batch is one, a REST row's question is one); unset or empty, nothing is written. Stdout and exit are unchanged.
+  - A line is canonical JSON (keys sorted) and a newline: `at` (ms since 1970 when asked), `pid`, `node`, `lane`, `method`, `from`, `to`, `ms`, `ended`, and by `ended` the members below.
+  - `lane`: `index` (a log index node), `node` (a JSON-RPC node), `rest` (a REST row).
+  - `node`: sha256 of where the node is, 64 lowercase hex digits. A JSON-RPC node: `scheme://host:port/path`, scheme and host in lowercase, the port always written (the scheme's default when none is given), the path as written with any query, `/` when none. A REST row: `rest://` and its service's host, `:port` only when not the default.
+  - `method`: the JSON-RPC method; a batch `batch`, with `batch` (its count) and `methods` (its methods, sorted, each once); a REST row's question `<module>.<action>`.
+  - `from`, `to`: the block range of `eth_getLogs` or a REST `logs.getLogs`, else null.
+  - `ended`: `answered` (`logs`: the count of an array answer, else null; `bytes`: the answer's size), `rejected` (`words`: the node's error with its address taken out, control characters as `.`, at most 240 bytes), `deadline`, `closed`, `status` (`status`: the HTTP status), `broke` (`kind`: `name`, `connect`, `handshake`, `certificate`, `stream`, `oversize`, `proxy`, `proxy-credentials`, `not-json`, `not-an-answer`, `other`), `unserved`, `contradiction`.
+  - No node address, host name or REST key is written, nor the request beyond `from` and `to`.
+  - Through the desktop (`--home`) the window asks and writes to the file its own environment names; the command line passes it nothing.
+  - The file is made owner-only if absent and only appended to, one write a line; past 8388608 bytes no more is written. Not opened or not written: the verb answers as without it, and stderr gets one line once, after the answer's own lines, in the language of `LC_ALL`/`LC_MESSAGES`/`LANG`/`LANGUAGE`: `The file ZIKARON_ASKS_OUT names can't be written: <path> (<reason>). Point it at a writable file.` (`无法写入 ZIKARON_ASKS_OUT 所指的文件:<path>(<reason>)。请改指一个可写的文件。`); `<reason>` is the system's error, or `8388608-byte cap reached` (`已达 8388608 字节上限`).
 - `ZIKARON_CLI_PASS`: a program key (`zkp_` + 64 hex digits), read only when a sealed home is opened.
 - `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`: followed under `--proxy system`; a home's road uses the machine's proxy setting.
 - `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`: the language of stderr lines.
@@ -389,7 +404,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - Local verbs: `--data <machine folder>` (the folder holding the vault); the command line opens that vault and runs the desktop's action without a window; `--ledger <home>` names the home that must be open (`E_HOME_NOT_OPEN`).
 - `init --ledger <home>`: `E_NOT_EMPTY` with entries, `E_ON_DESKTOP` without.
 - Order of refusals: `E_CREDENTIAL_MISSING`, `E_CREDENTIAL_EXPIRED`, `E_CREDENTIAL_SHAPE`, `E_CREDENTIAL_PASS_MISSING`, `E_CREDENTIAL_PASS_UNKNOWN`; then `E_HOME_HELD`, `E_HOME_OTHER_MACHINE`; then the write gates: read-only mark, the ledger's last position (`E_TIP_FORKED`), a broken chain (`E_READ_ONLY`), handed off (`E_HANDED_OFF`).
-- `anchor --ledger <home>` sends the queue by the home's setting (*Send automatically* or `E_QUEUED`); nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`.
+- `anchor --ledger <home>` sends the queue by the home's setting (*Send automatically* or `E_QUEUED`); nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`; when the ledger holds entries the queue does not know and the chain's records do not read, `E_SEND_REFUSED` with that read's own `token` (exit 4), not `QUEUE_EMPTY`.
 - `face-consent` signs only while putting on chain from the command line is set to send (`E_CLI_QUEUE_ONLY` otherwise); a plain folder with a key has no such setting and is refused.
 - `kit-export`, `grant-package --out`, `mirror-export` from a home pass the exit gate first, judged alike on every chain an entry may be anchored on: `E_UNREACHABLE` for a chain not read, `E_ENDPOINTS_DISAGREE` (`token` `DISAGREE`) for a chain whose nodes disagree; `E_SCAN`, `E_READ_ONLY` `NEWER_ELSEWHERE`.
 - `hand-over`, `take-over` move a plain ledger between places; a plain folder the desktop adopted answers `E_ADOPTED`.
@@ -407,7 +422,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 
 - `zikaron mcp`: JSON-RPC 2.0 on stdin and stdout, one message a line; versions `2025-11-25`, `2025-06-18`; capability `tools`.
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; others `-32601`; malformed `-32600`, not JSON `-32700`; unknown tool `-32602`.
-- Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`; `--passcode-file`, given to each call that opens the vault (section 12b).
+- Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`; `--log-index` (repeatable), given to each call whose verb takes it; `--passcode-file`, given to each call that opens the vault (section 12b).
 - Each call runs the verb as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
 - Tools: every verb but `mcp`, `keygen`, `vault-init` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home` (so `kit-verify` takes `file`).
 - `home`: with the credential of the machine `home` lies in (this machine's, for a home under none) or `--passcode-file` a ledger verb gets `--ledger <home>/ledger` and a local verb `--data <this machine's folder> --ledger <home>/ledger`; else `--home <home>`; on the key road a plain folder as `--ledger <home>`: the entry writes and `anchor` with `--key-file` whatever `home` is; when `home` is a plain folder (not a desktop home) also `face-table` and `face-joined` with `--endpoint` and `--proxy`, and `vault-backup-peek`, which reads the backup file given.

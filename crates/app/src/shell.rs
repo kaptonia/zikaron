@@ -502,6 +502,7 @@ impl Shell {
         let missing = dressed.missing;
 
         trace::open();
+        crate::own::asks_out();
         crate::chainx::speak();
         let _ = crate::chainx::keys_file();
         let mut faults: Vec<Fault> = Vec::new();
@@ -736,6 +737,30 @@ impl Shell {
                 self.anchor_public = None;
                 Ok(false)
             }
+        }
+    }
+
+    pub fn sweep_update(&mut self) {
+        if std::mem::take(&mut self.update.sweep) {
+            if let Ok(m) = crate::home::machine_dir() {
+                crate::update::clear(&crate::update::dir_in(&m));
+            }
+        }
+    }
+
+    pub fn keep_small_line(&mut self) {
+        if !self.update.auto || self.update.line_kept || !self.unlocked() {
+            return;
+        }
+        self.update.line_kept = true;
+        if self.machine.update_small.is_some() || !crate::update::small(crate::update::here()) {
+            return;
+        }
+        match crate::machine::update(|m| {
+            m.update_small.get_or_insert(true);
+        }) {
+            Ok(m) => self.machine = m,
+            Err(f) => self.faults.push(f),
         }
     }
 
@@ -1732,6 +1757,11 @@ impl Shell {
         Ok(())
     }
 
+    pub fn may_move_chain(&self) -> Result<(), Fault> {
+        self.seat_gates()?;
+        self.writer_lock()
+    }
+
     fn seat_gates(&self) -> Result<(), Fault> {
         let door = self.door_acting || self.door_doing.is_some();
         if let (Some(f), false) = (self.office_trouble.as_ref(), door) {
@@ -2493,6 +2523,7 @@ impl Shell {
                     if let Some(r) = self.update.landed(l, self.machine.update_check && self.machine.update_fetch) {
                         let _ = crate::action::update_fetch_of(self, r);
                     }
+                    self.sweep_update();
                 }
                 Ok(Done::GatePassed { .. }) | Ok(Done::Issued { .. }) | Ok(Done::Withdrew { .. }) | Ok(Done::FaceCleared { .. }) => {}
                 Ok(Done::Gas { .. }) | Ok(Done::Took { .. }) | Ok(Done::Hashed { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}

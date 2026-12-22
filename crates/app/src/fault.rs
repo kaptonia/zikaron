@@ -244,6 +244,7 @@ pub enum Known {
     WordsUnwritten,
     NetworkOtherChain,
     ChainNotAdded,
+    NotInList,
     TestModeFixed,
     TestModeWatching,
     ChainKept,
@@ -342,7 +343,7 @@ impl Known {
         }
     }
 
-    pub const ALL: [Known; 276] = [
+    pub const ALL: [Known; 277] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -587,6 +588,7 @@ impl Known {
         Known::WordsUnwritten,
         Known::NetworkOtherChain,
         Known::ChainNotAdded,
+        Known::NotInList,
         Known::TestModeFixed,
         Known::TestModeWatching,
         Known::ChainKept,
@@ -867,6 +869,7 @@ impl Known {
             Known::WordsUnwritten => "WORDS_UNWRITTEN",
             Known::NetworkOtherChain => "NETWORK_OTHER_CHAIN",
             Known::ChainNotAdded => "CHAIN_NOT_ADDED",
+            Known::NotInList => "NOT_IN_LIST",
             Known::TestModeFixed => "TEST_MODE_FIXED",
             Known::TestModeWatching => "TEST_MODE_WATCHING",
             Known::ChainKept => "CHAIN_KEPT",
@@ -1151,6 +1154,7 @@ impl Known {
             Known::WordsUnwritten => L::FaultWhatWordsUnwritten,
             Known::NetworkOtherChain => L::FaultWhatNetworkOtherChain,
             Known::ChainNotAdded => L::FaultWhatChainNotAdded,
+            Known::NotInList => L::FaultWhatNotInList,
             Known::TestModeFixed => L::FaultWhatTestModeFixed,
             Known::TestModeWatching => L::FaultWhatTestModeWatching,
             Known::ChainKept => L::FaultWhatChainKept,
@@ -1415,6 +1419,7 @@ impl Known {
             Known::WordsUnwritten => Some(L::FaultNextWordsUnwritten),
             Known::NetworkOtherChain => Some(L::FaultNextNetworkOtherChain),
             Known::ChainNotAdded => None,
+            Known::NotInList => Some(L::FaultNextNotInList),
             Known::TestModeFixed => None,
             Known::TestModeWatching => None,
             Known::ChainKept => None,
@@ -1704,8 +1709,9 @@ pub fn translate(k: Known) -> (&'static str, &'static str) {
         Known::WordsUnwritten => ("身份已创建,但助记词未写入该文件", "The identity was made, but its recovery phrase was not written to that file"),
         Known::NetworkOtherChain => ("此数据目录已开账,只能选择它正在使用的链", "This data folder has a ledger; only the chain it is on can be chosen"),
         Known::ChainNotAdded => ("此数据目录没有添加该链", "This data folder has not added this chain"),
-        Known::TestModeFixed => ("测试模式的数据目录不能添加、更换或移除链", "A test-mode data folder cannot add, move or remove chains"),
-        Known::TestModeWatching => ("此数据目录还有添加来查看的链,请先移除,再进入测试模式", "This data folder still watches other chains; remove them before entering test mode"),
+        Known::NotInList => ("所指的项不在列表中", "The item named is not in the list"),
+        Known::TestModeFixed => ("测试模式的数据目录不能更换写入链、移除测试网,也不能添加应用自带的网络", "A test-mode data folder cannot move its writing chain, remove a testnet or add a network the app comes with"),
+        Known::TestModeWatching => ("此数据目录还有自己添加来查看的链,请先移除,再进入测试模式", "This data folder still watches chains of its own; remove them before entering test mode"),
         Known::ChainKept => ("写入链与之前的写入链不能移除", "The write chain and earlier write chains cannot be removed"),
         Known::ContractCheck => ("必要合约未通过检测,该链未添加", "A required contract did not pass the check; the chain was not added"),
         Known::CliQueueOnly => ("命令行上链设为仅加入队列:命令行不签同意书", "Putting on chain from the command line is set to queue only: the command line does not sign consents"),

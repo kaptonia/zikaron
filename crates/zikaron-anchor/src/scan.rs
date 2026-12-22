@@ -32,6 +32,7 @@ pub enum Asked {
     NoReceipt(String),
     Short,
     OverAsks { cap: u64, said: Option<String> },
+    NoAddress,
 }
 
 impl Asked {
@@ -45,6 +46,7 @@ impl Asked {
             Asked::Short => "SHORT".to_string(),
             Asked::OverAsks { cap, said: None } => format!("eth_getLogs {OVER_ASKS} {cap}"),
             Asked::OverAsks { cap, said: Some(said) } => format!("eth_getLogs {OVER_ASKS} {cap} {said}"),
+            Asked::NoAddress => "eth_getLogs NO_ADDRESS".to_string(),
         }
     }
 }
@@ -850,8 +852,23 @@ fn table_of(place: &str, nodes: Option<&str>) -> String {
     nodes.map(str::to_string).unwrap_or_else(|| crate::settled::nodes_of([place]))
 }
 
+fn floor(chain: u64, filter: &LogFilter, from: u64) -> u64 {
+    crate::deploy::logs_from(chain, &filter.addresses, from)
+}
+
+fn asks_nodes(place: &str, chain: u64, filter: &LogFilter, nodes: Option<&str>) -> bool {
+    !filter.addresses.is_empty() || place.starts_with(crate::rest::PLACE_SCHEME) || crate::action::log_indexes_of(chain, &table_of(place, nodes)).is_empty()
+}
+
 fn whole_ask(place: &str, chain: u64, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Vec<crate::rpc::Ask<'static>> {
-    if crate::action::log_index_serves(chain, &table_of(place, nodes)) {
+    if !asks_nodes(place, chain, filter, nodes) {
+        return Vec::new();
+    }
+    let from = floor(chain, filter, from);
+    if to < from {
+        return Vec::new();
+    }
+    if crate::action::log_index_serves_for(chain, &table_of(place, nodes), &filter_key(filter)) {
         return Vec::new();
     }
     if crate::patience::answered_width(place).is_some_and(|w| w < span_of(from, to)) {
@@ -942,7 +959,8 @@ pub fn logs_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, chain: u64, filter: &Lo
         let runs: Vec<Vec<crate::settled::Settling>> = kept.iter().map(|(_, _, o)| o.clone()).collect();
         crate::settled::settle(&runs, &[]);
         let answered = kept.len();
-        return AgreedLogs { answered, agreed: true, logs: kept.into_iter().next().map(|(_, l, _)| l).unwrap_or_default(), refused: Vec::new() };
+        let by_index = kept.iter().any(|(_, _, o)| o.iter().any(|s| s.indexed));
+        return AgreedLogs { answered, agreed: true, logs: kept.into_iter().next().map(|(_, l, _)| l).unwrap_or_default(), refused: Vec::new(), by_index };
     }
     let alike = read.iter().all(|(_, l, _)| crate::settled::same_logs(l, &read[0].1));
     let agreed = crate::endpoints::distinct_places(read.iter().map(|(p, _, _)| p.as_str())) >= 2 && alike;
@@ -950,7 +968,8 @@ pub fn logs_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, chain: u64, filter: &Lo
         let runs: Vec<Vec<crate::settled::Settling>> = read.iter().map(|(_, _, o)| o.clone()).collect();
         crate::settled::settle(&runs, &[]);
     }
-    AgreedLogs { answered: read.len(), agreed, logs: read.into_iter().next().map(|(_, l, _)| l).unwrap_or_default(), refused }
+    let by_index = read.first().is_some_and(|(_, _, o)| o.iter().any(|s| s.indexed));
+    AgreedLogs { answered: read.len(), agreed, logs: read.into_iter().next().map(|(_, l, _)| l).unwrap_or_default(), refused, by_index }
 }
 
 fn logs_bytes(logs: &[W]) -> Vec<u8> {
@@ -963,6 +982,7 @@ pub struct AgreedLogs {
     pub answered: usize,
     pub agreed: bool,
     pub refused: Vec<(String, Refusal)>,
+    pub by_index: bool,
 }
 
 enum Over<'a> {
@@ -1014,7 +1034,7 @@ fn paged(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: Over) 
     }
     let place = chain.ep.place();
     let Some(ReadingOn { key, own, kept }) = reading_on(&place, chain.id, filter, from, over.list()) else {
-        return asked(chain, filter, from, to);
+        return asked(chain, filter, from, to, over.list());
     };
     if let Some(e) = &kept {
         let asks = kept_asks(&place, chain.id, e, filter, from, to, over.list());
@@ -1026,7 +1046,7 @@ fn paged(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: Over) 
         Some(e) => (e.logs.iter().filter(|l| in_range(l)).cloned().collect::<Vec<W>>(), from.max(e.settled.saturating_add(1))),
         None => (Vec::new(), from),
     };
-    let fetched = if ask_from <= to { asked(chain, filter, ask_from, to)? } else { Vec::new() };
+    let fetched = if ask_from <= to { asked(chain, filter, ask_from, to, over.list())? } else { Vec::new() };
     logs.extend(fetched.iter().cloned());
     let settle_to = to.saturating_sub(settled::margin_of(chain.id));
     let (base_from, base_logs, base_settled) = match &held {
@@ -1044,7 +1064,7 @@ fn paged(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: Over) 
                 None => readable = false,
             }
         }
-        readable.then_some(Entry { from: base_from, settled: settle_to, logs: kept, single_source: true })
+        readable.then_some(Entry { from: base_from, settled: settle_to, logs: kept, single_source: true, vouched: Vec::new() })
     } else {
         None
     };
@@ -1076,6 +1096,8 @@ pub enum IndexSaid {
     NotNumber,
     NotLogs,
     Unopened,
+    NotHeld { at: String, lacks: Lacks },
+    Behind { head: u64 },
 }
 
 pub const LOG_INDEX: &str = "LOG_INDEX";
@@ -1091,6 +1113,8 @@ impl IndexMiss {
             IndexSaid::NotNumber => "NOT_NUMBER".to_string(),
             IndexSaid::NotLogs => "NOT_LOGS".to_string(),
             IndexSaid::Unopened => "NOT_ADDRESS".to_string(),
+            IndexSaid::NotHeld { at, lacks } => format!("{at} {}", lacks.evidence()),
+            IndexSaid::Behind { head } => format!("BEHIND {head}"),
         };
         format!("{} {LOG_INDEX} {} {said}", zikaron_net::sayable(&self.node), self.method)
     }
@@ -1106,7 +1130,8 @@ pub fn index_place(url: &str) -> String {
     zikaron_net::sayable(url)
 }
 
-fn from_index(chain: u64, filter: &LogFilter, from: u64, to: u64, table: &str) -> Option<std::sync::Arc<FromIndex>> {
+fn from_index(chain: u64, filter: &LogFilter, from: u64, to: u64, table: &str, waits: bool) -> Option<std::sync::Arc<FromIndex>> {
+    let from = floor(chain, filter, from);
     if to < from {
         return None;
     }
@@ -1116,48 +1141,193 @@ fn from_index(chain: u64, filter: &LogFilter, from: u64, to: u64, table: &str) -
     }
     let open = crate::action::log_index_opener()?;
     crate::action::indexed_once(chain, &filter_key(filter), from, || {
+        let mut behind = false;
         for url in &nodes {
-            match index_read(&*open, url, chain, filter, from, to) {
-                Ok(Some(r)) => return Some(r),
-                Ok(None) => {}
-                Err((method, said)) => crate::action::index_missed(IndexMiss { chain, node: url.clone(), method, said }),
+            match crate::rpc::on_index(|| index_read(&*open, url, chain, filter, from, to)) {
+                Ok(r) => return Some(r),
+                Err(Unindexed::Missed("eth_blockNumber", IndexSaid::Behind { .. })) if waits => behind = true,
+                Err(Unindexed::Missed(method, said)) => crate::action::index_missed(IndexMiss { chain, node: url.clone(), method, said }),
             }
         }
-        None
+        behind.then(|| FromIndex { logs: Vec::new(), through: from - 1 })
     })
 }
 
-type IndexRefused = (&'static str, IndexSaid);
+enum Unindexed {
+    Missed(&'static str, IndexSaid),
+}
 
-fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str, chain: u64, filter: &LogFilter, from: u64, to: u64) -> Result<Option<FromIndex>, IndexRefused> {
-    let mut ep = open(url).ok_or(("", IndexSaid::Unopened))?;
-    let said = |method: &'static str| move |t: Trouble| (method, IndexSaid::Trouble(t));
+fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str, chain: u64, filter: &LogFilter, from: u64, to: u64) -> Result<FromIndex, Unindexed> {
+    let mut ep = open(url).ok_or(Unindexed::Missed("", IndexSaid::Unopened))?;
+    let said = |method: &'static str| move |t: Trouble| Unindexed::Missed(method, IndexSaid::Trouble(t));
     let served = ep.call("eth_chainId", &Value::Arr(Vec::new())).map_err(said("eth_chainId"))?;
     if !endpoint_serves(&served, chain) {
-        return Err(("eth_chainId", IndexSaid::OtherChain(crate::wire::write(&served))));
+        return Err(Unindexed::Missed("eth_chainId", IndexSaid::OtherChain(crate::wire::write(&served))));
     }
     let head = ep.call("eth_blockNumber", &Value::Arr(Vec::new())).map_err(said("eth_blockNumber"))?;
-    let head = tx::hex_qty(&head).ok_or(("eth_blockNumber", IndexSaid::NotNumber))?;
+    let head = tx::hex_qty(&head).ok_or(Unindexed::Missed("eth_blockNumber", IndexSaid::NotNumber))?;
     if head < from {
-        return Ok(None);
+        return Err(Unindexed::Missed("eth_blockNumber", IndexSaid::Behind { head }));
     }
     let end = to.min(head);
     let got = ep.call("eth_getLogs", &logs_question(filter, from, end)).map_err(said("eth_getLogs"))?;
-    let logs = got.as_arr().ok_or(("eth_getLogs", IndexSaid::NotLogs))?.to_vec();
+    let logs = got.as_arr().ok_or(Unindexed::Missed("eth_getLogs", IndexSaid::NotLogs))?.to_vec();
     if logs.iter().any(|l| !crate::settled::block_of(l).is_some_and(|b| (from..=end).contains(&b))) {
-        return Err(("eth_getLogs", IndexSaid::NotLogs));
+        return Err(Unindexed::Missed("eth_getLogs", IndexSaid::NotLogs));
     }
-    Ok(Some(FromIndex { logs, through: end }))
+    Ok(FromIndex { logs, through: end })
 }
 
 fn index_or_asked(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Result<(Vec<W>, Option<u64>), Refusal> {
-    let Some(got) = from_index(chain.id, filter, from, to, &table_of(&chain.ep.place(), nodes)) else { return asked(chain, filter, from, to).map(|l| (l, None)) };
+    if crate::action::index_doubted(chain.id, &filter_key(filter)) {
+        return asked(chain, filter, from, to, nodes).map(|l| (l, None));
+    }
+    let waits = !asks_nodes(&chain.ep.place(), chain.id, filter, nodes);
+    let Some(got) = from_index(chain.id, filter, from, to, &table_of(&chain.ep.place(), nodes), waits) else { return asked(chain, filter, from, to, nodes).map(|l| (l, None)) };
     let through = got.through.min(to);
     let mut logs: Vec<W> = got.logs.iter().filter(|l| crate::settled::block_of(l).is_some_and(|b| b <= through)).cloned().collect();
+    match vouched(chain, &logs) {
+        Ok(()) => {}
+        Err(Unvouched::Node(r)) => return Err(r),
+        Err(Unvouched::Index(lacks)) => {
+            doubted(chain, filter, &table_of(&chain.ep.place(), nodes), lacks);
+            return asked(chain, filter, from, to, nodes).map(|l| (l, None));
+        }
+    }
     if through < to {
-        logs.extend(asked(chain, filter, through + 1, to)?);
+        logs.extend(tail_of(chain, filter, through + 1, to, nodes)?);
     }
     Ok((logs, Some(through)))
+}
+
+fn tail_of(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Result<Vec<W>, Refusal> {
+    if asks_nodes(&chain.ep.place(), chain.id, filter, nodes) {
+        return asked(chain, filter, from, to, nodes);
+    }
+    index_tail(chain, filter, from, to, &table_of(&chain.ep.place(), nodes))
+}
+
+pub const INDEX_TAIL_FLOOR_MS: u64 = 13_000;
+
+pub const INDEX_TAIL_CEILING_MS: u64 = 60_000;
+
+pub fn index_tail_pauses(chain: u64, behind: u64) -> Vec<std::time::Duration> {
+    let budget = behind.saturating_mul(crate::deploy::block_ms(chain)).saturating_mul(2).clamp(INDEX_TAIL_FLOOR_MS, INDEX_TAIL_CEILING_MS);
+    let mut out: Vec<std::time::Duration> = Vec::new();
+    let mut spent = 0u64;
+    let base = crate::judge::NOT_YET_PAUSES;
+    let mut next = base.iter().copied().chain(std::iter::repeat(base[base.len() - 1]));
+    while spent < budget {
+        let Some(p) = next.next() else { break };
+        spent = spent.saturating_add(p.as_millis() as u64);
+        out.push(p);
+    }
+    out
+}
+
+fn index_tail(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, table: &str) -> Result<Vec<W>, Refusal> {
+    let unanswered = |chain: u64| Refusal::Unanswered { chain, asked: Asked::NoAddress };
+    let urls = crate::action::log_indexes_of(chain.id, table);
+    let Some(open) = crate::action::log_index_opener() else { return Err(unanswered(chain.id)) };
+    let (mut at, mut logs) = (from, Vec::new());
+    let mut pauses: Option<std::vec::IntoIter<std::time::Duration>> = None;
+    loop {
+        let mut behind: Option<(String, u64)> = None;
+        let mut read = false;
+        for url in &urls {
+            match crate::rpc::on_index(|| index_read(&*open, url, chain.id, filter, at, to)) {
+                Ok(r) => {
+                    match vouched(chain, &r.logs) {
+                        Ok(()) => {}
+                        Err(Unvouched::Node(refused)) => return Err(refused),
+                        Err(Unvouched::Index(lacks)) => {
+                            doubted(chain, filter, table, lacks);
+                            return Err(unanswered(chain.id));
+                        }
+                    }
+                    logs.extend(r.logs.iter().cloned());
+                    if r.through >= to {
+                        return Ok(logs);
+                    }
+                    at = r.through + 1;
+                    behind = Some((url.clone(), r.through));
+                    read = true;
+                    break;
+                }
+                Err(Unindexed::Missed("eth_blockNumber", IndexSaid::Behind { head })) => {
+                    behind = Some((url.clone(), head));
+                    read = true;
+                    break;
+                }
+                Err(Unindexed::Missed(method, said)) => crate::action::index_missed(IndexMiss { chain: chain.id, node: url.clone(), method, said }),
+            }
+        }
+        let Some((node, head)) = behind.filter(|_| read) else { return Err(unanswered(chain.id)) };
+        match pauses.get_or_insert_with(|| index_tail_pauses(chain.id, to.saturating_sub(head)).into_iter()).next() {
+            Some(p) => crate::action::after_a_beat(crate::patience::waited(p), || ()),
+            None => {
+                crate::action::index_missed(IndexMiss { chain: chain.id, node, method: "eth_blockNumber", said: IndexSaid::Behind { head } });
+                return Err(unanswered(chain.id));
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lacks {
+    Receipt(String),
+    Log(String),
+    TxHash,
+}
+
+impl Lacks {
+    pub fn evidence(&self) -> String {
+        match self {
+            Lacks::Receipt(tx) => format!("NO_RECEIPT {tx}"),
+            Lacks::Log(tx) => format!("LOG_NOT_IN_RECEIPT {tx}"),
+            Lacks::TxHash => "NO_TX_HASH".to_string(),
+        }
+    }
+}
+
+enum Unvouched {
+    Node(Refusal),
+    Index(Lacks),
+}
+
+fn doubted(chain: &Chain, filter: &LogFilter, table: &str, lacks: Lacks) {
+    crate::action::index_unvouched(chain.id, &filter_key(filter));
+    let node = crate::action::log_indexes_of(chain.id, table).into_iter().next().unwrap_or_default();
+    let method = if lacks == Lacks::TxHash { crate::rpc::GET_LOGS } else { "eth_getTransactionReceipt" };
+    crate::action::index_missed(IndexMiss { chain: chain.id, node, method, said: IndexSaid::NotHeld { at: zikaron_net::sayable(&chain.ep.place()), lacks } });
+}
+
+fn vouched(chain: &mut Chain, logs: &[W]) -> Result<(), Unvouched> {
+    let tx_of = |l: &W| l.member("transactionHash").and_then(h32);
+    let mut txs: Vec<[u8; 32]> = Vec::new();
+    for l in logs {
+        let Some(t) = tx_of(l) else { return Err(Unvouched::Index(Lacks::TxHash)) };
+        if !txs.contains(&t) {
+            txs.push(t);
+        }
+    }
+    if txs.is_empty() {
+        return Ok(());
+    }
+    let asks: Vec<crate::rpc::Ask<'_>> = txs.iter().map(|t| ("eth_getTransactionReceipt", by_hash(t))).collect();
+    crate::ahead::ask_ahead(chain.ep, &asks);
+    let fact = |l: &W| crate::wire::write(&crate::wire::project(l, &crate::settled::LOG_FACTS));
+    for t in txs {
+        let receipt = chain.ask("eth_getTransactionReceipt", vec![Value::Str(hexfmt::encode(&t))]).map_err(Unvouched::Node)?;
+        if receipt.is_null() {
+            return Err(Unvouched::Index(Lacks::Receipt(hexfmt::encode(&t))));
+        }
+        let held: Vec<String> = receipt.member("logs").and_then(W::as_arr).map(|ls| ls.iter().map(fact).collect()).unwrap_or_default();
+        if logs.iter().filter(|l| tx_of(l) == Some(t)).any(|l| !held.contains(&fact(l))) {
+            return Err(Unvouched::Index(Lacks::Log(hexfmt::encode(&t))));
+        }
+    }
+    Ok(())
 }
 
 fn index_key(chain: u64, filter: &LogFilter, table: &str) -> Option<crate::settled::Key> {
@@ -1168,20 +1338,35 @@ fn index_key(chain: u64, filter: &LogFilter, table: &str) -> Option<crate::settl
 fn by_index(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: &mut Over) -> Option<Result<Vec<W>, Refusal>> {
     use crate::settled::{self, block_of, Entry, Settling};
     let table = table_of(&chain.ep.place(), over.list());
+    if crate::action::index_doubted(chain.id, &filter_key(filter)) {
+        return None;
+    }
     let key = index_key(chain.id, filter, &table)?;
+    let me = settled::spell(&chain.ep.place());
     let kept = if settled::keeps() { settled::entry(&key).filter(|e| e.from <= from).and_then(|e| rechecked(chain, e)) } else { None };
     let since = kept.as_ref().map_or(from, |e| from.max(e.settled.saturating_add(1)));
     let mut logs: Vec<W> = kept.iter().flat_map(|e| e.logs.iter()).filter(|l| block_of(l).is_some_and(|b| (from..=to).contains(&b))).cloned().collect();
     let (fresh, through) = if since <= to {
-        let got = from_index(chain.id, filter, since, to, &table)?;
+        let waits = !asks_nodes(&chain.ep.place(), chain.id, filter, over.list());
+        let got = from_index(chain.id, filter, since, to, &table, waits)?;
         let through = got.through.min(to);
         (Some(got.logs.iter().filter(|l| block_of(l).is_some_and(|b| b <= through)).cloned().collect::<Vec<W>>()), through)
     } else {
         (None, to)
     };
     logs.extend(fresh.iter().flatten().cloned());
+    let checked = kept.as_ref().and_then(|e| e.vouched_to(&me));
+    let unchecked: Vec<W> = kept.iter().flat_map(|e| e.logs.iter()).filter(|l| checked.is_none_or(|c| block_of(l).is_none_or(|b| b > c))).chain(fresh.iter().flatten()).cloned().collect();
+    match vouched(chain, &unchecked) {
+        Ok(()) => {}
+        Err(Unvouched::Node(r)) => return Some(Err(r)),
+        Err(Unvouched::Index(lacks)) => {
+            doubted(chain, filter, &table, lacks);
+            return None;
+        }
+    }
     if through < to {
-        match asked(chain, filter, through + 1, to) {
+        match tail_of(chain, filter, through + 1, to, over.list()) {
             Ok(tail) => logs.extend(tail),
             Err(r) => return Some(Err(r)),
         }
@@ -1200,9 +1385,14 @@ fn by_index(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: &mu
                     None => readable = false,
                 }
             }
-            (readable && goes_on && settle_to >= base_from).then_some(Entry { from: base_from, settled: settle_to, logs: held, single_source: true })
+            (readable && goes_on && settle_to >= base_from).then_some(Entry { from: base_from, settled: settle_to, logs: held, single_source: true, vouched: Vec::new() })
         }
         _ => None,
+    };
+    let before = kept.as_ref().map(|e| e.vouched.clone()).unwrap_or_default();
+    let entry = match entry {
+        Some(e) => Some(Entry { vouched: before, ..e }.vouched_by(&me, settle_to)),
+        None => kept.as_ref().filter(|e| settled::keeps() && checked.is_none_or(|c| c < e.settled)).map(|e| e.clone().vouched_by(&me, e.settled)),
     };
     match over {
         Over::Alone => {
@@ -1210,7 +1400,7 @@ fn by_index(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, over: &mu
                 settled::keep_on(&key, e, base);
             }
         }
-        Over::Agreed { out, .. } => out.push(Settling { key, entry, served_single: kept.is_some(), base, indexed: fresh.is_some() }),
+        Over::Agreed { out, .. } => out.push(Settling { key, entry, served_single: kept.is_some(), base, indexed: true }),
         Over::Judged { .. } => {}
     }
     Some(Ok(logs))
@@ -1246,11 +1436,15 @@ fn rechecked(chain: &mut Chain, e: crate::settled::Entry) -> Option<crate::settl
     None
 }
 
-fn asked(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64) -> Result<Vec<W>, Refusal> {
+fn asked(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Result<Vec<W>, Refusal> {
+    if !asks_nodes(&chain.ep.place(), chain.id, filter, nodes) {
+        return Err(Refusal::Unanswered { chain: chain.id, asked: Asked::NoAddress });
+    }
+    let from = floor(chain.id, filter, from);
     if to < from {
         return Ok(Vec::new());
     }
-    if let Some(lent) = borrowed(chain, filter, from, to) {
+    if let Some(lent) = borrowed(chain, filter, from, to, nodes) {
         return lent;
     }
     let place = chain.ep.place();
@@ -1275,12 +1469,12 @@ fn lent_on(place: &str, chain: u64, filter: &LogFilter, from: u64, to: u64, got:
     got
 }
 
-fn borrowed(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64) -> Option<Result<Vec<W>, Refusal>> {
+fn borrowed(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, nodes: Option<&str>) -> Option<Result<Vec<W>, Refusal>> {
     let (through, logs) = crate::action::lent_logs(chain.id, &filter_key(filter), from)?;
     let through = through.min(to);
     let mut out: Vec<W> = logs.iter().filter(|l| crate::settled::block_of(l).is_some_and(|b| (from..=through).contains(&b))).cloned().collect();
     if through < to {
-        match asked(chain, filter, through + 1, to) {
+        match asked(chain, filter, through + 1, to, nodes) {
             Ok(tail) => out.extend(tail),
             Err(r) => return Some(Err(r)),
         }
@@ -1289,25 +1483,42 @@ fn borrowed(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64) -> Option
 }
 
 fn pieces(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, width: u64, asked_before: u64) -> Result<Vec<W>, Refusal> {
-    let place = chain.ep.place();
+    let id = chain.id;
+    cut_logs(chain.ep, filter, from, to, width, asked_before).map_err(|c| match c {
+        Cut::Over { cap, said } => Refusal::Unanswered { chain: id, asked: Asked::OverAsks { cap, said } },
+        Cut::Short => Refusal::Unanswered { chain: id, asked: Asked::Short },
+        Cut::NotLogs => Refusal::Unanswered { chain: id, asked: Asked::NotLogs },
+        Cut::Refused(q, t) => chain.refused_log(&q, t, false),
+    })
+}
+
+enum Cut {
+    Over { cap: u64, said: Option<String> },
+    Short,
+    NotLogs,
+    Refused(Value, Trouble),
+}
+
+fn cut_logs(ep: &mut dyn Endpoint, filter: &LogFilter, from: u64, to: u64, width: u64, asked_before: u64) -> Result<Vec<W>, Cut> {
+    let place = ep.place();
     let cap = crate::action::asks_cap();
     let (mut width, mut used, mut at) = (width.max(1), asked_before, from);
     let mut said = crate::action::heard_from(&place);
     let mut out = Vec::new();
     while at <= to {
         if crate::endpoints::stopped() {
-            return Err(Refusal::Unanswered { chain: chain.id, asked: Asked::Short });
+            return Err(Cut::Short);
         }
         let left = span_of(at, to);
         if used.saturating_add(left.div_ceil(width)) > cap {
-            return Err(Refusal::Unanswered { chain: chain.id, asked: Asked::OverAsks { cap, said } });
+            return Err(Cut::Over { cap, said });
         }
         let end = at.saturating_add(width.min(left) - 1);
         let q = logs_question(filter, at, end);
         used += 1;
-        match crate::patience::ask(chain.ep, "eth_getLogs", &q) {
+        match crate::patience::ask(ep, "eth_getLogs", &q) {
             Ok(answered) => {
-                out.extend(answered.as_arr().map(<[W]>::to_vec).ok_or(Refusal::Unanswered { chain: chain.id, asked: Asked::NotLogs })?);
+                out.extend(answered.as_arr().map(<[W]>::to_vec).ok_or(Cut::NotLogs)?);
                 if end < to {
                     crate::patience::keep_answered(&place, width);
                 }
@@ -1318,10 +1529,10 @@ fn pieces(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, width: u64,
             }
             Err(Trouble::Node(words)) if end > at && crate::patience::class_of(&Trouble::Node(words.clone())) == crate::patience::Class::Other => {
                 crate::action::heard(&place, &words);
-                said = Some(words);
                 width = span_of(at, end).div_ceil(2);
+                said = Some(words);
             }
-            Err(t) => return Err(chain.refused_log(&q, t, false)),
+            Err(t) => return Err(Cut::Refused(q, t)),
         }
     }
     Ok(out)
@@ -1880,7 +2091,7 @@ fn judged_form(
                 None => readable = false,
             }
         }
-        readable.then_some(Entry { from: base_from, settled: settle_to, logs: kept, single_source: true })
+        readable.then_some(Entry { from: base_from, settled: settle_to, logs: kept, single_source: true, vouched: Vec::new() })
     } else {
         None
     };
@@ -2047,6 +2258,12 @@ mod ahead_logs_tests;
 
 #[cfg(test)]
 mod width_tests;
+
+#[cfg(test)]
+mod deploy_floor_tests;
+
+#[cfg(test)]
+mod vouch_tests;
 
 #[cfg(test)]
 mod window_tests {

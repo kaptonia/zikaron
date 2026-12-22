@@ -63,12 +63,8 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
     let mut typed = ctx.data(|d| d.get_temp::<Typed>(id.with("typed"))).filter(|t| t.opened == opened).unwrap_or(Typed { opened, ..Default::default() });
     let fresh = ctx.data(|d| d.get_temp::<u64>(id.with("focused"))) != Some(opened);
     let kept: Vec<usize> = (0..items.len()).filter(|i| matches!(items[*i], Item::Row(_) | Item::Who(_)) && keep(*i, &typed.query, &typed.from, &typed.to)).collect();
-    let row_h = |it: &Item| match it {
-        Item::Row(r) => menu::row_h(r),
-        Item::Who(_) => menu::WHO_H,
-        _ => 0.0,
-    };
-    let list_h: f32 = kept.iter().map(|i| row_h(&items[*i])).sum::<f32>().max(34.0).min(LIST_MAX_H);
+    let rh = menu::float_h(items);
+    let list_h: f32 = (rh * kept.len() as f32).max(menu::ROW_H).min(LIST_MAX_H);
     let head_h = tokens::INPUT_H + if spec.dates.is_some() { tokens::S2 + tokens::INPUT_H } else { 0.0 };
     let w = spec.w.min(ctx.content_rect().width() - 16.0);
     let h = PAD + INSET + head_h + INSET + list_h + PAD;
@@ -112,13 +108,11 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
         }
         crate::scroll::nested(&mut lu, egui::ScrollArea::vertical().id_salt(id.with("rows")).max_height(list_h).auto_shrink([false, true]), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (n, i) in kept.iter().enumerate() {
+            for i in &kept {
                 let it = &items[*i];
-                let (rr, _) = ui.allocate_exact_size(vec2(list.width(), row_h(it)), egui::Sense::hover());
-                let below = if n + 1 == kept.len() { crate::band::Bound::Edge } else { crate::band::Bound::Row };
-                let above = if n == 0 { crate::band::Bound::Rule } else { crate::band::Bound::Row };
+                let (rr, _) = ui.allocate_exact_size(vec2(list.width(), rh), egui::Sense::hover());
                 let resp = match it {
-                    Item::Row(r) => menu::draw_row(ui, id.with(("row", *i)), rr, r, (above, below)),
+                    Item::Row(r) => menu::draw_row(ui, id.with(("row", *i)), rr, r),
                     Item::Who(wr) => menu::draw_who(ui, id.with(("who", *i)), rr, wr),
                     _ => continue,
                 };

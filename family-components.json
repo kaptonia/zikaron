@@ -40,6 +40,7 @@
     "crates/zikaron-net/tests/fixtures/tls/localhost.crt.der",
     "crates/zikaron-net/tests/fixtures/tls/localhost.key.der",
     "crates/zikaron-net/tests/headed.rs",
+    "crates/zikaron-net/tests/loopback_only.rs",
     "crates/zikaron-net/tests/proxy.rs",
     "crates/zikaron-net/tests/pull.rs",
     "crates/zikaron-net/tests/sent.rs",
@@ -124,6 +125,14 @@
     {
      "path": "crates/zikaron-net/src/dial.rs",
      "name": "a_first_address_that_swallows_the_attempt_does_not_hold_up_the_second"
+    },
+    {
+     "path": "crates/zikaron-net/src/dial.rs",
+     "name": "a_name_off_loopback_is_refused_before_it_is_resolved"
+    },
+    {
+     "path": "crates/zikaron-net/src/dial.rs",
+     "name": "a_name_that_does_not_resolve_is_named_as_the_name"
     },
     {
      "path": "crates/zikaron-net/src/dial.rs",
@@ -244,6 +253,10 @@
     {
      "path": "crates/zikaron-net/src/pac.rs",
      "name": "the_standard_functions_answer"
+    },
+    {
+     "path": "crates/zikaron-net/src/route.rs",
+     "name": "a_host_reached_only_nearby_is_told_from_one_on_the_internet"
     },
     {
      "path": "crates/zikaron-net/src/route.rs",
@@ -403,6 +416,10 @@
     },
     {
      "path": "crates/zikaron-net/tests/edges.rs",
+     "name": "a_query_or_fragment_right_after_the_host_is_not_read_as_the_host"
+    },
+    {
+     "path": "crates/zikaron-net/tests/edges.rs",
      "name": "a_question_asked_once_opens_its_own_connection"
     },
     {
@@ -476,6 +493,14 @@
     {
      "path": "crates/zikaron-net/tests/headed.rs",
      "name": "without_headers_the_request_is_the_one_pull_always_sent"
+    },
+    {
+     "path": "crates/zikaron-net/tests/loopback_only.rs",
+     "name": "a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go"
+    },
+    {
+     "path": "crates/zikaron-net/tests/loopback_only.rs",
+     "name": "every_program_cargo_starts_here_is_held_to_loopback"
     },
     {
      "path": "crates/zikaron-net/tests/proxy.rs",
@@ -639,7 +664,8 @@
     "crates/zikaron-anchor/tests/wire_numbers.rs",
     "crates/zikaron-glue/src/anchorproofs.rs",
     "crates/zikaron-send/src/node.rs",
-    "crates/zikaron-send/src/proofs.rs"
+    "crates/zikaron-send/src/proofs.rs",
+    "crates/zikaron-send/tests/asks_out.rs"
    ],
    "tests": [
     {
@@ -1424,6 +1450,10 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
      "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
     },
     {
@@ -1437,6 +1467,10 @@
     {
      "path": "crates/zikaron-send/src/node.rs",
      "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
@@ -1460,11 +1494,11 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_preset_node"
+     "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_seeded_log_index_node_is_read_only_while_the_chain_still_reads_a_preset_node_and_one_added_by_hand_always"
+     "name": "a_seeded_log_index_node_is_read_while_the_chain_reads_a_public_node_and_one_added_by_hand_always"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
@@ -1492,6 +1526,10 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
      "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
     },
     {
@@ -1501,6 +1539,14 @@
     {
      "path": "crates/zikaron-send/src/node.rs",
      "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
+    },
+    {
+     "path": "crates/zikaron-send/tests/asks_out.rs",
+     "name": "a_rest_row_is_handed_as_rest_and_its_service_and_its_key_is_handed_nowhere"
+    },
+    {
+     "path": "crates/zikaron-send/tests/asks_out.rs",
+     "name": "the_watch_is_handed_each_round_trip_by_where_its_node_is_and_how_it_ended"
     }
    ],
    "nameZh": "读节点应答与拒因表"
@@ -1517,7 +1563,9 @@
     "crates/app/tests/checks_more/settled_kept.rs",
     "crates/zikaron-anchor/src/scan.rs",
     "crates/zikaron-anchor/src/scan/ahead_logs_tests.rs",
+    "crates/zikaron-anchor/src/scan/deploy_floor_tests.rs",
     "crates/zikaron-anchor/src/scan/notice_tests.rs",
+    "crates/zikaron-anchor/src/scan/vouch_tests.rs",
     "crates/zikaron-anchor/src/scan/width_tests.rs",
     "crates/zikaron-anchor/src/settled.rs",
     "crates/zikaron-anchor/src/tx.rs",
@@ -1691,6 +1739,14 @@
      "name": "an_entry_kept_with_no_log_asks_its_tail"
     },
     {
+     "path": "crates/zikaron-anchor/src/scan/deploy_floor_tests.rs",
+     "name": "a_log_question_on_a_preset_contract_starts_no_earlier_than_its_deployment_block"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/deploy_floor_tests.rs",
+     "name": "the_log_index_is_asked_no_earlier_than_the_deployment_block_either"
+    },
+    {
      "path": "crates/zikaron-anchor/src/scan/notice_tests.rs",
      "name": "a_homes_second_read_asks_a_constant_and_new_records_add_their_own"
     },
@@ -1721,6 +1777,70 @@
     {
      "path": "crates/zikaron-anchor/src/scan/notice_tests.rs",
      "name": "the_two_forms_log_questions_go_to_a_node_in_one_post"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_filter_the_index_failed_alone_is_asked_ahead_of_the_nodes"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_log_no_node_holds_makes_each_node_read_its_own_and_the_index_is_named"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_node_checks_the_logs_it_keeps_once_and_another_node_checks_them_all"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_node_refusing_a_range_with_a_number_of_blocks_in_its_words_is_asked_in_halves"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_question_with_no_address_falls_back_to_no_node_and_names_the_log_index"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_question_with_no_address_on_a_chain_with_no_log_index_is_asked_of_the_nodes_as_before"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_question_with_no_address_waits_for_an_index_whose_head_is_below_the_window"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_question_with_no_address_waits_for_the_log_index_to_reach_the_window_and_never_asks_a_node_for_logs"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_read_says_whether_the_log_index_gave_it_and_an_index_behind_the_window_is_named"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_wait_for_the_log_index_asks_its_head_again_even_where_the_host_keeps_the_index_answers_in_the_action"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_index_log_with_no_transaction_hash_is_named_as_such_and_no_hash_of_zeros"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_index_refusing_a_wide_range_is_asked_that_whole_range_once_and_named_with_its_words"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_index_refusing_for_another_reason_is_named_and_read_as_before"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_index_that_never_reaches_the_window_is_named_behind_at_the_head_it_gave_last"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "logs_the_log_index_gives_count_on_a_node_only_once_its_receipt_holds_them"
     },
     {
      "path": "crates/zikaron-anchor/src/scan/width_tests.rs",
@@ -3071,6 +3191,10 @@
      "name": "what_was_sent_before_is_asked_about_by_its_hashes"
     },
     {
+     "path": "crates/zikaron-cli/src/sealedsend.rs",
+     "name": "a_ledger_read_that_did_not_read_is_answered_by_its_reason_not_an_empty_queue"
+    },
+    {
      "path": "crates/zikaron-cli/tests/sealedsend.rs",
      "name": "a_batch_no_node_holds_is_signed_again_only_unused_and_only_on_send"
     },
@@ -3140,6 +3264,14 @@
     },
     {
      "path": "crates/zikaron-send/src/keep.rs",
+     "name": "a_ledger_read_that_does_not_read_is_handed_back_by_its_own_reason_and_is_not_an_empty_queue"
+    },
+    {
+     "path": "crates/zikaron-send/src/keep.rs",
+     "name": "the_owed_read_says_which_step_did_not_read"
+    },
+    {
+     "path": "crates/zikaron-send/src/keep.rs",
      "name": "the_queue_follows_only_a_reading_that_is_whole_and_keeps_as_read_only_from_a_complete_one"
     },
     {
@@ -3200,6 +3332,10 @@
     },
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
+     "name": "a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind"
+    },
+    {
+     "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
      "name": "a_receipt_waited_on_beside_another_chains_node_is_read_landed_and_that_node_is_asked_nothing_past_its_chain"
     },
     {
@@ -3213,6 +3349,10 @@
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
      "name": "a_table_with_no_node_of_the_chain_is_refused_at_the_estimate_by_name"
+    },
+    {
+     "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
+     "name": "funds_landed_in_the_block_one_node_has_not_reached_are_read_once_it_reaches_it"
     },
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
@@ -3256,6 +3396,7 @@
     "crates/zikaron-anchor/tests/asking.rs",
     "crates/zikaron-anchor/tests/fee_lower_median.rs",
     "crates/zikaron-anchor/tests/gaps.rs",
+    "crates/zikaron-anchor/tests/log_index_default.rs",
     "crates/zikaron-anchor/tests/named_facts.rs",
     "crates/zikaron-anchor/tests/places.rs",
     "crates/zikaron-send/src/agree.rs",
@@ -3594,7 +3735,15 @@
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
+     "name": "a_read_left_behind_still_asks_the_log_index_its_action_was_given"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/action.rs",
      "name": "a_receipt_lets_go_only_the_heads_below_its_block"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/action.rs",
+     "name": "a_wait_that_makes_way_for_a_limited_node_keeps_the_head_the_action_already_heard"
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
@@ -3603,6 +3752,10 @@
     {
      "path": "crates/zikaron-anchor/src/action.rs",
      "name": "every_read_of_logs_by_several_nodes_goes_through_the_one_entry"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/action.rs",
+     "name": "every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors"
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
@@ -3933,6 +4086,22 @@
      "name": "receipts_that_differ_by_block_are_not_included"
     },
     {
+     "path": "crates/zikaron-anchor/tests/log_index_default.rs",
+     "name": "a_read_naming_no_address_in_an_action_that_named_no_log_index_asks_the_process_default_first"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/log_index_default.rs",
+     "name": "a_read_with_an_address_in_an_action_that_named_no_log_index_asks_the_process_default_first"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/log_index_default.rs",
+     "name": "a_read_with_no_action_open_asks_the_process_default_first"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/log_index_default.rs",
+     "name": "an_action_that_names_an_empty_table_asks_no_log_index"
+    },
+    {
      "path": "crates/zikaron-anchor/tests/named_facts.rs",
      "name": "a_method_with_members_it_may_lack_reads_its_facts_and_those_members"
     },
@@ -4010,6 +4179,10 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
      "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
     },
     {
@@ -4023,6 +4196,10 @@
     {
      "path": "crates/zikaron-send/src/node.rs",
      "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
@@ -4046,11 +4223,11 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_preset_node"
+     "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_seeded_log_index_node_is_read_only_while_the_chain_still_reads_a_preset_node_and_one_added_by_hand_always"
+     "name": "a_seeded_log_index_node_is_read_while_the_chain_reads_a_public_node_and_one_added_by_hand_always"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
@@ -4078,6 +4255,10 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/zikaron-send/src/node.rs",
      "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
     },
     {
@@ -4094,6 +4275,10 @@
     },
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
+     "name": "a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind"
+    },
+    {
+     "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
      "name": "a_receipt_waited_on_beside_another_chains_node_is_read_landed_and_that_node_is_asked_nothing_past_its_chain"
     },
     {
@@ -4107,6 +4292,10 @@
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
      "name": "a_table_with_no_node_of_the_chain_is_refused_at_the_estimate_by_name"
+    },
+    {
+     "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
+     "name": "funds_landed_in_the_block_one_node_has_not_reached_are_read_once_it_reaches_it"
     },
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
@@ -4179,6 +4368,10 @@
     {
      "path": "crates/app/tests/cli.rs",
      "name": "a_disk_failure_says_the_systems_words_in_detail"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger"
     },
     {
      "path": "crates/app/tests/cli.rs",
@@ -4831,6 +5024,10 @@
     },
     {
      "path": "crates/app/tests/cli.rs",
+     "name": "a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
      "name": "a_grant_missing_a_member_is_told_by_its_shape_before_any_chain"
     },
     {
@@ -5297,6 +5494,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_held_by_this_process_until_told"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "a_write_for_a_home_left_is_under_its_own_lock"
     },
     {
@@ -5318,6 +5519,18 @@
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "the_next_batch_after_a_write_is_read_with_its_table"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_a_second_window_on_a_home_whose_first_let_its_turn_go_reads"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_with_the_command_line_on_its_turn_the_first_window_writes_and_the_next_reads"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -5682,6 +5895,10 @@
     {
      "path": "crates/zikaron-seal/src/handover.rs",
      "name": "the_pen_goes_with_the_ledger_and_comes_back_only_by_its_return"
+    },
+    {
+     "path": "crates/zikaron-seal/src/writer.rs",
+     "name": "a_window_present_is_held_apart_from_the_turn_and_a_second_is_told_whose_it_is"
     },
     {
      "path": "crates/zikaron-seal/src/writer.rs",
@@ -6665,6 +6882,7 @@
     "crates/app/tests/checks_more/window_b10_layout.rs",
     "crates/app/tests/checks_more/window_habits.rs",
     "crates/app/tests/checks_more/wiring_points.rs",
+    "crates/app/tests/no_window_said.rs",
     "crates/app/tests/sync_clock.rs",
     "crates/app/tests/zone_years.rs",
     "crates/zikaron-ui/Cargo.toml",
@@ -7110,6 +7328,18 @@
      "name": "every_registration_point_is_called_by_its_component_and_answered_by_the_product"
     },
     {
+     "path": "crates/app/tests/no_window_said.rs",
+     "name": "stderr_is_unread_when_it_is_the_null_device_and_read_when_a_pipe_or_a_file"
+    },
+    {
+     "path": "crates/app/tests/no_window_said.rs",
+     "name": "the_data_folder_sentence_says_what_happened_then_what_to_do"
+    },
+    {
+     "path": "crates/app/tests/no_window_said.rs",
+     "name": "with_no_one_reading_stderr_each_no_window_sentence_is_a_dialog_and_otherwise_only_the_line"
+    },
+    {
      "path": "crates/app/tests/sync_clock.rs",
      "name": "the_same_day_says_the_clock_and_another_day_the_date_too"
     },
@@ -7495,6 +7725,10 @@
     },
     {
      "path": "crates/zikaron-ui/tests/layers.rs",
+     "name": "a_notice_in_a_card_or_a_sheet_is_drawn_without_a_box_and_on_a_page_with_one"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/layers.rs",
      "name": "a_passcode_row_under_a_sheet_takes_no_keys"
     },
     {
@@ -7535,6 +7769,10 @@
     },
     {
      "path": "crates/zikaron-ui/tests/layers.rs",
+     "name": "a_sheets_pressable_rows_light_one_size_of_block_clear_of_the_lines_between_them"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/layers.rs",
      "name": "a_toast_takes_no_press_beside_it_and_lies_above_a_sheet"
     },
     {
@@ -7548,6 +7786,14 @@
     {
      "path": "crates/zikaron-ui/tests/layers.rs",
      "name": "every_overlay_is_placed_in_one_place"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/layers.rs",
+     "name": "every_row_of_a_menu_lights_one_size_of_block_clear_of_its_lines"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/layers.rs",
+     "name": "every_row_of_a_pick_list_lights_one_size_of_block_the_first_under_the_search_field_too"
     },
     {
      "path": "crates/zikaron-ui/tests/layers.rs",
@@ -7836,6 +8082,10 @@
     {
      "path": "crates/zikaron-ui/tests/setting_rows.rs",
      "name": "a_length_setting_saves_its_parts_total_on_enter"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/setting_rows.rs",
+     "name": "a_row_that_opens_opens_from_its_value_words_and_a_plain_value_stays_selectable"
     },
     {
      "path": "crates/zikaron-ui/tests/setting_rows.rs",
@@ -8305,6 +8555,10 @@
     },
     {
      "path": "crates/app/tests/cli.rs",
+     "name": "a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
      "name": "a_grant_missing_a_member_is_told_by_its_shape_before_any_chain"
     },
     {
@@ -8625,6 +8879,10 @@
     },
     {
      "path": "crates/app/tests/cli.rs",
+     "name": "a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
      "name": "a_grant_missing_a_member_is_told_by_its_shape_before_any_chain"
     },
     {
@@ -8806,6 +9064,14 @@
     {
      "path": "crates/app/tests/desk.rs",
      "name": "a_door_that_breaks_or_cannot_be_reached_is_named"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "a_file_or_work_the_package_does_not_hold_is_a_record_that_does_not_stand"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "a_refusal_through_the_desktop_says_what_to_do_next_on_its_second_line"
     },
     {
      "path": "crates/app/tests/desk.rs",
@@ -9042,6 +9308,7 @@
     "crates/app/macos_sdk.rs",
     "crates/app/src/about.rs",
     "crates/app/src/zlibx.rs",
+    "crates/zikaron-os/src/version.rs",
     "crates/zikaron-pack/Cargo.toml",
     "crates/zikaron-pack/src/art.rs",
     "crates/zikaron-pack/src/elf.rs",
@@ -9090,6 +9357,14 @@
     {
      "path": "crates/app/src/about.rs",
      "name": "the_own_licence_is_the_packages_page"
+    },
+    {
+     "path": "crates/zikaron-os/src/version.rs",
+     "name": "a_release_says_three_numbers_and_a_small_version_four"
+    },
+    {
+     "path": "crates/zikaron-os/src/version.rs",
+     "name": "the_small_number_is_read_with_or_without_its_line_end"
     },
     {
      "path": "crates/zikaron-pack/src/elf.rs",
@@ -9190,6 +9465,18 @@
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
      "name": "a_shortcut_is_read_to_the_program_it_opens"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_small_version_is_written_into_the_installer_as_its_first_three_numbers"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_small_versions_installer_is_named_by_all_four_numbers_and_holds_three"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/msi.rs",
+     "name": "a_small_versions_program_keeps_the_releases_file_number_so_either_installs_over_the_other"
     },
     {
      "path": "crates/zikaron-pack/tests/msi.rs",
@@ -9329,6 +9616,14 @@
     },
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "every_package_is_named_by_the_version_the_packaging_tool_says"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "no_program_says_its_manifests_three_numbers_for_its_version"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
      "name": "the_appimage_is_made_of_the_pinned_runtime_only"
     },
     {
@@ -9370,6 +9665,14 @@
     {
      "path": "crates/zikaron-pack/src/paths.rs",
      "name": "this_machines_paths_are_found_in_either_width"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "every_package_is_named_by_the_version_the_packaging_tool_says"
+    },
+    {
+     "path": "crates/zikaron-pack/tests/packaging.rs",
+     "name": "no_program_says_its_manifests_three_numbers_for_its_version"
     },
     {
      "path": "crates/zikaron-pack/tests/packaging.rs",
@@ -9788,6 +10091,10 @@
     },
     {
      "path": "crates/app/tests/checks.rs",
+     "name": "the_read_of_the_places_that_fixes_none_is_left_to_the_bench"
+    },
+    {
+     "path": "crates/app/tests/checks.rs",
      "name": "the_send_card_says_when_its_cap_is_the_fallback"
     },
     {
@@ -10156,6 +10463,18 @@
     },
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_apart"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_copy_dropped_takes_its_proofs_folder_and_keeps_one_holding_anything_else"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_copy_not_in_the_list_is_named_as_not_in_the_list_with_what_to_do"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
      "name": "a_door_that_cannot_open_is_kept_by_name"
     },
     {
@@ -10173,6 +10492,10 @@
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
      "name": "a_request_waiting_when_the_desktop_locks_is_told_it_closed"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_review_asked_while_the_window_reviews_is_answered_by_that_review"
     },
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
@@ -10297,6 +10620,10 @@
     {
      "path": "crates/app/tests/cli.rs",
      "name": "a_disk_failure_says_the_systems_words_in_detail"
+    },
+    {
+     "path": "crates/app/tests/cli.rs",
+     "name": "a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger"
     },
     {
      "path": "crates/app/tests/cli.rs",
@@ -10484,6 +10811,14 @@
     },
     {
      "path": "crates/app/tests/desk.rs",
+     "name": "a_file_or_work_the_package_does_not_hold_is_a_record_that_does_not_stand"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
+     "name": "a_refusal_through_the_desktop_says_what_to_do_next_on_its_second_line"
+    },
+    {
+     "path": "crates/app/tests/desk.rs",
      "name": "an_output_place_left_out_is_not_asked_for_and_one_given_goes_whole"
     },
     {
@@ -10521,6 +10856,10 @@
     {
      "path": "crates/zikaron-cli/src/sealed.rs",
      "name": "a_ledgers_home_is_the_directory_it_is_in"
+    },
+    {
+     "path": "crates/zikaron-cli/src/sealedsend.rs",
+     "name": "a_ledger_read_that_did_not_read_is_answered_by_its_reason_not_an_empty_queue"
     },
     {
      "path": "crates/zikaron-glue/src/door.rs",
@@ -10900,7 +11239,11 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
-     "name": "a_home_made_in_test_mode_adds_and_moves_to_no_chain_and_the_test_chain_is_otherwise_a_chain_like_any"
+     "name": "a_first_chain_of_ones_own_keeps_a_chain_beside_the_row_the_owner_added_and_lets_the_untouched_presets_go"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_made_in_test_mode_adds_a_chain_of_its_own_moves_to_none_and_the_test_chain_is_otherwise_a_chain_like_any"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -10908,7 +11251,31 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_choosing_the_main_row_keeps_a_chain_beside_it_the_owner_added_with_its_own_node"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_keeps_the_nodes_its_owner_gave_a_preset_beside_the_main_row_through_another_row"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_home_with_no_ledger_takes_the_row_chosen_even_once_its_nodes_were_changed_and_keeps_them_for_its_own_row"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_watching_op_mainnet_by_its_owners_node_is_refused_the_test_row"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_watching_op_sepolia_by_its_owners_node_takes_the_test_row_and_keeps_the_node"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_watching_sepolia_takes_the_test_row_with_sepolia_its_writing_chain"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_with_no_ledger_whose_owner_gave_the_presets_op_mainnet_a_node_is_refused_the_test_row"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -10916,7 +11283,15 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_known_chain_added_on_a_public_node_takes_its_log_index_in_sight_and_one_cleared_is_not_put_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_ledger_continuing_an_old_one_takes_only_its_closing_succession_and_takes_it_first"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_ledger_there_but_unreadable_still_refuses_the_move"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -10932,6 +11307,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_preset_node_written_another_way_is_the_preset_node_for_its_log_index"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_rest_key_stays_while_any_home_of_this_machine_has_a_row_of_its_service_or_is_not_read"
     },
     {
@@ -10940,7 +11319,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
-     "name": "a_test_home_adds_moves_and_removes_no_chain_of_its_set"
+     "name": "a_test_home_adds_and_removes_a_chain_of_its_own_and_moves_or_removes_none_of_its_set"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -10952,6 +11331,18 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "an_identity_imported_on_a_network_of_its_own_moves_to_the_chain_it_added_and_writes_once_its_tail_is_checked"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "an_imported_keystore_moves_to_a_chain_of_its_own_before_its_ledger_is_built"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "an_imported_private_key_moves_to_a_chain_of_its_own_before_its_ledger_is_built"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "an_old_home_on_a_preset_row_takes_its_log_index_node_on_opening_and_one_removed_stays_removed"
     },
     {
@@ -10960,11 +11351,23 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "an_old_main_home_with_one_chain_keeps_one_chain_on_opening"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "an_old_test_home_takes_op_sepolia_on_opening_once_its_contracts_pass_and_never_twice"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "base_is_added_from_its_preset_once_its_three_contracts_pass"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "how_much_a_move_carries_is_said_only_where_there_is_a_ledger_to_carry_from"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "imported_words_move_to_a_chain_of_their_own_and_write_once_the_tail_checks"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -10984,7 +11387,19 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "the_add_network_card_shows_the_log_index_filled_in_follows_the_nodes_typed_and_leaves_one_cleared_alone"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "the_door_moves_an_imported_identity_to_the_chain_it_added_as_the_window_does"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "the_key_an_audit_of_another_is_kept_under_carries_the_chains_written_to_before"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "the_network_menu_closed_names_the_test_network_while_test_mode_is_on"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
@@ -11032,6 +11447,14 @@
     },
     {
      "path": "crates/app/tests/headless_vault.rs",
+     "name": "a_home_chosen_for_test_mode_from_the_command_line_lays_the_three_test_chains"
+    },
+    {
+     "path": "crates/app/tests/headless_vault.rs",
+     "name": "a_home_chosen_mainnet_from_the_command_line_lays_the_three_preset_chains"
+    },
+    {
+     "path": "crates/app/tests/headless_vault.rs",
      "name": "a_home_handed_over_from_another_environment_is_handed_over_on_the_machine_it_lies_in"
     },
     {
@@ -11049,6 +11472,14 @@
     {
      "path": "crates/app/tests/headless_vault.rs",
      "name": "a_machine_with_only_a_home_builds_its_vault_from_files_and_its_first_run_lands_as_the_window_lands_it"
+    },
+    {
+     "path": "crates/app/tests/headless_vault.rs",
+     "name": "a_rooted_home_with_no_writing_chain_choosing_mainnet_lays_the_three_preset_chains"
+    },
+    {
+     "path": "crates/app/tests/headless_vault.rs",
+     "name": "a_rooted_home_with_no_writing_chain_choosing_the_test_row_is_in_test_mode_with_the_three_test_chains"
     },
     {
      "path": "crates/app/tests/headless_vault.rs",
@@ -11205,6 +11636,10 @@
     {
      "path": "crates/zikaron-seal/src/unfetched.rs",
      "name": "the_mark_reads_back_as_written"
+    },
+    {
+     "path": "crates/zikaron-seal/src/writer.rs",
+     "name": "a_window_present_is_held_apart_from_the_turn_and_a_second_is_told_whose_it_is"
     },
     {
      "path": "crates/zikaron-seal/src/writer.rs",
@@ -11522,6 +11957,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_held_by_this_process_until_told"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "a_write_for_a_home_left_is_under_its_own_lock"
     },
     {
@@ -11543,6 +11982,18 @@
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "the_next_batch_after_a_write_is_read_with_its_table"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_a_second_window_on_a_home_whose_first_let_its_turn_go_reads"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "writing_alone_with_the_command_line_on_its_turn_the_first_window_writes_and_the_next_reads"
     },
     {
      "path": "crates/app/tests/frame_reads.rs",
@@ -12299,12 +12750,44 @@
      "name": "a_staying_update_notice_follows_a_change_of_language"
     },
     {
+     "path": "crates/app/tests/checks_more/update_turn.rs",
+     "name": "the_first_opening_of_a_small_version_writes_the_switch_on_and_a_choice_is_never_undone"
+    },
+    {
+     "path": "crates/app/tests/checks_more/update_turn.rs",
+     "name": "turning_the_switch_off_takes_a_small_versions_notice_away_and_leaves_a_releases"
+    },
+    {
      "path": "crates/app/tests/update_check.rs",
      "name": "a_found_release_is_told_once_a_run_or_fetched_when_downloading_is_on"
     },
     {
      "path": "crates/app/tests/update_check.rs",
+     "name": "a_fourth_number_orders_above_its_three_and_below_the_next_and_is_said_as_written"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_package_held_to_its_checksum_only_comes_back_as_that_after_a_restart"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_release_version_is_offered_releases_only_whatever_else_is_listed"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
      "name": "a_restart_restores_only_a_verified_higher_package_whose_digest_still_matches"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_small_version_is_never_downloaded_by_itself_and_never_said_to_be_verified"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_small_version_is_not_behind_the_release_it_grew_from"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_small_versions_packages_carry_its_fourth_number"
     },
     {
      "path": "crates/app/tests/update_check.rs",
@@ -12348,11 +12831,27 @@
     },
     {
      "path": "crates/app/tests/update_check.rs",
+     "name": "the_switch_decides_whether_small_versions_are_offered_on_a_release_and_on_a_small_version_alike"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "the_switch_has_three_states_and_only_a_choice_is_written"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "this_build_says_the_version_its_manifest_and_its_small_number_make"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
      "name": "this_machines_version_is_the_one_set_for_a_test_and_else_its_own"
     },
     {
      "path": "crates/app/tests/update_check.rs",
-     "name": "versions_read_three_numbers_and_nothing_else"
+     "name": "turning_the_switch_puts_away_what_the_other_line_answered"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "versions_read_three_numbers_or_a_small_versions_four_and_nothing_else"
     }
    ],
    "nameZh": "检查与下载更新"
@@ -12615,6 +13114,7 @@
     "crates/zikaron-seal/src/readnets.rs",
     "crates/zikaron-send/src/book.rs",
     "crates/zikaron-send/src/issue.rs",
+    "crates/zikaron-send/src/kitsindex.rs",
     "crates/zikaron-send/src/notices.rs",
     "crates/zikaron-send/src/one.rs",
     "crates/zikaron-send/src/recipient.rs",
@@ -12677,6 +13177,18 @@
    "why": "this product's own vault versions, record names, grant package names, export and verify pages and refusal words, declared by the shared test root (`checks.rs`); each product writes its own.",
    "paths": [
     "crates/app/tests/checks_more/r30b3.rs"
+   ]
+  },
+  {
+   "why": "this product's own grant list, grant details, revoke sheet and revocation history naming the grant each one replaces or is replaced by, declared by the shared test root (`checks.rs`); each product tests its own pages.",
+   "paths": [
+    "crates/app/tests/checks_more/grant_links.rs"
+   ]
+  },
+  {
+   "why": "this product's own check page read against a preset registry on a stand-in node, asking no logs before the contract's deployment block, declared by the shared test root (`checks.rs`); each product tests its own pages.",
+   "paths": [
+    "crates/app/tests/checks_more/log_floor.rs"
    ]
   },
   {
@@ -12789,6 +13301,12 @@
    ]
   },
   {
+   "why": "this product's own small version number (0 for a release), read by `zikaron_os::version` when each program is built and by `flake.nix`; each product writes its own.",
+   "paths": [
+    "crates/zikaron-os/small-version"
+   ]
+  },
+  {
    "why": "this product's own answer to where the machine directory sits when no pointer names it, called by one name from the machine component's file so it carries no product content; each product writes its own.",
    "paths": [
     "crates/zikaron-os/src/own.rs"
@@ -12886,6 +13404,12 @@
     "crates/app/src/bridge.rs",
     "crates/app/src/window/bridge.rs",
     "crates/app/tests/checks_more/bridge.rs"
+   ]
+  },
+  {
+   "why": "this product's own file of each node question (`own::asks_out`, `ZIKARON_ASKS_OUT`): the receiver this product installs on the node-answer watch and the lines it writes; each product writes its own receiver or none.",
+   "paths": [
+    "crates/app/tests/asks_out.rs"
    ]
   }
  ],

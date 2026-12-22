@@ -241,6 +241,7 @@ fn judged(method: &str, params: &Value, answers: Vec<(String, Result<W, Missing>
         }
     }
     missing.extend(not_numbers);
+    let behind: Vec<String> = if waiting && crate::action::names_a_block(method, params) { missing.iter().filter(|(_, m)| matches!(m, Missing::Trouble(t) if crate::said::block_not_there(t))).map(|(n, _)| n.clone()).collect() } else { Vec::new() };
     if matches!(rule, Rule::Reached | Rule::Most(_) | Rule::Middle(_)) {
         let good = read;
         let key = |v: &Value| number_of(rule, v);
@@ -301,9 +302,9 @@ fn judged(method: &str, params: &Value, answers: Vec<(String, Result<W, Missing>
         }
     }
     let names: Vec<String> = runs.iter().map(|(n, _)| n.clone()).collect();
-    let waits = |sources: &[String]| (waiting || NOT_YET_METHODS.contains(&method)) && !later.is_empty() && distinct_places(sources.iter().map(String::as_str)) < 2;
+    let waits = |sources: &[String]| (waiting || NOT_YET_METHODS.contains(&method)) && (!later.is_empty() || !behind.is_empty()) && distinct_places(sources.iter().map(String::as_str)) < 2;
     match endpoints::agree(runs) {
-        Ok(r) if waits(&r.sources) => Err(NoReading::NotYet { has: r.sources, not_yet: later.into_iter().map(|(n, _)| n).collect() }),
+        Ok(r) if waits(&r.sources) => Err(NoReading::NotYet { has: r.sources, not_yet: later.into_iter().map(|(n, _)| n).chain(behind).collect() }),
         Ok(r) => {
             let differed = endpoints::left_out(&names, &r);
             let value = with_maybe(method, r.fragment, &whole, &r.sources);

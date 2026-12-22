@@ -99,7 +99,7 @@ fn unreached_why(l: Option<Landed>) -> Option<String> {
 
 fn rel(port: u16, v: u::Version) -> Release {
     let a = |n: &str| u::Asset { name: n.into(), url: format!("https://127.0.0.1:{port}/a/{n}"), size: 1 };
-    Release { version: v, published: "2026-12-20".into(), package: a("p.dmg"), sums: a(u::SUMS), kit: a("k.zkit") }
+    Release { version: v, published: "2026-12-20".into(), package: a("p.dmg"), sums: a(u::SUMS), kit: Some(a("k.zkit")) }
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn a_check_after_a_cancel_goes_out_as_usual() {
         assert!(why.contains(&at), "{round}: the check after a cancel went out to the release page, not stopped before it began: {why:?}");
         assert_eq!(shell.update.phase, Phase::Unreached);
     }
-    shell.update.phase = Phase::Found(rel(port, (0, 2, 9)));
+    shell.update.phase = Phase::Found(rel(port, (0, 2, 9, 0)));
     assert_eq!(apply(&mut shell, Action::CancelUpdate), Applied::Update(u::Did::Cancelled));
     assert_eq!(apply(&mut shell, Action::FetchUpdate), Applied::Started(Kind::UpdateFetch));
     let why = unreached_why(landed(&mut shell, Kind::UpdateFetch)).expect("the download lands");
@@ -152,14 +152,14 @@ fn a_check_in_flight_keeps_the_row_and_its_keys_wait() {
     u::set_source(Some(source_at(stall)));
     let dir = std::env::temp_dir().join(format!("zk-update-turn-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a folder");
-    let ready = u::Ready { version: (0, 2, 9), path: dir.join("p.dmg"), digest: "0x00".into(), block: 3 };
+    let ready = u::Ready { version: (0, 2, 9, 0), path: dir.join("p.dmg"), digest: "0x00".into(), block: 3 };
     let forms = [
         ("unknown", Phase::Unknown, "Check"),
         ("current", Phase::Current, "Check"),
         ("unreached", Phase::Unreached, "Check"),
-        ("found", Phase::Found(rel(stall, (0, 2, 9))), "Fetch"),
-        ("failed", Phase::Failed { release: rel(stall, (0, 2, 9)), sums: true }, "Fetch"),
-        ("unverified", Phase::Unverified(rel(stall, (0, 2, 9))), "Fetch"),
+        ("found", Phase::Found(rel(stall, (0, 2, 9, 0))), "Fetch"),
+        ("failed", Phase::Failed { release: rel(stall, (0, 2, 9, 0)), sums: true }, "Fetch"),
+        ("unverified", Phase::Unverified(rel(stall, (0, 2, 9, 0))), "Fetch"),
         ("ready", Phase::Ready(ready), "Open"),
     ];
     for (name, phase, press) in forms {
@@ -218,20 +218,62 @@ fn a_staying_update_notice_follows_a_change_of_language() {
     app::lang::set(Lang::Zh);
     let (zh, zh_key) = words(Lang::Zh, Key::UpdateToastCan, "0.2.9", Key::UpdateFetchGo);
     let (en, en_key) = words(Lang::En, Key::UpdateToastCan, "0.2.9", Key::UpdateFetchGo);
-    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9))), NoticeStep::Lang(Lang::En), NoticeStep::Lang(Lang::Zh)]);
+    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9, 0))), NoticeStep::Lang(Lang::En), NoticeStep::Lang(Lang::Zh)]);
     assert_eq!(seen[0], NoticeFrame { showing: Some(zh.clone()), keys: vec![zh_key.clone()], waiting: 0 });
     assert_eq!(seen[1], NoticeFrame { showing: Some(en.clone()), keys: vec![en_key.clone()], waiting: 0 }, "the notice and its key in the language switched to");
     assert_eq!(seen[2], NoticeFrame { showing: Some(zh.clone()), keys: vec![zh_key.clone()], waiting: 0 }, "and back");
 
     let (ready_en, install_en) = words(Lang::En, Key::UpdateToastReady, "0.2.9", Key::UpdateInstall);
-    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::Ready((0, 2, 9))), NoticeStep::Wait(0.5), NoticeStep::Other("另一条提示".into()), NoticeStep::Lang(Lang::En), NoticeStep::Wait(5.0)]);
+    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::Ready((0, 2, 9, 0))), NoticeStep::Wait(0.5), NoticeStep::Other("另一条提示".into()), NoticeStep::Lang(Lang::En), NoticeStep::Wait(5.0)]);
     assert_eq!((seen[2].showing.as_deref(), seen[2].waiting), (Some("另一条提示"), 1), "the staying notice waits behind another said later");
     assert_eq!(seen[4], NoticeFrame { showing: Some(ready_en), keys: vec![install_en], waiting: 0 }, "the waiting notice changed with the language too");
 
-    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9))), NoticeStep::Away, NoticeStep::Lang(Lang::En), NoticeStep::Lang(Lang::Zh)]);
+    let (shell, seen) = notice(shell, vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9, 0))), NoticeStep::Away, NoticeStep::Lang(Lang::En), NoticeStep::Lang(Lang::Zh)]);
     assert_eq!(seen[0].showing, Some(zh), "said");
     assert!(seen[1..].iter().all(|f| f.showing.is_none() && f.waiting == 0), "closed or used, a change of language does not say it again: {seen:?}");
 
     let (_, seen) = notice(shell, vec![NoticeStep::Lang(Lang::En), NoticeStep::Lang(Lang::Zh)]);
     assert!(seen.iter().all(|f| f.showing.is_none() && f.waiting == 0), "with no notice, a change of language says nothing");
+}
+
+#[test]
+fn the_first_opening_of_a_small_version_writes_the_switch_on_and_a_choice_is_never_undone() {
+    if super::alone_in(module_path!(), "the_first_opening_of_a_small_version_writes_the_switch_on_and_a_choice_is_never_undone") {
+        return;
+    }
+    let (release, small) = ((0, 2, 9, 0), (0, 2, 9, 1));
+    let stored = || app::machine::read().expect("the machine's settings").update_small;
+    let open = |v: u::Version, window: bool| {
+        u::set_here(Some(v));
+        let mut shell = booted();
+        shell.update.auto = window;
+        let before = shell.machine.takes_small();
+        shell.keep_small_line();
+        (before, shell)
+    };
+    let (on, _) = open(release, true);
+    assert_eq!((on, stored()), (false, None), "a release: off, and nothing written");
+    let (on, _) = open(small, false);
+    assert_eq!((on, stored()), (true, None), "no window opened: nothing written");
+    let (on, shell) = open(small, true);
+    assert_eq!((on, stored(), shell.machine.update_small), (true, Some(true), Some(true)), "a small version's first opening");
+    let (on, mut shell) = open(release, true);
+    assert_eq!((on, stored()), (true, Some(true)), "the release after it still takes small versions");
+    assert_eq!(apply(&mut shell, Action::SetUpdateSmall { on: false }), Applied::Update(u::Did::SmallSet(false)));
+    assert_eq!((shell.machine.takes_small(), stored()), (false, Some(false)));
+    let (on, _) = open(small, true);
+    assert_eq!((on, stored()), (false, Some(false)), "turned off, a small version does not turn it on again");
+    u::set_here(None);
+}
+
+#[test]
+fn turning_the_switch_off_takes_a_small_versions_notice_away_and_leaves_a_releases() {
+    if super::alone_in(module_path!(), "turning_the_switch_off_takes_a_small_versions_notice_away_and_leaves_a_releases") {
+        return;
+    }
+    let (shell, seen) = notice(booted(), vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9, 1))), NoticeStep::Relined(false), NoticeStep::Wait(1.0)]);
+    assert!(seen[0].showing.as_deref().is_some_and(|s| s.contains("0.2.9.1")), "{seen:?}");
+    assert_eq!(seen[2].showing, None, "the small version's notice goes with the switch");
+    let (_, seen) = notice(shell, vec![NoticeStep::Say(Say::CanUpdate((0, 2, 9, 0))), NoticeStep::Relined(false), NoticeStep::Wait(1.0)]);
+    assert!(seen[2].showing.as_deref().is_some_and(|s| s.contains("0.2.9")), "a release's stays: {seen:?}");
 }

@@ -1,5 +1,16 @@
+#[cfg(not(target_os = "macos"))]
 pub(super) fn say_without_window(line: &str, _sentence: &str) {
     eprintln!("{line}");
+}
+
+pub(super) fn unread(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    zikaron_os::is_null_device(fd)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn stderr_unread() -> bool {
+    use std::os::fd::AsFd;
+    unread(std::io::stderr().as_fd())
 }
 
 pub(super) fn zone_rules() -> Option<super::Zone> {

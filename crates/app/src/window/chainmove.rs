@@ -56,7 +56,7 @@ impl Win {
             |ui, _me| {
                 let phase = if auditing && !in_step { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = key::show(ui, key::Key::new(t(Key::ChainMoveGo), Role::Commit).enabled(!in_flight && in_step).phase(phase).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {

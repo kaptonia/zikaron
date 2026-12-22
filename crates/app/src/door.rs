@@ -256,13 +256,15 @@ pub fn refused(f: &Fault) -> Reply {
         (Some(zikaron_glue::door::Own::ChainUnread | zikaron_glue::door::Own::Face), Some(m)) => m.to_string(),
         _ => tail,
     };
-    Reply::Refused { code, tail, network, zh, en, own }
+    let landing = f.landing_trouble().map(|t| t.code().to_string());
+    let next = Some(crate::lang::both_of(|| f.next())).filter(|w| !w.zh.is_empty() && !w.en.is_empty()).map(|w| (w.zh, w.en));
+    Reply::Refused { code, tail, network, zh, en, own, landing, next }
 }
 
 pub fn face_reply(state: &crate::facex::State) -> Reply {
     let unread = |tail: String| {
         let (zh, en) = crate::lang::both(Known::FaceUnread.what());
-        Reply::Refused { code: Known::FaceUnread.as_str().to_string(), tail, network: true, zh: zh.to_string(), en: en.to_string(), own: Some(zikaron_glue::door::Own::Face) }
+        Reply::Refused { code: Known::FaceUnread.as_str().to_string(), tail, network: true, zh: zh.to_string(), en: en.to_string(), own: Some(zikaron_glue::door::Own::Face), landing: None, next: None }
     };
     match state {
         crate::facex::State::Read(b) => Reply::Face {
@@ -282,7 +284,7 @@ pub fn joined_reply(j: &crate::facex::Joined) -> Reply {
             crate::facex::State::Unread => Err(face_reply(&p.state)),
             crate::facex::State::NotRead(m) => {
                 let (zh, en) = crate::lang::both(Known::FaceUnread.what());
-                Err(Reply::Refused { code: Known::FaceUnread.as_str().to_string(), tail: format!("root {} {}", p.other.hex(), crate::facex::missing_machine(m)), network: true, zh: zh.to_string(), en: en.to_string(), own: Some(zikaron_glue::door::Own::Face) })
+                Err(Reply::Refused { code: Known::FaceUnread.as_str().to_string(), tail: format!("root {} {}", p.other.hex(), crate::facex::missing_machine(m)), network: true, zh: zh.to_string(), en: en.to_string(), own: Some(zikaron_glue::door::Own::Face), landing: None, next: None })
             }
         }
     };
@@ -532,7 +534,8 @@ impl Shell {
             _ => String::new(),
         };
         let first = crate::cli_local::answers_first(&act);
-        let reads = act.reads_only();
+        let joins = act.reads_only() || (matches!(act, Action::ReviewVault) && !self.vault_changed);
+        let again = matches!(act, Action::ReviewVault);
         self.door_acting = true;
         self.door_first = first;
         let got = crate::action::apply(self, act);
@@ -545,7 +548,8 @@ impl Shell {
             Applied::Started(Kind::Verify) if serial_of(Kind::Verify).is_some() => self.door_doing = serial_of(Kind::Verify).map(|serial| Doing::Verify { answer, serial, then_to }),
             Applied::Started(Kind::Gate) if serial_of(Kind::Gate).is_some() => self.door_doing = serial_of(Kind::Gate).map(|serial| Doing::Gate { answer, serial, verb: verb.filter(|_| first), args }),
             Applied::Started(Kind::Rotate) if verb == Some("migrate") && serial_of(Kind::Rotate).is_some() => self.door_doing = serial_of(Kind::Rotate).map(|serial| Doing::Landing { answer, serial, kind: Kind::Rotate, verb, args }),
-            Applied::Refused(k) if reads && serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Landing { answer, serial, kind: k, verb, args }),
+            Applied::Refused(k) if joins && serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Landing { answer, serial, kind: k, verb, args }),
+            Applied::Refused(Kind::Review) if again && serial_of(Kind::Review).is_some() => self.door_doing = serial_of(Kind::Review).map(|serial| Doing::Fresh { answer, serial, then: Box::new(Action::ReviewVault), args }),
             Applied::Started(k @ (Kind::CleanList | Kind::Clean)) if serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Clean { answer, serial }),
             Applied::Started(Kind::Persona) if serial_of(Kind::Persona).is_some() => self.door_doing = serial_of(Kind::Persona).map(|serial| Doing::Persona { answer, serial }),
             Applied::Started(Kind::FaceJoined) if serial_of(Kind::FaceJoined).is_some() => self.door_doing = serial_of(Kind::FaceJoined).map(|serial| Doing::Joined { answer, serial }),

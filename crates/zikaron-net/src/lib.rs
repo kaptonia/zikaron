@@ -9,10 +9,10 @@ mod keep;
 pub mod pac;
 mod route;
 
-pub use dial::{CONNECT_CAP, STAGGER};
+pub use dial::{held_to_loopback, CONNECT_CAP, LOOPBACK_ONLY_VAR, STAGGER};
 pub use keep::{close_down, cuts, open_up, IDLE_KEEP, PER_PLACE};
 pub use pac::{Auto, PacTrouble};
-pub use route::{excepted, follow_the_system, follow_the_terminal, script_trouble_for, script_trouble_last, is_local, is_loopback, proxy_of, proxy_text_shown, read_choice, read_system_with, set_choice, way_for, way_shown, way_shown_under, way_under, Auth, Choice, Kind, NotAProxy, Proxy, Reading, Script, Secret, SystemProxies, Way, SYSTEM_FRESH, SYSTEM_READ_CAP};
+pub use route::{excepted, follow_the_system, follow_the_terminal, script_trouble_for, script_trouble_last, is_local, is_loopback, only_nearby, proxy_of, proxy_text_shown, read_choice, read_system_with, set_choice, way_for, way_shown, way_shown_under, way_under, Auth, Choice, Kind, NotAProxy, Proxy, Reading, Script, Secret, SystemProxies, Way, SYSTEM_FRESH, SYSTEM_READ_CAP};
 
 pub const USER_AGENT: &str = "ZIKARON";
 
@@ -161,11 +161,12 @@ pub fn read_address(url: &str) -> Result<Target, NotAnAddress> {
         "https" => Scheme::Https,
         _ => return Err(NotAnAddress::Scheme),
     };
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(i) if rest[i..].starts_with('/') => (&rest[..i], rest[i..].to_string()),
+        Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
+        None => (rest, "/".to_string()),
     };
-    if authority.contains('@') || blank_or_control(authority) || blank_or_control(path) {
+    if authority.contains('@') || blank_or_control(authority) || blank_or_control(&path) {
         return Err(NotAnAddress::Shape);
     }
     let port_of = |p: &str| p.parse::<u16>().map_err(|_| NotAnAddress::Port);
@@ -187,7 +188,7 @@ pub fn read_address(url: &str) -> Result<Target, NotAnAddress> {
     if host.is_empty() {
         return Err(NotAnAddress::Host);
     }
-    Ok(Target { scheme, host: host.to_ascii_lowercase(), port, path: path.to_string() })
+    Ok(Target { scheme, host: host.to_ascii_lowercase(), port, path })
 }
 
 impl Target {
@@ -1130,7 +1131,7 @@ mod tests {
         assert_eq!(parse("https://a.example:+8443/").map(|t| t.port), Some(8443));
         assert!(parse("https://a.example,https://b.example").is_none());
         assert_eq!(parse("HTTPS://a.example/").map(|t| t.scheme), Some(Scheme::Https));
-        assert_eq!(parse("https://a.example?x=1").map(|t| t.host), Some("a.example?x=1".into()));
+        assert_eq!(parse("https://a.example?x=1").map(|t| (t.host, t.path)), Some(("a.example".into(), "/?x=1".into())));
         assert_eq!(parse("http://::1:8545").map(|t| (t.host, t.port)), Some(("::1".into(), 8545)));
         assert_eq!(parse("https://a.example:0/").map(|t| t.port), Some(0));
         assert_eq!(parse("https://a.example:65535/").map(|t| t.port), Some(65535));

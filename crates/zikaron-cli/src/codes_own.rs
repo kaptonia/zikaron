@@ -53,6 +53,9 @@ pub enum Reason {
     Extract,
     Addressed,
     KitPath,
+    Io,
+    BadPath,
+    DuplicatePath,
     FaceRefused,
     CredentialPassMissing,
     CredentialPassUnknown,
@@ -117,6 +120,9 @@ impl Reason {
             Reason::Extract => "E_EXTRACT",
             Reason::Addressed => "E_ADDRESSED",
             Reason::KitPath => "E_KIT_PATH",
+            Reason::Io => "E_IO",
+            Reason::BadPath => "E_BAD_PATH",
+            Reason::DuplicatePath => "E_DUPLICATE_PATH",
             Reason::FaceRefused => "E_FACE_REFUSED",
             Reason::CredentialPassMissing => "E_CREDENTIAL_PASS_MISSING",
             Reason::CredentialPassUnknown => "E_CREDENTIAL_PASS_UNKNOWN",
@@ -126,7 +132,7 @@ impl Reason {
         }
     }
 
-    pub const ALL: [Reason; 58] = [
+    pub const ALL: [Reason; 61] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -179,6 +185,9 @@ impl Reason {
         Reason::Extract,
         Reason::Addressed,
         Reason::KitPath,
+        Reason::Io,
+        Reason::BadPath,
+        Reason::DuplicatePath,
         Reason::FaceRefused,
         Reason::CredentialPassMissing,
         Reason::CredentialPassUnknown,
@@ -200,6 +209,16 @@ pub fn desk_names() -> Vec<&'static str> {
         }
     }
     out
+}
+
+pub fn landing_reason(code: &str) -> Reason {
+    match code {
+        "E_OCCUPIED" => desk_reason("OCCUPIED").map_or(Reason::Io, |(r, _)| r),
+        "E_BAD_PATH" => Reason::BadPath,
+        "E_DUPLICATE_PATH" => Reason::DuplicatePath,
+        "E_KIT" => Reason::Kit,
+        _ => Reason::Io,
+    }
 }
 
 pub fn desk_reason(code: &str) -> Option<(Reason, Option<&'static str>)> {

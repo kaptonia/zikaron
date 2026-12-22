@@ -4,7 +4,12 @@
 
 Version 0.2.4
 
+Latest interim release: [0.2.4.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.4.1) (not anchored)
+
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
+
+The `main` branch is in development; the stable version is on the [`stable`](https://github.com/kaptonia/zikaron/tree/stable) branch and the
+[release page](https://github.com/kaptonia/zikaron/releases).
 
 A desktop workbench built on the zikaron/2 ledger law. It can create one unique identity; the platform accounts,
 on-chain addresses and display name are signed into the ledger by the identity itself, and anyone can read and
@@ -52,17 +57,20 @@ pinned build, runtime codeHash `0xfa97a1d9b22fab2b52f4e27c9a965b32734c40001b565a
 
 | Network | Chain id | Registry contract | From block |
 |---|---|---|---|
-| Ethereum mainnet (wizard and new identity) | 1 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 26087229 |
-| OP Mainnet ("Add network"'s preset) | 10 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 157735914 |
+| Ethereum mainnet (the wizard's first row, writing) | 1 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 26087229 |
+| OP Mainnet (the wizard's first row, watched) | 10 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 157735914 |
+| Base (the wizard's first row, watched) | 8453 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 52140621 |
 | Sepolia testnet (test mode) | 11155111 | `0xC29410B882c4C3b77e33659d2f06ac563e7B08a3` | 11715660 |
+| OP Sepolia testnet (test mode) | 11155420 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 52436763 |
+| Base Sepolia testnet (test mode) | 84532 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 74004532 |
 
-Anchoring on mainnet and OP Mainnet spends real ETH for gas. Each data folder has its own set of chains: one
+Anchoring on mainnet, OP Mainnet and Base spends real ETH for gas. Each data folder has its own set of chains: one
 writing chain, the earlier writing chains of one that has moved chain, and any chains added to watch, read and
-never written. The first-run wizard and new or imported identities list only "Ethereum mainnet" and "Custom"
-under Network; a custom chain takes its chain id, nodes and the addresses of its three contracts (registry, revocations,
-succession book), saved once each passes its check. The "Test mode" switch below them uses the Sepolia testnet;
-a data folder made with it on adds no chain and does not move, while Sepolia entered as a custom chain is a chain like any other. Settings > Network shows one group a chain: "Add
-network" adds OP Mainnet or a custom chain, and "Make it the writing chain" moves chain at a press, there and
+never written. The first-run wizard and new or imported identities list only "Ethereum mainnet/OP Mainnet/Base" and "Custom"
+under Network, the first writing to Ethereum mainnet and watching OP Mainnet and Base; a custom chain takes its chain id, nodes and the addresses of its three contracts (registry, revocations,
+succession book), saved once each passes its check. The "Test mode" switch below them uses the three testnets Sepolia, OP Sepolia and Base Sepolia;
+a data folder made with it on does not move and adds only a chain of its own to watch, while Sepolia entered as a custom chain is a chain like any other. Settings > Network shows one group a chain: "Add
+network" adds OP Mainnet, Base or a custom chain, and "Make it the writing chain" moves chain at a press, there and
 back. Arbitrum One is not a preset: fill it in as a custom chain; a data folder that chose it before reads and
 writes as it did.
 

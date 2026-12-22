@@ -58,6 +58,7 @@ pub fn log_indexes_of(s: &crate::settings::Settings) -> Vec<(u64, String)> {
 }
 
 pub use zikaron_send::node::IndexTable;
+pub use zikaron_send::kitsindex;
 
 pub fn index_table(s: &crate::settings::Settings) -> zikaron_send::node::IndexTable {
     zikaron_send::node::index_table(&s.ground())

@@ -13,6 +13,14 @@ impl Answer {
         Answer { told: Some(line), ..self }
     }
 
+    pub fn told_after(self, line: String) -> Answer {
+        let told = match self.told {
+            Some(t) if !t.is_empty() => format!("{t}\n{line}"),
+            _ => line,
+        };
+        Answer { told: Some(told), ..self }
+    }
+
     pub fn with(self, members: Vec<(Key, Value)>) -> Answer {
         let value = match self.value {
             Value::Obj(mut ms) => {
@@ -109,10 +117,23 @@ pub fn tell(said: Said) {
     eprintln!("{}", said.text());
 }
 
+static LATER: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn tell_later(line: &str) {
+    LATER.lock().unwrap_or_else(|e| e.into_inner()).push(line.to_string());
+}
+
+fn told_after() {
+    for line in std::mem::take(&mut *LATER.lock().unwrap_or_else(|e| e.into_inner())) {
+        eprintln!("{line}");
+    }
+}
+
 pub fn emit(a: Answer) -> ! {
     if let Some(line) = &a.told {
         eprintln!("{line}");
     }
+    told_after();
     let code = a.exit.code();
     let bytes = json::canon_bytes(&a.value);
     let mut out = std::io::stdout().lock();
@@ -135,6 +156,7 @@ pub fn frame(v: &Value) {
 }
 
 pub fn finish() -> ! {
+    told_after();
     let _ = std::io::stdout().lock().flush();
     std::process::exit(Exit::Affirmed.code() as i32)
 }
@@ -314,6 +336,7 @@ pub enum Said {
     HandoffAhead,
     HandoffNotOneLine,
     RecordsNotAll,
+    WorkNotMatched,
     EntriesNotAll,
     EntriesNeedLedger,
     NoWriterLock,
@@ -328,6 +351,7 @@ pub enum Said {
     AnchorFolderSays,
     HomeSettingsSay,
     SendRefused,
+    OwedUnread,
     BroadcastRefused,
     ReadOnly,
     McpAbsolute,
@@ -379,12 +403,12 @@ pub enum Said {
     DirIsRepo,
     DayShape,
     DaysBackwards,
-    ForToken,
+    ForChar(char),
     NotRepo,
 }
 
 impl Said {
-    pub const ALL: [Said; 137] = [
+    pub const ALL: [Said; 139] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -455,6 +479,7 @@ impl Said {
         Said::HandoffAhead,
         Said::HandoffNotOneLine,
         Said::RecordsNotAll,
+        Said::WorkNotMatched,
         Said::EntriesNotAll,
         Said::EntriesNeedLedger,
         Said::NoWriterLock,
@@ -469,6 +494,7 @@ impl Said {
         Said::AnchorFolderSays,
         Said::HomeSettingsSay,
         Said::SendRefused,
+        Said::OwedUnread,
         Said::BroadcastRefused,
         Said::ReadOnly,
         Said::McpAbsolute,
@@ -520,7 +546,7 @@ impl Said {
         Said::DirIsRepo,
         Said::DayShape,
         Said::DaysBackwards,
-        Said::ForToken,
+        Said::ForChar(' '),
         Said::NotRepo,
     ];
 
@@ -608,6 +634,7 @@ impl Said {
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
             Said::OnChain => ("链上已有该条目(已在其他设备上链),未重复发送", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
             Said::RecordsNotAll => ("并非每条记录都成立:请查看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::WorkNotMatched => ("给出的原件在记录包中没有对应的记录:请查看 fileFound、workFound 与 mismatches", "The original given has no matching record in the package: see fileFound, workFound and mismatches"),
             Said::EntriesNotAll => ("部分条目核验未通过或尚未确认上链,请查看 rejected 与各条的 anchored", "Some entries failed verification or are not confirmed on chain; see rejected and each entry's anchored"),
             Said::EntriesNeedLedger => ("所给记录文件中没有创建账本的条目,无法单独判定是否已上链。请提供整个账本文件夹或记录包。", "The record files given hold no ledger-creation entry, so whether they are on chain cannot be judged from them alone. Provide the whole ledger folder or the record kit."),
             Said::NoWriterLock => ("无法在账本文件夹旁创建写入锁,本次写入未加锁。请确保没有其他进程同时写入该账本。", "A write lock could not be created beside the ledger folder; this write is not locked. Make sure no other process writes to this ledger at the same time."),
@@ -616,6 +643,7 @@ impl Said {
             Said::AnchorFolderSays => ("明文账本文件夹发送的内容与所经合约由其条目与已知部署表决定,不接受此选项", "a plain ledger folder's entries and the known deployments table say what it sends and through which contract; this flag is not taken"),
             Said::HomeSettingsSay => ("此数据目录的链、合约、节点与代理由设置决定,不接受此选项", "this home's chain, registry, nodes and proxy come from its settings; this flag is not taken"),
             Said::SendRefused => ("未发送任何内容:请查看 token 与 detail", "Nothing was sent: see token and detail"),
+            Said::OwedUnread => ("账本中有尚未上链的条目,但链上记录无法读取,无法确认哪些需要上链,未发送任何内容。请稍后重试,或查看 token 与 detail 中节点的原话", "The ledger holds entries not yet on chain, but the chain's records could not be read to tell which still need sending; nothing was sent. Try again later, or check the nodes' words in token and detail"),
             Said::BroadcastRefused => ("所有节点都拒绝了这笔交易,交易未发出。请查看 detail 中各节点的原话后重试", "Every node refused this transaction; it was not sent. Check each node's words in detail, then try again"),
             Said::ReadOnly => ("此数据目录只读,未写入:请查看 token 与 detail", "This home is read-only; nothing was written: see token and detail"),
             Said::McpAbsolute => ("需要完整路径(从根目录开始)", "a full path is needed (from the root)"),
@@ -656,7 +684,7 @@ impl Said {
             Said::RoleWord => ("--role 只认 author 或 grantee", "--role takes author or grantee"),
             Said::OnlyWithKeystore => ("只与 --keystore 同给", "taken only with --keystore"),
             Said::NetworkWord => ("--name 只认部署表里的网络名或 custom", "--name takes a network the deployments table names, or custom"),
-            Said::PresetWord => ("--preset 只认 op-mainnet", "--preset takes op-mainnet"),
+            Said::PresetWord => ("--preset 不是预置网络的名字", "--preset is not the name of a preset network"),
             Said::EndpointOtherChain => ("节点前缀的链号不是该链", "the node's chain prefix is not this chain"),
             Said::ConflictWord => ("--on-conflict 只认 aside", "--on-conflict takes aside"),
             Said::FlagHomeOnly => ("此选项只对桌面所管的数据目录生效(--home,或 --ledger 指向数据目录)", "this flag applies only to a home the desktop keeps (--home, or --ledger at a home)"),
@@ -667,8 +695,22 @@ impl Said {
             Said::DirIsRepo => ("该文件夹是 git 仓库,请用 --repo 存证", "this folder is a git repository; record it with --repo"),
             Said::DayShape => ("日期写成 YYYY-MM-DD", "write the date as YYYY-MM-DD"),
             Said::DaysBackwards => ("--since 晚于 --until", "--since is later than --until"),
-            Said::ForToken => ("此栏只接受不带空格的可打印字符", "this cell takes printable characters without spaces"),
+            Said::ForChar(_) => ("此栏只能使用英文字母、数字与常见符号", "this cell takes English letters, digits and common symbols only"),
             Said::NotRepo => ("该文件夹不是 git 仓库", "this folder is not a git repository"),
+        }
+    }
+
+    pub fn line(self) -> String {
+        match self {
+            Said::ForChar(c) => {
+                let shown = |space: &str| match c {
+                    ' ' => space.to_string(),
+                    c if c.is_control() || c.is_whitespace() => format!("U+{:04X}", c as u32),
+                    c => c.to_string(),
+                };
+                pick(format!("此栏里不能有「{}」:只能使用英文字母、数字与常见符号。请改掉这个字后重试。", shown("空格")), format!("This cell can't contain “{}”: use English letters, digits and common symbols only. Change that character and try again.", shown("space")))
+            }
+            other => other.text().to_string(),
         }
     }
 
@@ -690,7 +732,8 @@ pub fn body_line(member: &str, (zh, en): (&str, &str)) -> String {
 
 pub fn misuse(reason: Reason, subject: Subject, said: Said) -> ! {
     eprintln!("{} {}", reason.as_str(), subject.spelled());
-    eprintln!("{}", said.text());
+    eprintln!("{}", said.line());
+    told_after();
     std::process::exit(Exit::Misuse.code() as i32)
 }
 

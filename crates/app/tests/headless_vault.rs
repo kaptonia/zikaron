@@ -79,6 +79,7 @@ impl Bench {
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "en_US.UTF-8")
             .env("ZKA_TIMEOUT_SECS", "5")
+            .env(zikaron_net::LOOPBACK_ONLY_VAR, "1")
             .current_dir(&self.root);
         c
     }
@@ -454,4 +455,57 @@ fn a_home_outside_every_machine_folder_with_no_user_folder_in_the_environment_na
     by_ledger.refused(4, "E_DESKTOP");
     assert_eq!(by_ledger.word("detail"), "NO_MACHINE", "victim: a script branching on the detail the contract lists, given none on this road: {} / {}", by_ledger.stdout, by_ledger.stderr);
     assert_eq!((by_ledger.exit, by_ledger.stdout.as_str()), (by_home.exit, by_home.stdout.as_str()), "both roads to the desktop answer the missing machine alike");
+}
+
+fn chosen_with_no_window(tag: &str, name: &str, on_the_rooted_home: bool) -> Vec<u64> {
+    let b = Bench::new(tag);
+    let (_, data, _) = b.built("first");
+    let pass = b.secret("pass", PASS, true);
+    if !on_the_rooted_home {
+        let made = b.run(&["key-new", "--data", &data, "--passcode-file", &pass, "--mnemonic-out", &b.secret_path("words2"), "--label", "second"]);
+        assert_eq!(made.exit, 0, "{} / {}", made.stdout, made.stderr);
+    }
+    let chose = b.run(&["network-choose", "--data", &data, "--passcode-file", &pass, "--name", name]);
+    assert_eq!(chose.exit, 0, "{} / {}", chose.stdout, chose.stderr);
+    let listed = b.run(&["chain-list", "--data", &data, "--passcode-file", &pass]);
+    assert_eq!(listed.exit, 0, "{} / {}", listed.stdout, listed.stderr);
+    let v = listed.value();
+    let rows = v.member("chains").and_then(Value::as_arr).map(|a| a.to_vec()).unwrap_or_default();
+    let words = |c: &Value, k: &str| c.member(k).and_then(Value::as_arr).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+    let mut chains = Vec::new();
+    for (i, c) in rows.iter().enumerate() {
+        let id = c.member("chain").and_then(Value::as_int).unwrap_or(0);
+        let row = app::deploy::KNOWN.iter().find(|d| d.chain_id == id).unwrap_or_else(|| panic!("{id}: a row of the table"));
+        let standing = c.member("standing").and_then(|s| s.as_str().map(str::to_string)).unwrap_or_default();
+        assert_eq!(standing, if i == 0 { "write" } else { "watch" }, "{id}: the first writes, the others watch");
+        assert_eq!(c.member("nodes").and_then(Value::as_int), Some(row.nodes.len() as u64), "{id}: the row's public nodes; victim: a chain read through fewer witnesses than the table gives");
+        assert_eq!(words(c, "logIndexes").len(), row.log_indexes.len(), "{id}: the row's log index in use; victim: a chain asked every log of its public nodes alone");
+        assert!(!words(c, "logIndexes").is_empty() && words(c, "logIndexesIdle").is_empty(), "{id}: none idle: {}", listed.stdout);
+        chains.push(id);
+    }
+    if app::deploy::is_test_row(name) {
+        let fixed = b.run(&["chain-remove", "--data", &data, "--passcode-file", &pass, "--chain", "11155420"]);
+        fixed.refused(1, "E_TEST_MODE_FIXED");
+    }
+    chains
+}
+
+#[test]
+fn a_home_chosen_mainnet_from_the_command_line_lays_the_three_preset_chains() {
+    assert_eq!(chosen_with_no_window("main3", "mainnet", false), vec![1, 10, 8_453], "guards a home built with no window laid as the window lays it; victim: a server watching one chain where the desktop watches three");
+}
+
+#[test]
+fn a_home_chosen_for_test_mode_from_the_command_line_lays_the_three_test_chains() {
+    assert_eq!(chosen_with_no_window("test3", "sepolia", false), vec![11_155_111, 11_155_420, 84_532], "guards a test home built with no window laid as the window lays it; victim: a server in test mode missing a testnet");
+}
+
+#[test]
+fn a_rooted_home_with_no_writing_chain_choosing_mainnet_lays_the_three_preset_chains() {
+    assert_eq!(chosen_with_no_window("root3", "mainnet", true), vec![1, 10, 8_453], "guards a home whose ledger came before its network laid as a new one; victim: a server built with --name custom watching one chain where the desktop watches three");
+}
+
+#[test]
+fn a_rooted_home_with_no_writing_chain_choosing_the_test_row_is_in_test_mode_with_the_three_test_chains() {
+    assert_eq!(chosen_with_no_window("roott3", "sepolia", true), vec![11_155_111, 11_155_420, 84_532], "guards a home whose ledger came before its network taking test mode as a new one; victim: a server meaning to test writing to Sepolia outside test mode");
 }

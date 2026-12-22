@@ -199,12 +199,16 @@ impl For {
                 ("ref", For { reference: f.reference.clone(), ..plain.clone() }),
                 ("seat", For { seat: f.seat.clone(), ..plain.clone() }),
             ];
-            let (cell, label) = match one.iter().find(|(_, g)| !holds(g)).map(|(n, _)| *n).unwrap_or("app") {
-                "ref" => ("ref", crate::lang::Key::ForRef),
-                "seat" => ("seat", crate::lang::Key::ForSeatName),
-                _ => ("app", crate::lang::Key::ForApp),
+            let (cell, label, value) = match one.iter().find(|(_, g)| !holds(g)).map(|(n, _)| *n).unwrap_or("app") {
+                "ref" => ("ref", crate::lang::Key::ForRef, f.reference.clone()),
+                "seat" => ("seat", crate::lang::Key::ForSeatName, f.seat.clone().unwrap_or_default()),
+                _ => ("app", crate::lang::Key::ForApp, f.app.clone()),
             };
-            return Err(Fault::known(Known::ForCell, crate::lang::both_of(|| crate::lang::t(label).to_string())).at_place(cell));
+            let refused = Fault::known(Known::ForCell, crate::lang::both_of(|| crate::lang::t(label).to_string())).at_place(cell);
+            return Err(match zikaron::v2::entry::token_breaks(&value) {
+                Some(c) => refused.said_as(Some(crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::ForCellChar, &[crate::lang::t(label), &crate::action::shown_char(c)])))),
+                None => refused,
+            });
         }
         Ok(Some(f))
     }

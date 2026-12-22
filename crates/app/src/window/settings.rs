@@ -283,7 +283,7 @@ impl Win {
                 let r = page::Page::new().primary_why(ui, t(Key::CliPassAddGo), ready, &why).1;
                 zikaron_ui::probe::spot(ui.ctx(), "cli:passGo", r.rect);
                 go = r.clicked() && ready;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {
@@ -358,7 +358,7 @@ impl Win {
             |ui, _me| {
                 let why = still_needs(&[(lasts.is_none(), Key::U3Window), (!pin_full, Key::IdPinGate)]);
                 go = page::Page::new().primary_why(ui, t(Key::DoCliAloneOn), pin_full && lasts.is_some() && !busy, &why).1.clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 if busy {
                     sheet::foot_note(ui, t(Key::VaultBusy));
                 }
@@ -462,7 +462,7 @@ impl Win {
                     _ => String::new(),
                 };
                 save = key::show(ui, key::Key::new(t(Key::DoSetPublish), Role::Primary).enabled(differs && shape.is_none()).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -512,7 +512,7 @@ impl Win {
             |ui, me| {
                 let why = still_needs(&[(me.typed.publish_local.trim().is_empty(), Key::Folder)]);
                 go = key::show(ui, key::Key::new(t(Key::DoCheckShort), Role::Primary).enabled(!me.typed.publish_local.trim().is_empty()).phase(phase).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "publish-local", crate::platform::Pick::Folder);
             },
         );
@@ -569,20 +569,16 @@ impl Win {
         let Some(s) = self.shell.unfetched.as_ref() else { return };
         let title = super::watch::mark_title(s);
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Fetch);
-        let (mut pick, mut go) = (false, false);
+        let mut go = false;
         card::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = tk::S3;
             states::banner(ui, states::Banner::Bad, &title, |_| ());
             hint(ui, t(Key::FetchLedgerHint));
-            let (_, p) = width::line_then(ui, &mut self.typed.fetch_from, t(Key::BackupDrop), true, |ui| key::key(ui, t(Key::PickFile), Role::Secondary, true).clicked());
-            pick = p;
+            let _ = pick_path(ui, &mut self.typed.fetch_from, crate::platform::Pick::File);
             field(ui, t(Key::BackupPasswordPlain), None, |ui| input::secret_line(ui, &mut self.ux.fetch_pw, ""));
             keys_row(ui, |ui| go = key::key(ui, t(Key::DoFetchLedger), Role::Secondary, !busy && !self.typed.fetch_from.trim().is_empty() && !self.ux.fetch_pw.is_empty()).clicked());
             self.stage_line(ui, crate::task::Kind::Fetch);
         });
-        if let Some(p) = path_answer(ui.ctx(), egui::Id::new("zikaron-path-fetch-from"), pick, crate::platform::Pick::File) {
-            self.typed.fetch_from = p;
-        }
         if go {
             self.ux.fetch_held = self.ux.fetch_pw.clone();
             let a = Action::FetchLedger { from: self.typed.fetch_from.clone(), password: std::mem::take(&mut self.ux.fetch_pw) };
@@ -838,7 +834,7 @@ impl Win {
                     DirSheet::Adopt => key::Key::new(t(Key::DoAdopt), role),
                 };
                 go = key::show(ui, k.enabled(ready).phase(phase).busy_text(t(Key::SetMigrating))).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "data-folder", crate::platform::Pick::Folder);
             },
         );
@@ -905,7 +901,7 @@ impl Win {
         let unseated = self.shell.seat_unseated();
         let last = self.shell.last.as_ref().map(|x| format!("{} \u{b7} {} \u{b7} {}", x.found(), x.faces.iter().map(|f| f.bytes).sum::<u64>(), x.marks));
         let phase = self.phase_of(crate::task::Kind::SelfCheck);
-        let title = format!("{} {}", t(Key::AppName), crate::about::VERSION);
+        let title = format!("{} {}", t(Key::AppName), crate::about::version());
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
@@ -1261,7 +1257,7 @@ impl Win {
                 if !done {
                     go = key::show(ui, key::Key::new(t(Key::V2DeleteGo), Role::Danger).enabled(ready).phase(phase)).clicked();
                 }
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {

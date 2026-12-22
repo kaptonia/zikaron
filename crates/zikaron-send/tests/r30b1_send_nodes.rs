@@ -293,3 +293,126 @@ fn a_receipts_data_fee_is_kept_only_when_more_than_one_place_gives_it_alike_and_
         assert_eq!(v.member("gasUsed"), None, "{form}: a member not read is not carried");
     }
 }
+
+fn funded_node(heads: Vec<u64>, lands_at: u64) -> (String, Arc<Mutex<Vec<String>>>) {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    node(Arc::new(move |method, params| match method {
+        "eth_chainId" => format!("\"0x{CHAIN:x}\""),
+        "eth_blockNumber" => {
+            let i = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            format!("\"0x{:x}\"", heads[i.min(heads.len() - 1)])
+        }
+        "eth_getBalance" => {
+            let at = params.as_arr().and_then(|a| a.get(1)).and_then(|v| v.as_str()).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+            if at >= lands_at { "\"0x3e8\"".into() } else { "\"0x0\"".into() }
+        }
+        _ => "null".into(),
+    }))
+}
+
+fn gate(urls: &[&str], need: u128) -> u128 {
+    let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(*u))).collect();
+    let who = [0x22; 20];
+    let (have, _) = zikaron_send::node::balance(&eps, CHAIN, &who).expect("a balance");
+    zikaron_send::node::caught_up(&eps, CHAIN, &who, have, need)
+}
+
+#[test]
+fn funds_landed_in_the_block_one_node_has_not_reached_are_read_once_it_reaches_it() {
+    zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
+    let (ahead, _) = funded_node(vec![0x41], 0x41);
+    let (behind, _) = funded_node(vec![0x40, 0x41], 0x41);
+    let have = gate(&[&ahead, &behind], 500);
+    assert!(batch::funds_check(500, have).is_ok(), "waited for the pinned block to reach the highest seen, read again: {have}; victim: one refused for funds that landed a block ago");
+    let (a, _) = funded_node(vec![0x40], 0x41);
+    let (b, _) = funded_node(vec![0x40], 0x41);
+    assert_eq!(batch::funds_check(500, gate(&[&a, &b], 500)).map_err(|t| t.code), Err(Code::InsufficientFunds), "no node has seen the block: refused as before");
+    let (a, a_asked) = funded_node(vec![0x41], 0x41);
+    let (b, b_asked) = funded_node(vec![0x41], 0x41);
+    let eps: Vec<Endpoint> = [&a, &b].iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+    let (have, _) = zikaron_send::node::balance(&eps, CHAIN, &[0x22; 20]).expect("a balance");
+    let before = (a_asked.lock().expect("a").clone(), b_asked.lock().expect("b").clone());
+    assert_eq!(zikaron_send::node::caught_up(&eps, CHAIN, &[0x22; 20], have, 500), have);
+    assert_eq!((a_asked.lock().expect("a").clone(), b_asked.lock().expect("b").clone()), before, "enough: not one question more");
+}
+
+fn lagging_node(refusals: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(refusals));
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (kept, left) = (kept.clone(), left.clone());
+            std::thread::spawn(move || {
+                let mut s = s;
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len: usize = text[..i].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                        if raw.len() >= i + 4 + len {
+                            break text[i + 4..].to_string();
+                        }
+                    }
+                };
+                let req = zikaron::json::parse(body.as_bytes()).unwrap_or(Value::Null);
+                let method = req.member("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
+                kept.lock().expect("kept").push(method.clone());
+                let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                let tail = match method.as_str() {
+                    "eth_chainId" => format!("\"result\":\"0x{CHAIN:x}\""),
+                    "eth_blockNumber" => "\"result\":\"0x40\"".to_string(),
+                    "eth_getBalance" if left.load(std::sync::atomic::Ordering::SeqCst) > 0 => {
+                        left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        "\"error\":{\"code\":-32000,\"message\":\"header not found\"}".to_string()
+                    }
+                    "eth_getBalance" => "\"result\":\"0x3e8\"".to_string(),
+                    _ => "\"result\":null".to_string(),
+                };
+                let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},{tail}}}");
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            });
+        }
+    });
+    (url, asked)
+}
+
+#[test]
+fn a_node_saying_the_pinned_block_is_not_there_yet_is_waited_for_as_a_node_behind() {
+    zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
+    let read = |refusals: usize| {
+        let (a, _) = lagging_node(0);
+        let (b, b_asked) = lagging_node(refusals);
+        let eps: Vec<Endpoint> = [&a, &b].iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+        let got = zikaron_send::node::balance(&eps, CHAIN, &[0x22; 20]).expect("a balance");
+        let asked = b_asked.lock().expect("b").iter().filter(|m| *m == "eth_getBalance").count();
+        (got.1, asked)
+    };
+    let (r, _) = read(3);
+    assert!(r.sources == 2 && !r.single_source && r.unanswered.is_empty(), "a node a block behind is waited for and read; victim: one behind a gateway whose backend lags a block, read single-source: {r:?}");
+    let (r, asked) = read(1000);
+    assert!(r.sources == 1 && r.single_source && r.unanswered.len() == 1, "still saying so after the wait: not counted, named: {r:?}");
+    assert!(asked > 2, "asked again on the same block through the wait: {asked}");
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let dead = format!("http://{}", l.local_addr().expect("addr"));
+    let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = accepts.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(s);
+        }
+    });
+    let (a, _) = lagging_node(0);
+    let eps: Vec<Endpoint> = [&a, &dead].iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+    let before = accepts.load(std::sync::atomic::Ordering::SeqCst);
+    let _ = zikaron_send::node::balance(&eps, CHAIN, &[0x22; 20]);
+    assert!(accepts.load(std::sync::atomic::Ordering::SeqCst) - before <= 2, "a transport failure is not waited for");
+}

@@ -542,6 +542,18 @@ pub fn is_local(host: &str) -> bool {
     }
 }
 
+pub fn only_nearby(host: &str) -> bool {
+    let h = host_form(host);
+    if is_loopback(&h) || is_local(&h) {
+        return true;
+    }
+    match address_of(&h) {
+        Some(IpAddr::V4(a)) => a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64,
+        Some(IpAddr::V6(a)) => a.segments()[0] & 0xfe00 == 0xfc00,
+        None => !h.contains('.') || [".internal", ".lan", ".home.arpa"].iter().any(|end| h.ends_with(end)),
+    }
+}
+
 fn explicit(t: &Target, s: &SystemProxies) -> Way {
     if excepted(t, &s.exceptions) {
         return Way::Direct;
@@ -1120,5 +1132,15 @@ mod tests {
         let a = system_proxy(&place("http", "h", Some("u"), Some("pw")), false).expect("read");
         assert_eq!((a.shown(), a.has_password()), ("http://u@h:7890".into(), true));
         assert_eq!(system_proxy(&place("socks4", "h", Some("u"), Some("pw")), true).map(|p| p.has_password()), Some(false));
+    }
+
+    #[test]
+    fn a_host_reached_only_nearby_is_told_from_one_on_the_internet() {
+        for near in ["127.0.0.1", "localhost", "a.localhost", "[::1]", "0.0.0.0", "10.0.0.3", "172.16.9.1", "192.168.1.7", "169.254.1.1", "100.64.0.9", "fd00::7", "[fe80::1]", "::ffff:192.168.1.7", "anvil", "node.local", "host.docker.internal", "nas.lan", "node.home.arpa"] {
+            assert!(only_nearby(near), "{near}; victim: one on a local fork whose logs would come from the real chain");
+        }
+        for far in ["rpc.mevblocker.io", "own.example", "8.8.8.8", "100.128.0.1", "172.32.0.1", "2606:4700::1111", "lan.example"] {
+            assert!(!only_nearby(far), "{far}; victim: one with a public node of their own given no log index");
+        }
     }
 }

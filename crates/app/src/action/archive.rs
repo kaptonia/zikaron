@@ -141,7 +141,7 @@ fn log_index_chain(shell: &Shell, chain: &str) -> Result<u64, crate::fault::Faul
     Ok(c)
 }
 
-fn log_index_url(chain: u64, typed: &str) -> Result<String, crate::fault::Fault> {
+pub(super) fn log_index_url(chain: u64, typed: &str) -> Result<String, crate::fault::Fault> {
     let text = typed.trim();
     let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
     if text.chars().any(char::is_whitespace) {
@@ -184,7 +184,7 @@ pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Res
     let said = zikaron_net::sayable(&url);
     let ours = |u: &String| *u == url || zikaron_net::sayable(u) == said;
     if !shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(ours)) {
-        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, said));
+        return Err(crate::fault::Fault::known(crate::fault::Known::NotInList, said));
     }
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {
@@ -231,17 +231,24 @@ pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testin
         if let Some(t) = testing {
             set_testing(s, t);
         }
-        network_into(s, n);
+        network_into(s, n, testing.is_some());
     })?;
     endpoints_changed(shell);
     Ok(())
 }
 
-pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::Network) {
+pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::Network, building: bool) {
     match n {
         crate::deploy::Network::Known(d) => {
             s.put_write_specs(d.chain_id, d.registry_address(), d.from_block, &d.endpoint_specs());
             s.network = Some(d.name.to_string());
+            if building || s.testing {
+                for w in crate::deploy::watched_beside(d) {
+                    if s.chain(w.chain_id).is_none() {
+                        s.put_chain(crate::own::row_watch(w));
+                    }
+                }
+            }
         }
         crate::deploy::Network::Custom(c) => {
             s.put_write_specs(c.chain_id, c.registry, c.from_block, &c.endpoints);
@@ -252,26 +259,17 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
                 if !c.rest.is_empty() {
                     w.rest = c.rest.clone();
                 }
-                if !c.log_indexes.is_empty() {
-                    w.log_indexes = c.log_indexes.clone();
+                if let Some(kept) = &c.log_indexes {
+                    w.log_indexes = kept.clone();
                 }
             }
             s.network = Some(crate::deploy::CUSTOM.to_string());
         }
     }
-    if s.testing {
-        for d in crate::deploy::test_watched() {
-            if s.chain(d.chain_id).is_none() {
-                s.put_chain(crate::own::test_watch(d));
-            }
-        }
-    }
 }
 
 pub(super) fn set_testing(s: &mut crate::settings::Settings, on: bool) {
-    if s.testing && !on {
-        s.chains.retain(|c| c.standing != zikaron_seal::ground::Standing::Watch || !crate::deploy::in_test_set(c.chain_id));
-    }
+    s.chains.retain(|c| !crate::own::laid_untouched(c));
     s.testing = on;
 }
 
@@ -284,7 +282,7 @@ pub(super) fn chain_nodes(settings: &crate::settings::Settings, chain: u64, row:
 }
 
 pub(super) fn reroot_network(s: &mut crate::settings::Settings, row: &'static crate::deploy::Deployment, nodes: Vec<String>) {
-    network_into(s, crate::deploy::Network::Known(row));
+    network_into(s, crate::deploy::Network::Known(row), false);
     if let Some(w) = s.chain_mut(row.chain_id) {
         w.nodes = nodes;
     }
@@ -306,7 +304,7 @@ pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fau
     if w.nodes.is_empty() {
         return Ok(());
     }
-    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone(), log_indexes: w.log_indexes.clone() };
+    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone(), log_indexes: (!w.log_indexes.is_empty() || !w.log_indexes_seeded.is_empty()).then(|| w.log_indexes.clone()) };
     let changed = crate::register::change_listed(|reg| match crate::identity::owner_of(reg, &root) {
         Some((row, _)) => crate::identity::remember_custom(reg, &row.id, c),
         None => Ok(false),
@@ -315,4 +313,23 @@ pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fau
         shell.seat_identities(Some(crate::register::view()?));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_into as adopt;
+
+    #[test]
+    fn a_custom_network_chosen_again_keeps_its_log_index_nodes_as_left() {
+        let row = crate::deploy::named("sepolia").expect("a row");
+        let laid = |kept: Option<Vec<String>>| {
+            let c = crate::deploy::Custom { name: None, chain_id: row.chain_id, registry: row.registry_address(), from_block: row.from_block, endpoints: vec![format!("{}=https://own.example", row.chain_id)], revocations: None, book: None, rest: Vec::new(), log_indexes: kept };
+            let mut s = crate::settings::Settings::default();
+            adopt(&mut s, crate::deploy::Network::Custom(&c), false);
+            s.write_chain().map(|w| w.log_indexes.clone()).unwrap_or_default()
+        };
+        assert_eq!(laid(None), row.log_indexes, "one kept before log index nodes takes the row's");
+        assert!(laid(Some(Vec::new())).is_empty(), "one cleared stays cleared; victim: one whose removed log index node comes back with the network");
+        assert_eq!(laid(Some(vec!["https://logs.mine.example/x".into()])), ["https://logs.mine.example/x"], "one of the owner's alone stays alone");
+    }
 }

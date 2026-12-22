@@ -1,4 +1,4 @@
-pub(super) use super::unix::{say_without_window, zone_rules};
+pub(super) use super::unix::zone_rules;
 
 use std::ffi::c_void;
 
@@ -450,5 +450,32 @@ pub(super) fn open_package(path: &std::path::Path, _form: Option<crate::update::
         }
         let open: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool = std::mem::transmute(objc_msgSend as *const ());
         open(workspace, sel("openURL:"), url)
+    }
+}
+
+pub(super) fn say_without_window(line: &str, sentence: &str) {
+    eprintln!("{line}");
+    if let super::Said::Dialog(words) = super::said_without_window(super::unix::stderr_unread(), sentence) {
+        unsafe { alert(crate::app_name::APP_NAME, &words) };
+    }
+}
+
+const ACTIVATION_REGULAR: isize = 0;
+const ALERT_WARNING: usize = 0;
+
+unsafe fn alert(title: &str, words: &str) {
+    unsafe {
+        let app = message(objc_getClass(c"NSApplication".as_ptr()), "sharedApplication");
+        let policy: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        let _ = policy(app, sel("setActivationPolicy:"), ACTIVATION_REGULAR);
+        let activate: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) = std::mem::transmute(objc_msgSend as *const ());
+        activate(app, sel("activateIgnoringOtherApps:"), true);
+        let a = message(message(objc_getClass(c"NSAlert".as_ptr()), "alloc"), "init");
+        send_usize(a, "setAlertStyle:", ALERT_WARNING);
+        let _ = send1(a, "setMessageText:", ns_string(title));
+        let _ = send1(a, "setInformativeText:", ns_string(words));
+        let run: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize = std::mem::transmute(objc_msgSend as *const ());
+        let _ = run(a, sel("runModal"));
+        message(a, "release");
     }
 }

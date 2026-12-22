@@ -92,7 +92,7 @@ pub(super) fn export_kit(
             let mut listed = Vec::new();
             let all = crate::kitx::originals(&home, &pick)?;
             if let Some(x) = leave_out.iter().find(|x| !all.iter().any(|o| o.id.eq_ignore_ascii_case(x))) {
-                return Err(crate::fault::Fault::known(crate::fault::Known::SubjectMissing, x.clone()));
+                return Err(crate::fault::Fault::known(crate::fault::Known::NotInList, x.clone()));
             }
             for o in all.into_iter().filter(|o| !leave_out.iter().any(|x| o.id.eq_ignore_ascii_case(x))) {
                 if !o.present {

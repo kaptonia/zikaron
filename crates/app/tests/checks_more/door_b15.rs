@@ -640,3 +640,127 @@ fn an_anchor_over_nodes_at_two_heads_asks_each_node_the_window_once() {
     }
 }
 
+
+fn slow_node() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for tcp in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                drop(tcp);
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn a_review_asked_while_the_window_reviews_is_answered_by_that_review() {
+    if super::alone_in(module_path!(), "a_review_asked_while_the_window_reviews_is_answered_by_that_review") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("review-joins");
+    shell.commit_settings(|s| s.put_write(31337, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
+    let node = slow_node();
+    let set = served(&mut shell, send(&b.place(), b.ask("endpoints-set", &[("endpoint", &format!("31337={node}"))]).to_bytes()));
+    assert!(!matches!(set, Some(Reply::Refused { .. }) | None), "{set:?}");
+    settle(&mut shell);
+    let kind = app::task::Kind::Review;
+    answers!(apply(&mut shell, Action::ReviewVault), Applied::Started(app::task::Kind::Review));
+    let window = shell.tasks.starts(kind);
+    assert!(shell.tasks.in_flight(kind), "the window's own review is under way");
+    let r = served(&mut shell, send(&b.place(), b.ask("held-review", &[]).to_bytes()));
+    assert!(r.is_some() && !matches!(r, Some(Reply::Refused { .. })), "joined, not refused: {r:?}");
+    assert_eq!(shell.tasks.starts(kind), window, "answered by the review already under way, none started again");
+    settle(&mut shell);
+    answers!(apply(&mut shell, Action::ReviewVault), Applied::Started(app::task::Kind::Review));
+    let before = shell.tasks.starts(kind);
+    shell.vault_changed = true;
+    let r = served(&mut shell, send(&b.place(), b.ask("held-review", &[]).to_bytes()));
+    assert!(r.is_some() && !matches!(r, Some(Reply::Refused { .. })), "waited and answered, not refused: {r:?}");
+    assert_eq!(shell.tasks.starts(kind), before + 1, "the vault changed under it: one review of its own after that one landed");
+    settle(&mut shell);
+    match app::door::refused(&app::fault::Fault::known(app::fault::Known::InFlight, "anchor")) {
+        Reply::Refused { next: Some((zh, en)), .. } => assert!(zh.starts_with('请') && !en.is_empty(), "{zh} / {en}"),
+        other => panic!("a refusal on the door carries what to do next: {other:?}"),
+    }
+}
+
+#[test]
+fn a_copy_not_in_the_list_is_named_as_not_in_the_list_with_what_to_do() {
+    if super::alone_in(module_path!(), "a_copy_not_in_the_list_is_named_as_not_in_the_list_with_what_to_do") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("kit-drop-absent");
+    let gone = b.root.join("kit-0dac9ae7.zkit").display().to_string();
+    match served(&mut shell, send(&b.place(), b.ask("kit-drop", &[("copy", &gone)]).to_bytes())) {
+        Some(Reply::Refused { code, next: Some((zh, en)), .. }) => {
+            assert_eq!(zikaron_cli::codes_own::desk_reason(&code).map(|(r, _)| r.as_str()), Some("E_NOT_IN_LIST"), "a copy this machine does not list; victim: one told the entry a note points to is missing");
+            assert!(zh.starts_with('请') && !en.is_empty(), "what to do next: {zh}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn listed_kit(b: &Bench, shell: &Shell, name: &str, extra: Option<&str>) -> (PathBuf, PathBuf) {
+    let home = shell.home.as_ref().expect("a home");
+    let pile = home.ledger().expect("a ledger").pile().expect("its entries").items;
+    let out = b.root.join(name);
+    let bundle = zikaron_glue::pack::Bundle { root: app::auditx::root_of(&pile).ok(), entries: pile, note: "n".into(), ..Default::default() };
+    let landed = zikaron_glue::pack::export_as(&out, bundle, zikaron_glue::pack::Form::File).expect("a package");
+    let facts = app::kitsindex::facts_of(&out).expect("its facts");
+    app::kitsindex::add(&b.machine, home, &out, &landed.kit_id, 1, None, facts).expect("listed on this machine");
+    let proofs = zikaron_glue::anchorproofs::beside(&out);
+    std::fs::create_dir_all(&proofs).expect("the proofs folder");
+    std::fs::write(proofs.join(zikaron_glue::anchorproofs::file_of(&[0x5a; 32])), b"{}").expect("a proof");
+    if let Some(other) = extra {
+        std::fs::write(proofs.join(other), b"mine").expect("a file of the user's");
+    }
+    (out, proofs)
+}
+
+#[test]
+fn a_copy_dropped_takes_its_proofs_folder_and_keeps_one_holding_anything_else() {
+    if super::alone_in(module_path!(), "a_copy_dropped_takes_its_proofs_folder_and_keeps_one_holding_anything_else") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("drop-proofs");
+    let (out, proofs) = listed_kit(&b, &shell, "kit-a.zkit", None);
+    match apply(&mut shell, Action::DropKitCopy { path: out.display().to_string() }) {
+        Applied::KitDropped { dir_removed: true, kept, .. } => assert!(kept.is_empty(), "{kept:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!out.exists() && !proofs.exists(), "the copy and the proofs folder beside it are gone; victim: one who drops a copy to clear this machine and leaves its anchor proofs behind");
+    let (out, proofs) = listed_kit(&b, &shell, "kit-b.zkit", Some("我的笔记.txt"));
+    let r = served(&mut shell, send(&b.place(), b.ask("kit-drop", &[("copy", &out.display().to_string())]).to_bytes()));
+    let answer = match r {
+        Some(Reply::Done { answer }) => answer,
+        other => panic!("{other:?}"),
+    };
+    assert!(!out.exists() && proofs.join("我的笔记.txt").exists(), "a folder holding another file is left, with that file: {answer}");
+    assert!(answer.contains("\"kept\"") && answer.contains("\"why\":\"foreign\"") && answer.contains("\"kind\":\"proofs\""), "and named in the answer: {answer}");
+}
+
+#[test]
+fn a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_apart() {
+    if super::alone_in(module_path!(), "a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_apart") {
+        return;
+    }
+    let (b, shell) = Bench::new("clean-once");
+    let kinds = |p: &app::exports::Plan| (p.remove.iter().map(|i| (i.kind.word(), i.path.clone())).collect::<Vec<_>>(), p.keep.len());
+    let at = |p: &std::path::Path| p.display().to_string();
+    let (window, window_proofs) = listed_kit(&b, &shell, "window.zkit", None);
+    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (vec![("kit", at(&window)), ("proofs", at(&window_proofs))], 0), "a package only the window listed, as before");
+    let (both, both_proofs) = listed_kit(&b, &shell, "both.zkit", None);
+    app::exports::record_plain(&both, app::exports::Kind::Kit).expect("on the exports list too");
+    let mirror = b.root.join("plain-mirror");
+    std::fs::create_dir_all(&mirror).expect("a folder");
+    std::fs::write(mirror.join("a.txt"), b"a").expect("its file");
+    app::exports::record_plain(&mirror, app::exports::Kind::Mirror).expect("only on the exports list");
+    let each = vec![("kit", at(&window)), ("proofs", at(&window_proofs)), ("kit", at(&both)), ("proofs", at(&both_proofs)), ("mirror", at(&mirror))];
+    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (each.clone(), 0), "one item a path");
+    assert_eq!(kinds(&app::exports::clean(&b.machine).expect("cleaned")), (each, 0), "removed once, nothing said as left");
+    assert!(!window.exists() && !both.exists() && !mirror.exists(), "gone");
+    assert_eq!(kinds(&app::exports::plan(&b.machine).expect("a plan")), (vec![], 0), "and on neither list");
+}

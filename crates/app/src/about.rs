@@ -18,7 +18,10 @@ pub fn count() -> usize {
     NOTICES.lines().take_while(|l| !l.trim().is_empty()).count()
 }
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub fn version() -> &'static str {
+    static SAID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SAID.get_or_init(|| zikaron_os::version::of(env!("CARGO_PKG_VERSION")))
+}
 
 pub fn source_epoch() -> Option<u64> {
     epoch_of(option_env!("ZIKARON_SOURCE_EPOCH"))
@@ -45,7 +48,7 @@ pub const ICON: &[u8] = include_bytes!("../assets/icon-256.rgba");
 
 impl Facts {
     pub fn now() -> Facts {
-        Facts { icon: ICON, icon_side: 256, name: crate::lang::t(crate::lang::Key::AppName).to_string(), version: format!("{} {VERSION}", crate::lang::t(crate::lang::Key::Version)), updated: updated(source_epoch(), crate::when::zone()) }
+        Facts { icon: ICON, icon_side: 256, name: crate::lang::t(crate::lang::Key::AppName).to_string(), version: format!("{} {}", crate::lang::t(crate::lang::Key::Version), version()), updated: updated(source_epoch(), crate::when::zone()) }
     }
 }
 
@@ -53,9 +56,9 @@ impl Facts {
 mod tests {
     #[test]
     fn the_about_facts_come_from_their_one_place() {
-        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        assert_eq!(super::version(), zikaron_os::version::of(env!("CARGO_PKG_VERSION")));
         let page = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window/settings.rs")).expect("settings.rs");
-        assert!(page.contains("crate::about::VERSION") && !page.contains("env!(\"CARGO_PKG_VERSION\")"), "the settings page reads the one version");
+        assert!(page.contains("crate::about::version()") && !page.contains("env!(\"CARGO_PKG_VERSION\")"), "the settings page reads the one version");
         assert_eq!(super::epoch_of(Some("1763424000")), Some(1_763_424_000));
         assert_eq!(super::epoch_of(Some("")), None);
         assert_eq!(super::epoch_of(Some("x")), None);

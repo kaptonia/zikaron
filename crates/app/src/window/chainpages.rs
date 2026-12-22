@@ -28,7 +28,6 @@ pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
 
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
-        let fixed = self.own_chain_fixed();
         let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
         let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
@@ -56,12 +55,10 @@ impl Win {
         for (i, (chain, (name, sub), _)) in shown.iter().enumerate() {
             stagger(ui, 1 + i.min(3), |ui| self.chain_group(ui, *chain, name, sub, now));
         }
-        if !fixed {
-            let mut open = false;
-            stagger(ui, 4, |ui| card::form(ui, |ui, f| open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked()));
-            if open {
-                self.chain_sheet_open(None);
-            }
+        let mut open = false;
+        stagger(ui, 4, |ui| card::form(ui, |ui, f| open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked()));
+        if open {
+            self.chain_sheet_open(None);
         }
     }
 
@@ -336,11 +333,12 @@ impl Win {
         match from {
             Some(cells) => {
                 self.ux.chain_tab = presets.len();
-                self.typed.chain_cells = cells;
+                self.chain_cells_put(CellsAt::Sheet, cells);
             }
             None => {
                 self.ux.chain_tab = 0;
-                self.typed.chain_cells = presets.first().map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+                let cells = presets.first().map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+                self.chain_cells_put(CellsAt::Sheet, cells);
             }
         }
     }
@@ -350,6 +348,14 @@ impl Win {
         self.ux.chain_asked = false;
         self.ux.chain_trouble = None;
         self.ux.chain_empty.clear();
+    }
+
+    pub(super) fn chain_cells_put(&mut self, at: CellsAt, cells: Vec<String>) {
+        let edited = crate::own::index_edited(&cells);
+        match at {
+            CellsAt::Sheet => (self.typed.chain_cells, self.ux.chain_index_edited) = (cells, edited),
+            CellsAt::Wizard => (self.typed.wiz_cells, self.ux.wiz_index_edited) = (cells, edited),
+        }
     }
 
     fn chain_defaults(&self) -> Vec<String> {
@@ -398,9 +404,9 @@ impl Win {
             states::banner(ui, states::Banner::Bad, f.human(), |_| ());
             ui.add_space(tk::S2);
         }
-        let cells = match at {
-            CellsAt::Sheet => &mut self.typed.chain_cells,
-            CellsAt::Wizard => &mut self.typed.wiz_cells,
+        let (cells, index_edited) = match at {
+            CellsAt::Sheet => (&mut self.typed.chain_cells, &mut self.ux.chain_index_edited),
+            CellsAt::Wizard => (&mut self.typed.wiz_cells, &mut self.ux.wiz_index_edited),
         };
         if cells.len() < cp::CONTRACTS + contracts.len() {
             cells.resize(cp::CONTRACTS + contracts.len(), String::new());
@@ -415,20 +421,26 @@ impl Win {
                 None
             }
         };
-        let mut changed = false;
+        let (mut changed, mut index_changed) = (false, false);
         let was_chain = cells[cp::CHAIN].clone();
         let (head, tail) = cells.split_at_mut(cp::CONTRACTS);
-        let [name, chain_cell, from_cell, nodes_cell, _] = head else { return out };
+        let [name, chain_cell, from_cell, nodes_cell, _, index_cell] = head else { return out };
         fields::stack(ui, |ui, st| {
             let look = |i: usize, mono: bool, lockable: bool| fields::Look { mono, bad: bad(i), read_only: locked && lockable, ..Default::default() };
-            let (a, b) = st.pair(
+            let (a, (b, from)) = st.pair(
                 ui,
                 |ui, st| st.field(ui, t(Key::ReadNetName), None, line_of(cp::NAME), |ui, w| fields::line(ui, name, "", w, look(cp::NAME, false, true))),
-                |ui, st| st.field(ui, t(Key::BasisChain), None, line_of(cp::CHAIN), |ui, w| fields::line(ui, chain_cell, "", w, look(cp::CHAIN, true, true))),
+                |ui, st| {
+                    st.pair(
+                        ui,
+                        |ui, st| st.field(ui, t(Key::BasisChain), None, line_of(cp::CHAIN), |ui, w| fields::line(ui, chain_cell, "", w, look(cp::CHAIN, true, true))),
+                        |ui, st| st.field(ui, t(Key::BasisFrom), None, line_of(cp::FROM), |ui, w| fields::line(ui, from_cell, "", w, look(cp::FROM, true, true))),
+                    )
+                },
             );
-            changed |= a.changed() || b.changed();
-            changed |= st.field(ui, t(Key::BasisFrom), None, line_of(cp::FROM), |ui, w| fields::line(ui, from_cell, "", w, look(cp::FROM, true, true))).changed();
+            changed |= a.changed() || b.changed() || from.changed();
             changed |= st.field(ui, t(Key::NetRpcTitle), Some(t(Key::OnePerLine)), line_of(cp::NODES), |ui, _| input::area_hint(ui, nodes_cell, 2, "https://\u{2026}")).changed();
+            index_changed = st.field(ui, t(Key::NetLogIndexTitle), None, line_of(cp::INDEXES), |ui, w| fields::line(ui, index_cell, "https://\u{2026}", w, look(cp::INDEXES, true, false))).changed();
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = tk::S2;
                 let label_w = contracts.iter().map(|(l, _)| zikaron_ui::paint::galley(ui, l, Type::Note, c(C::Ink2)).size().x).fold(0.0_f32, f32::max).ceil() + tk::S3;
@@ -448,7 +460,12 @@ impl Win {
         if cells[cp::CHAIN] != was_chain {
             crate::own::refill(cells, &was_chain);
         }
-        out.changed = changed;
+        if index_changed {
+            *index_edited = crate::own::index_edited(cells);
+        } else if changed && !*index_edited {
+            cells[cp::INDEXES] = crate::own::index_prefilled(cells);
+        }
+        out.changed = changed || index_changed;
         out
     }
 
@@ -482,14 +499,15 @@ impl Win {
             |ui, _me| {
                 let phase = if checking { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(cp::may_next(failed_here, checking)).phase(phase).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if let Some(i) = picked {
             self.ux.chain_tab = i;
             self.ux.chain_trouble = None;
             self.ux.chain_empty.clear();
-            self.typed.chain_cells = presets.get(i).map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+            let cells = presets.get(i).map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+            self.chain_cells_put(CellsAt::Sheet, cells);
             return;
         }
         if edited {

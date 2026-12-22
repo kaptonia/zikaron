@@ -315,7 +315,7 @@ impl Win {
                         f.note(ui, t(Key::U4MismatchNext));
                     }
                     if let Some(at) = &x.not_added {
-                        if f.act(ui, &self.chain_label(at.chain_id), t(Key::VerifyAuthorSays), key::Key::new(t(Key::ReadNetAdd), Role::Secondary).enabled(!self.own_chain_fixed())).clicked() {
+                        if f.act(ui, &self.chain_label(at.chain_id), t(Key::VerifyAuthorSays), key::Key::new(t(Key::ReadNetAdd), Role::Secondary).enabled(!self.own_chain_fixed(at.chain_id))).clicked() {
                             add_net = Some(at.clone());
                         }
                     }
@@ -576,7 +576,7 @@ impl Win {
             |ui, _me| {
                 let why = if plan.take.is_empty() { t(Key::ExtractNone).to_string() } else { still_needs(&[(to.trim().is_empty(), Key::ExtractTo)]) };
                 go = key::show(ui, key::Key::new(t(Key::ExtractGo), Role::Primary).enabled(ready).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "extract-originals", crate::platform::Pick::Folder);
             },
         );

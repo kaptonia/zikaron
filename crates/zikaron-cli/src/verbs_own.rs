@@ -18,11 +18,11 @@ pub(crate) const ACCEPTS: [(&str, &[&str], &[&str], &[Need]); 104] = [
     ("annotate", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("retract", &WRITE, &["subject", "note", "home"], &[Need::Flag("ledger")]),
     ("migrate", &[], &["ledger", "key", "statement", "effective", "estimate", "home"], &[Need::Flag("ledger")]),
-    ("anchor", &[], &["key", "endpoint", LOG_INDEX, "form", "registry", "hash", "calldata", "wait-secs", "proxy", "rest-keys", "home", "ledger"], &[]),
-    ("scan", &[], &["endpoint", LOG_INDEX, "fixture", "basis", "proxy", "rest-keys", "ledger"], &[Need::AnyOf(&["ledger", "fixture", "endpoint"])]),
+    ("anchor", &[], &["key", "endpoint", "form", "registry", "hash", "calldata", "wait-secs", "proxy", "rest-keys", "home", "ledger"], &[]),
+    ("scan", &[], &["endpoint", "fixture", "basis", "proxy", "rest-keys", "ledger"], &[Need::AnyOf(&["ledger", "fixture", "endpoint"])]),
     ("audit", &[], &["ledger", "root", "input", "fragment", "out"], &[Need::AnyOf(&["ledger", "input"])]),
-    ("check-grant", &[], &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint", LOG_INDEX, "proxy", "rest-keys"], &[Need::Flag("grant")]),
-    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", LOG_INDEX, "proxy", "rest-keys"], &[]),
+    ("check-grant", &[], &["ledger", "root", "input", "fragment", "now", "grant", "book", "notices", "endpoint", "proxy", "rest-keys"], &[Need::Flag("grant")]),
+    ("chain-check", &[], &["ledger", "root", "hop", "now", "input", "fragment", "book", "notices", "endpoint", "proxy", "rest-keys"], &[]),
     ("badge", &[], &["encode", "decode"], &[Need::OneOf(&["encode", "decode"])]),
     ("kit-export", &[], &["ledger", "root", "note", "out", "entry", "file", "as", "home", "to", "to-key", "endpoint", "proxy", "rest-keys", "originals", "since", "until", "companion", "leave-out"], &[Need::Flag("ledger"), Need::Flag("out")]),
     ("kit-verify", &[], &["kit", "fragment", "originals-to", "work", "file", "home", "ledger", "key"], &[Need::Flag("kit")]),
@@ -128,6 +128,10 @@ pub const BUILD: &str = "vault-init";
 
 const NO_VAULT: [&str; 2] = ["init", "vault-backup-peek"];
 
+pub(crate) fn reads_through(flags: &[&str]) -> bool {
+    flags.contains(&"endpoint") && !flags.contains(&DATA)
+}
+
 pub(crate) fn opens_vault(verb: &str, flags: &[&str]) -> bool {
     !NO_VAULT.contains(&verb) && flags.iter().any(|f| *f == "ledger" || *f == DATA) && !flags.contains(&PASSCODE_FILE)
 }
@@ -208,12 +212,8 @@ pub const LOCAL: [&str; 71] = [
     "face-reseat",
 ];
 
-pub const REPEATED: [(&str, &str); 40] = [
+pub const REPEATED: [(&str, &str); 36] = [
     ("anchor", "hash"),
-    ("anchor", LOG_INDEX),
-    ("scan", LOG_INDEX),
-    ("check-grant", LOG_INDEX),
-    ("chain-check", LOG_INDEX),
     ("mcp", "endpoint"),
     ("grant", "endpoint"),
     ("revoke", "endpoint"),
@@ -399,5 +399,25 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
         "key-primary" => crate::desk::on_desktop(),
         "vault-reseal" => crate::desk::on_desktop(),
         other => out::misuse(Reason::Args, out::Subject::Placed { at: 1, bytes: other.len() }, out::Said::NotAVerb),
+    }
+}
+
+#[cfg(test)]
+mod log_index_tests {
+    use super::*;
+
+    #[test]
+    fn every_verb_that_reads_the_chain_through_the_nodes_it_is_given_takes_a_log_index() {
+        let mut reading = 0;
+        for (verb, _, _, _) in ACCEPTS {
+            let all = crate::verbs::accepts(verb, false).unwrap_or_default();
+            let through = all.contains(&"endpoint") && !all.contains(&DATA);
+            assert_eq!(all.contains(&LOG_INDEX), through, "{verb}: takes --log-index exactly when it reads the chain through the --endpoint nodes it is given");
+            if through {
+                reading += 1;
+                assert!(crate::verbs::repeated(verb, LOG_INDEX), "{verb}: --log-index repeats, one a chain");
+            }
+        }
+        assert!(reading >= 18, "the verbs reading through given nodes: {reading}");
     }
 }

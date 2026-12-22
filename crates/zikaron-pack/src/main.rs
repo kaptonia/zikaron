@@ -165,6 +165,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let digest = zikaron_pack::runtime::check_for(arch, &read(f)?).map_err(|e| format!("{f}: {e}"))?;
             Ok(format!("appimage-runtime: {f} is type2-runtime {} for {arch} (sha256 {digest})", zikaron_pack::runtime::COMMIT))
         }
+        Some("version") => zikaron_pack::windows::version(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")),
         Some("rustflags") => {
             let root = zikaron_pack::windows::plain(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
             let target_dir = match &args[1..] {
@@ -229,6 +230,6 @@ fn run(args: &[String]) -> Result<String, String> {
                 Err(format!("no-paths: {} places carry this machine's paths:\n{}", hits.len(), hits.join("\n")))
             }
         }
-        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|elf-static|fonts-in|windows|windows-check|appimage-runtime|no-paths ...".into()),
+        _ => Err("usage: zikaron-pack notices|hfs-owners|dmg-names|elf-comment|elf-needed|elf-static|fonts-in|windows|windows-check|appimage-runtime|no-paths|version ...".into()),
     }
 }

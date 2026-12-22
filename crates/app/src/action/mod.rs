@@ -168,9 +168,9 @@ pub enum Action {
     ViewOldData { root: String },
     LeaveOldData,
     TakeWriter,
-    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
-    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
-    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
     RemoveChain { chain: String },
     ReadChains,
     ReadChainGas,
@@ -214,6 +214,7 @@ pub enum Action {
     FaceRerootFee { go: bool },
     FaceJoined { root: String, to: String },
     MakeIdentity { label: String, role: Option<crate::roles::Role>, out: String },
+    SetUpdateSmall { on: bool },
 }
 
 }
@@ -339,6 +340,7 @@ impl Action {
             | Action::SetCliDesktop { .. }
             | Action::SetUpdateCheck { .. }
             | Action::SetUpdateFetch { .. }
+            | Action::SetUpdateSmall { .. }
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::AddRest { .. }
@@ -591,7 +593,7 @@ impl Action {
             Action::ListHeld => Feature::D6,
             Action::SetReviewEvery { .. } => Feature::D7,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H6,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => Feature::H1,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::SetUpdateSmall { .. } => Feature::H1,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H6,
             Action::SetAppearance { .. } => Feature::H0,
             Action::ExportBadge { .. } | Action::CopyGrantCode { .. } => Feature::D9,
@@ -738,7 +740,7 @@ impl Action {
             Action::ReadCliPath => None,
             Action::SetCliPath { .. } => None,
             Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => None,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => None,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::SetUpdateSmall { .. } => None,
             Action::SendAsked { .. } => None,
             Action::ExportBadge { .. } => Some(Exit::Badge),
             Action::CopyGrantCode { .. } => None,
@@ -982,7 +984,7 @@ pub enum Applied {
     RecordedBatch { ids: Vec<String>, stopped: Option<(usize, String, crate::fault::Fault)>, queued: usize, next: Next },
     KitLinked { path: String, link: Option<String> },
     GrantCode { text: String },
-    KitDropped { id: String, dir_removed: bool },
+    KitDropped { id: String, dir_removed: bool, kept: Vec<(String, String)> },
     Registered { path: String },
     Since { head: String, grew: Option<usize> },
     Gas { count: usize, gas: u64, calldata: String },
@@ -1414,9 +1416,9 @@ fn update_check(shell: &mut Shell) -> Applied {
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, here, stop) = (crate::update::source(), crate::update::here(), shell.update.fresh_stop());
+    let (src, here, takes_small, stop) = (crate::update::source(), crate::update::here(), shell.machine.takes_small(), shell.update.fresh_stop());
     match shell.tasks.spawn(Kind::UpdateCheck, move || {
-        let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
+        let got = crate::update::check(&src, here, takes_small, &stop, &crate::update::name_here);
         let at = crate::when::wall_secs();
         crate::update::note_checked(&dir, at);
         Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
@@ -1460,16 +1462,19 @@ fn update_fetch(shell: &mut Shell) -> Applied {
 }
 
 fn update_open(shell: &mut Shell) -> Applied {
-    let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
-    let did = crate::update::open_checked(&r, &crate::update::opener());
+    let (path, did) = match shell.update.phase.clone() {
+        crate::update::Phase::Ready(r) => (r.path.clone(), crate::update::open_checked(&r, &crate::update::opener())),
+        crate::update::Phase::Summed(r) => (r.path.clone(), crate::update::open_summed(&r, &crate::update::opener())),
+        _ => return Applied::Update(crate::update::Did::Nothing),
+    };
     match &did {
         crate::update::Did::Unmatched(_) => {
-            if let Some(dir) = r.path.parent() {
+            if let Some(dir) = path.parent() {
                 crate::update::clear(dir);
             }
             shell.update.phase = crate::update::Phase::Unknown;
         }
-        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(r.path.display().to_string())),
+        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(path.display().to_string())),
         _ => {}
     }
     Applied::Update(did)
@@ -1948,7 +1953,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Err(f) => shell.trouble(f),
         },
         Action::DropKitCopy { path } => match drop_kit_copy(shell, &path) {
-            Ok((row, dir_removed)) => Applied::KitDropped { id: row.id, dir_removed },
+            Ok((row, dir_removed, kept)) => Applied::KitDropped { id: row.id, dir_removed, kept },
             Err(f) => shell.trouble(f),
         },
         Action::TakeDropped { path } => match dropped_source(&path) {
@@ -2292,6 +2297,21 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
+        Action::SetUpdateSmall { on } => {
+            let was = shell.machine.takes_small();
+            match crate::machine::update(|m| m.update_small = Some(on)) {
+                Ok(m) => {
+                    shell.machine = m;
+                    if was != on {
+                        let checking = shell.tasks.in_flight(Kind::UpdateCheck);
+                        shell.update.relined(on, checking);
+                        shell.sweep_update();
+                    }
+                    Applied::Update(crate::update::Did::SmallSet(on))
+                }
+                Err(f) => shell.trouble(f),
+            }
+        }
         Action::SetCliAlone { lasts, .. } => match cli_alone_on(shell, lasts) {
             Ok(expires) => Applied::CliAloneSet(Some(expires)),
             Err(f) => shell.trouble(f),
@@ -2322,24 +2342,24 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(_) => gate_first(shell, Action::ExportGrantFile { id, to, original, seal_to, key: None }),
             Err(f) => shell.trouble(f),
         },
-        Action::AddChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::add_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::ChooseChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::choose_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::CheckChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::CheckChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::test_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
@@ -2470,6 +2490,7 @@ pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_reading, r
 #[cfg(feature = "desktop")]
 pub(crate) use self::face::barred as face_barred;
 pub(crate) use self::face::said_of as face_said;
+pub(crate) use self::face::shown_char;
 mod genesis;
 mod grant;
 mod grant_file;

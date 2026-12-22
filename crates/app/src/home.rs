@@ -531,16 +531,7 @@ pub fn named_by_env(root: &Path) -> bool {
     same_place(&p, root)
 }
 
-pub fn plain_path(p: PathBuf) -> PathBuf {
-    let Some(t) = p.to_str() else { return p };
-    if let Some(rest) = t.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{rest}"));
-    }
-    match t.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) => PathBuf::from(rest),
-        _ => p,
-    }
-}
+pub use zikaron_os::plain_path;
 
 pub fn same_place(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {

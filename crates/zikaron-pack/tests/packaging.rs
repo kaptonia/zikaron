@@ -40,6 +40,58 @@ fn the_appimage_is_made_of_the_pinned_runtime_only() {
 }
 
 #[test]
+fn every_package_is_named_by_the_version_the_packaging_tool_says() {
+    let manifest = read("crates/app/Cargo.toml");
+    let three = manifest.lines().find_map(|l| l.strip_prefix("version = \"").and_then(|r| r.strip_suffix('"'))).expect("a version");
+    let small = read("crates/zikaron-os/small-version");
+    let whole = if small.trim() == "0" { three.to_string() } else { format!("{three}.{}", small.trim()) };
+    assert_eq!(zikaron_pack::windows::version(&root()), Ok(whole.clone()));
+    let said = std::process::Command::new(env!("CARGO_BIN_EXE_zikaron-pack")).arg("version").output().expect("the packaging tool starts");
+    assert_eq!((said.status.code(), String::from_utf8_lossy(&said.stdout).into_owned()), (Some(0), format!("{whole}\n")));
+    for s in SCRIPTS.iter().chain(&["packaging/linux/build-server.sh"]) {
+        let text = read(s);
+        let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+        let at = |w: &str| code.iter().position(|l| l.contains(w));
+        let said = at("VERSION=\"$(\"$PACK\" version)\"").unwrap_or_else(|| panic!("{s} asks the packaging tool for the version"));
+        assert!(at("cargo build --release --locked -p zikaron-pack").is_some_and(|b| b < said), "{s} builds the tool before it asks");
+        assert_eq!(code.iter().position(|l| l.contains("$VERSION") || l.contains("${VERSION}")).filter(|u| *u < said), None, "{s} uses the version only once it is said");
+        assert_eq!(code.iter().filter(|l| l.contains("VERSION=")).count(), 1, "{s} takes the version from nowhere else");
+    }
+}
+
+fn sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("folder").flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+#[test]
+fn no_program_says_its_manifests_three_numbers_for_its_version() {
+    let mut files = Vec::new();
+    for e in std::fs::read_dir(root().join("crates")).expect("crates").flatten() {
+        let build = e.path().join("build.rs");
+        files.extend(build.is_file().then_some(build));
+        let src = e.path().join("src");
+        if src.is_dir() {
+            sources(&src, &mut files);
+        }
+    }
+    let mut asked = 0;
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
+        asked += shipped.matches("CARGO_PKG_VERSION").count();
+        assert_eq!(shipped.matches("CARGO_PKG_VERSION").count(), shipped.matches("version::of(env!(\"CARGO_PKG_VERSION\"))").count(), "{}: the small number is left out", f.display());
+    }
+    assert!(asked >= 2, "the window's and the command line's version are read");
+}
+
+#[test]
 fn the_deb_is_summed_before_the_appimage_is_tried() {
     let text = read("packaging/linux/build.sh");
     let deb_sum = text.find("sha256sum \"$(basename \"$DEB\")\" >").expect("the .deb summed on its own");
@@ -91,6 +143,10 @@ fn the_flake_builds_from_what_the_tree_holds() {
     assert!(
         flake.contains("builtins.readFile ./crates/app/Cargo.toml") && flake.contains(".package.version") && !flake.contains("version = \""),
         "flake.nix takes the version from crates/app/Cargo.toml, writing none of its own"
+    );
+    assert!(
+        flake.contains("small = nixpkgs.lib.fileContents ./crates/zikaron-os/small-version;") && flake.contains("version = three + (if small == \"0\" then \"\" else \".${small}\");"),
+        "and the small number from its one place, left out of a release"
     );
     assert!(
         flake.contains("SOURCE_DATE_EPOCH = toString self.lastModified;"),

@@ -7,7 +7,13 @@ use zikaron_cli::deskport::{Misuse, Port};
 use zikaron_cli::out::{self, Answer, Said};
 use zikaron_glue::door::Reply;
 
+fn tell_asks(w: &crate::lang::Words) {
+    zikaron_cli::out::tell_later(&zikaron_cli::out::pick(w.zh.clone(), w.en.clone()));
+}
+
 pub fn install() {
+    crate::own::tell_asks_later(tell_asks);
+    crate::own::asks_out();
     static DESK: Desk = Desk;
     zikaron_cli::deskport::install(&DESK);
 }
@@ -74,6 +80,7 @@ fn acted(verb: &str, args: &[(String, String)]) -> Action {
 }
 
 fn run(verb: &str, args: &[(String, String)], data: Option<&str>) -> Answer {
+    crate::lock::as_command_line();
     if verb == BUILD {
         return built(args);
     }

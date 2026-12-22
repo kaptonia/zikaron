@@ -111,7 +111,7 @@ impl Win {
                                 dir: me.ux.bk_dir.clone(),
                             });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                         if me.shell.tasks.in_flight(crate::task::Kind::Backup) {
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| me.stage_row(ui, crate::task::Kind::Backup));
                         } else if busy {
@@ -162,7 +162,7 @@ impl Win {
                                 RestoreFrom::Settings => Action::RestoreBackup { path, password, how: crate::action::RestoreHow::Settings { pin: std::mem::take(&mut me.ux.bk_pin) } },
                             });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                         if busy {
                             sheet::foot_note(ui, t(Key::PrimaryResealing));
                         } else {
@@ -197,7 +197,7 @@ impl Win {
                     },
                     |ui, _me| {
                         sure = page::Pen::new().press(ui, t(Key::DoReplace), true).clicked();
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                     },
                 );
                 esc = out.esc;
@@ -236,7 +236,7 @@ impl Win {
                         show_trouble(ui);
                     },
                     |ui, _me| {
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                         if busy {
                             sheet::foot_note(ui, t(Key::PrimaryResealing));
                         }
@@ -275,7 +275,7 @@ impl Win {
                                 go = Some(Action::PeekBackup { path: me.ux.bk_path.trim().to_string(), password: me.ux.bk_pw.clone() });
                             }
                         }
-                        close = key::key(ui, t(Key::ToastClose), Role::Secondary, !busy).clicked();
+                        close = foot_leave(ui, t(Key::ToastClose), !busy);
                         if busy {
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| me.stage_row(ui, crate::task::Kind::Backup));
                         } else if seen.is_none() {

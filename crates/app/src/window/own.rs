@@ -80,6 +80,7 @@ impl Win {
             P::Cancel => Action::CancelUpdate,
             P::AutoCheck(on) => Action::SetUpdateCheck { on },
             P::AutoFetch(on) => Action::SetUpdateFetch { on },
+            P::Small(on) => Action::SetUpdateSmall { on },
         };
         if quiet {
             let _ = apply(&mut self.shell, a);
@@ -188,8 +189,8 @@ impl Win {
             .collect()
     }
 
-    pub(super) fn own_chain_fixed(&self) -> bool {
-        self.shell.settings.test_mode()
+    pub(super) fn own_chain_fixed(&self, chain: u64) -> bool {
+        self.shell.settings.test_mode() && crate::deploy::listed(chain)
     }
 
     pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
@@ -372,23 +373,24 @@ impl Win {
 
     pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
         crate::deploy::of_kind(crate::deploy::Kind::Preset)
-            .filter(|d| self.shell.settings.chain(d.chain_id).is_none())
+            .filter(|d| !self.own_chain_fixed(d.chain_id) && self.shell.settings.chain(d.chain_id).is_none())
             .map(|d| (t(d.label).to_string(), crate::own::preset_cells(d)))
             .collect()
     }
 
     pub(super) fn own_chain_record(&self, chain: u64) -> Option<Vec<String>> {
         let c = self.shell.settings.chain(chain)?;
-        let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), c.rest.join(" ")];
+        let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), c.rest.join(" "), c.log_indexes.join(" ")];
         cells.extend(crate::own::Contract::ALL.iter().map(|k| k.at(c).map(|a| zikaron::hexfmt::encode(&a)).unwrap_or_default()));
         Some(cells)
     }
 
     pub(super) fn own_chain_said_by(&self, chain: &str, registry: &str, from_block: &str) -> Vec<String> {
         let c = chain.trim().parse::<u64>().ok();
-        let mut cells = vec![String::new(), chain.to_string(), from_block.to_string(), String::new(), String::new(), registry.to_string()];
+        let mut cells = vec![String::new(), chain.to_string(), from_block.to_string(), String::new(), String::new(), String::new(), registry.to_string()];
         let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
         cells.extend(crate::own::Contract::ALL.iter().skip(1).map(|k| c.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()));
+        cells[crate::chainpages::INDEXES] = crate::own::index_prefilled(&cells);
         cells
     }
 
@@ -436,19 +438,23 @@ impl Win {
         if cell(cp::NODES).split_whitespace().any(|u| zikaron_net::parse(u).is_none()) {
             return Some((cp::NODES, said(f)));
         }
+        let chain = cell(cp::CHAIN).trim().parse::<u64>().unwrap_or_default();
+        if let Some(e) = cell(cp::INDEXES).split_whitespace().find_map(|u| crate::action::log_index_refused(chain, u)) {
+            return Some((cp::INDEXES, said(&e)));
+        }
         None
     }
 
     pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
+        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
     }
 
     pub(super) fn own_chain_write(&self, cells: &[String]) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
+        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
     }
 }
 
@@ -559,13 +565,14 @@ impl Win {
             return;
         }
         let pick = crate::own::NetPick::of_name(&self.id_network_now());
-        let labels = [t(Key::DeployMainnet).to_string(), t(Key::U3Custom).to_string()];
+        let labels = [crate::own::NetPick::Main.shown(), crate::own::NetPick::Custom.shown()];
         let picks = [crate::own::NetPick::Main, crate::own::NetPick::Custom];
         let test = pick == crate::own::NetPick::Test;
         let at = usize::from(pick == crate::own::NetPick::Custom);
         let items: Vec<menu::Item> = labels.iter().enumerate().map(|(i, l)| menu::Item::Row(menu::Row { label: l, check: Some(i == at && !test), ..Default::default() })).collect();
         let mut picked = None;
-        f.row_with(ui, None, t(Key::SetChain), "", card::Value::None, |ui| picked = fields::off(ui, test, |ui| menu::menu_key(ui, salt, &labels[at], false, 160.0, &items)));
+        let shown = pick.shown();
+        f.row_with(ui, None, t(Key::SetChain), "", card::Value::None, |ui| picked = fields::off(ui, test, |ui| menu::menu_key(ui, salt, &shown, false, 160.0, &items)));
         if let Some(i) = picked {
             self.ux.id_network = Some(picks[i.min(1)].name().to_string());
         }
@@ -808,6 +815,7 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::SetCliDesktop { .. }
         | Action::SetUpdateCheck { .. }
         | Action::SetUpdateFetch { .. }
+        | Action::SetUpdateSmall { .. }
         | Action::CancelUpdate
         | Action::CliAloneOff
         | Action::SendAsked { .. }

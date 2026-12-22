@@ -8,6 +8,13 @@ pub fn fill_random(buf: &mut [u8]) -> std::io::Result<()> {
     std::fs::File::open(ENTROPY_SOURCE)?.read_exact(buf)
 }
 
+pub fn is_null_device(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let Ok(own) = fd.try_clone_to_owned() else { return true };
+    let Ok(here) = std::fs::File::from(own).metadata() else { return true };
+    here.file_type().is_char_device() && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == here.rdev())
+}
+
 pub fn open(o: &crate::Options, path: &Path) -> std::io::Result<std::fs::File> {
     let mut s = std::fs::OpenOptions::new();
     s.read(o.read).write(o.write).create(o.create).create_new(o.create_new).truncate(o.truncate);

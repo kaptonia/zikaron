@@ -68,6 +68,9 @@ mod member {
     pub const SEALED: &str = "sealed";
     pub const RULE: &str = "rule";
     pub const OWN: &str = "own";
+    pub const LANDING: &str = "landing";
+    pub const NEXT_ZH: &str = "nextZh";
+    pub const NEXT_EN: &str = "nextEn";
     pub const TOKEN: &str = "token";
     pub const NOTICE: &str = "notice";
     pub const WITHDRAWN: &str = "withdrawn";
@@ -138,7 +141,7 @@ pub enum Reply {
     Entries { entries: u64, rejected: Vec<RejectedFile>, records: Vec<EntryOn>, unanswered: Vec<String>, work: Option<WorkSeen> },
     Queued { count: u64 },
     OnDesktop,
-    Refused { code: String, tail: String, network: bool, zh: String, en: String, own: Option<Own> },
+    Refused { code: String, tail: String, network: bool, zh: String, en: String, own: Option<Own>, landing: Option<String>, next: Option<(String, String)> },
     RuleRefused { rule: Rule, token: Option<String>, entry_id: Option<String>, names: Option<Vec<String>>, zh: String, en: String },
     Closed,
     GrantPackage { path: String, kit_id: String, files: u64, originals: Vec<String>, left_out: Vec<String>, sealed: bool },
@@ -397,7 +400,7 @@ impl Reply {
                 put(member::COUNT, Value::Int(*count));
             }
             Reply::OnDesktop => put(member::REPLY, s(kind::ON_DESKTOP)),
-            Reply::Refused { code, tail, network, zh, en, own } => {
+            Reply::Refused { code, tail, network, zh, en, own, landing, next } => {
                 put(member::REPLY, s(kind::REFUSED));
                 put(member::CODE, s(code));
                 put(member::TAIL, s(tail));
@@ -406,6 +409,13 @@ impl Reply {
                 put(member::EN, s(en));
                 if let Some(o) = own {
                     put(member::OWN, s(o.as_str()));
+                }
+                if let Some(l) = landing {
+                    put(member::LANDING, s(l));
+                }
+                if let Some((zh, en)) = next {
+                    put(member::NEXT_ZH, s(zh));
+                    put(member::NEXT_EN, s(en));
                 }
             }
             Reply::RuleRefused { rule, token, entry_id, names, zh, en } => {
@@ -609,6 +619,11 @@ impl Reply {
                     None => None,
                     Some(o) => Some(Own::of_str(&o)?),
                 },
+                landing: s(member::LANDING),
+                next: match (s(member::NEXT_ZH), s(member::NEXT_EN)) {
+                    (Some(zh), Some(en)) => Some((zh, en)),
+                    _ => None,
+                },
             },
             kind::RULE_REFUSED => Reply::RuleRefused {
                 rule: Rule::of_str(&s(member::RULE)?)?,
@@ -801,19 +816,19 @@ mod tests {
                 kept: vec![Cleared { kind: "mirror".into(), path: "/m".into(), link: None, why: Some("changed".into()) }],
             },
             Reply::OnDesktop,
-            Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: true, zh: "锁".into(), en: "locked".into(), own: None },
-            Reply::Refused { code: "BOOK_CODE".into(), tail: "11155111".into(), network: false, zh: "簿".into(), en: "book".into(), own: Some(Own::IssueRefused) },
-            Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: String::new(), network: false, zh: "未取".into(), en: "unfetched".into(), own: Some(Own::ReadOnly) },
-            Reply::Refused { code: "HANDED_OFF".into(), tail: "0xab".into(), network: false, zh: "交".into(), en: "handed".into(), own: Some(Own::HandedOff) },
-            Reply::Refused { code: "UNREACHABLE".into(), tail: "n".into(), network: true, zh: "达".into(), en: "reach".into(), own: Some(Own::SendRefused) },
+            Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: true, zh: "锁".into(), en: "locked".into(), own: None, landing: None, next: None },
+            Reply::Refused { code: "BOOK_CODE".into(), tail: "11155111".into(), network: false, zh: "簿".into(), en: "book".into(), own: Some(Own::IssueRefused), landing: None, next: None },
+            Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: String::new(), network: false, zh: "未取".into(), en: "unfetched".into(), own: Some(Own::ReadOnly), landing: None, next: None },
+            Reply::Refused { code: "HANDED_OFF".into(), tail: "0xab".into(), network: false, zh: "交".into(), en: "handed".into(), own: Some(Own::HandedOff), landing: None, next: None },
+            Reply::Refused { code: "UNREACHABLE".into(), tail: "n".into(), network: true, zh: "达".into(), en: "reach".into(), own: Some(Own::SendRefused), landing: None, next: None },
             Reply::RuleRefused { rule: Rule::Retraction, token: Some("E_RETRACT_REPEATED".into()), entry_id: None, names: None, zh: "删过".into(), en: "deleted".into() },
             Reply::RuleRefused { rule: Rule::Withheld, token: Some("E_GRANT_WORK_DELETED".into()), entry_id: None, names: Some(Vec::new()), zh: "删".into(), en: "gone".into() },
             Reply::RuleRefused { rule: Rule::WouldBreak, token: None, entry_id: Some("0xe".into()), names: Some(vec!["GAP".into()]), zh: "断".into(), en: "break".into() },
             Reply::Closed,
             Reply::Face { table: "{\"root\":\"0x11\"}".into(), moment: 1_800_000_000, omitted: vec!["10 NO_BOOK".into()] },
             Reply::Joined { joined: true, read: vec![ReadOf { root: "0x11".into(), moment: 9, omitted: Vec::new() }, ReadOf { root: "0x22".into(), moment: 8, omitted: vec!["10 NO_BOOK".into()] }] },
-            Reply::Refused { code: "DISAGREE".into(), tail: "2 differ".into(), network: true, zh: "异".into(), en: "differ".into(), own: Some(Own::ChainUnread) },
-            Reply::Refused { code: "FACE_ROW".into(), tail: "bound account x a".into(), network: false, zh: "行".into(), en: "row".into(), own: Some(Own::Face) },
+            Reply::Refused { code: "DISAGREE".into(), tail: "2 differ".into(), network: true, zh: "异".into(), en: "differ".into(), own: Some(Own::ChainUnread), landing: None, next: None },
+            Reply::Refused { code: "FACE_ROW".into(), tail: "bound account x a".into(), network: false, zh: "行".into(), en: "row".into(), own: Some(Own::Face), landing: None, next: None },
         ];
         for r in all {
             assert_eq!(Reply::of_bytes(&r.to_bytes()), Some(r.clone()), "{r:?}");
@@ -829,7 +844,7 @@ mod tests {
     fn every_own_reason_reads_back_by_its_word() {
         for o in Own::ALL {
             assert_eq!(Own::of_str(o.as_str()), Some(o));
-            let back = Reply::Refused { code: "C".into(), tail: "t".into(), network: false, zh: "z".into(), en: "e".into(), own: Some(o) };
+            let back = Reply::Refused { code: "C".into(), tail: "t".into(), network: false, zh: "z".into(), en: "e".into(), own: Some(o), landing: None, next: None };
             assert_eq!(Reply::of_bytes(&back.to_bytes()), Some(back.clone()));
         }
         let words: std::collections::BTreeSet<&str> = Own::ALL.iter().map(|o| o.as_str()).collect();

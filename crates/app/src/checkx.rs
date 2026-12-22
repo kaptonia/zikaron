@@ -860,16 +860,11 @@ fn finish(
     let mut judged = judge_with(&hops.hops, &inputs, &notes.per, &froms, now);
     for (i, (hop, pile)) in judged.hops.iter_mut().zip(piles.iter()).enumerate() {
         let g = &hops.hops[i];
-        let first = match pile {
-            Some(items) if zikaron_glue::notices::carries(g) => crate::auditx::hop_root(g, stated[i].as_deref(), notes.per.get(i).cloned().flatten().as_ref()).ok().and_then(|root| crate::auditx::first_anchored_under(&root, items, &fragment)),
-            Some(items) => crate::auditx::first_anchored(items, &fragment),
-            None => None,
+        let root = match pile {
+            Some(_) if zikaron_glue::notices::carries(g) => crate::auditx::hop_root(g, stated[i].as_deref(), notes.per.get(i).cloned().flatten().as_ref()).ok().map(Some),
+            _ => Some(None),
         };
-        hop.anchored_at = match first {
-            Some(at) => at.into_iter().find(|(id, _)| id.eq_ignore_ascii_case(&hop.id)).map(|(_, t)| t),
-            None if pile.is_none() => crate::auditx::first_anchor_by(&fragment, &hop.id, &hop.author),
-            None => None,
-        };
+        hop.anchored_at = root.and_then(|root| crate::auditx::anchored_at(pile.as_deref(), root.as_deref(), &fragment, &hop.id, &hop.author));
     }
     let takes = hops.file.as_ref().filter(|(_, o)| !o.contents.is_empty()).map(|(p, _)| (p.display().to_string(), originals_of_file(p)));
     let record = judged.hops.last().zip(piles.last()).and_then(|(h, p)| p.as_deref().and_then(|items| crate::vaultx::names_in(items, &h.work).0));

@@ -157,6 +157,7 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
     }
     let (have, _) = node::balance(&eps, call.chain, &from)?;
     let need = fees.cap_wei().saturating_add(call.value);
+    let have = node::caught_up(&eps, call.chain, &from, have, need);
     crate::batch::funds_check(need, have)?;
     let nonce = match at_nonce {
         Some(n) => n,

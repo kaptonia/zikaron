@@ -74,6 +74,15 @@ fn marked(err: &str) -> Option<Refusal> {
     MARKS.iter().find(|(marks, _)| marks.iter().any(|m| message.contains(m))).map(|(_, which)| which())
 }
 
+const NOT_THERE_YET: [&str; 3] = ["header not found", "unknown block", "block not found"];
+
+pub fn block_not_there(t: &Trouble) -> bool {
+    let Trouble::Node(err) = t else { return false };
+    let w = wire::parse(err.as_bytes());
+    let message = w.as_ref().and_then(|x| x.member("message")).and_then(|m| m.as_str()).unwrap_or(err).to_lowercase();
+    NOT_THERE_YET.iter().any(|m| message.contains(m))
+}
+
 pub fn says_rate_limited(t: &Trouble) -> bool {
     match t {
         Trouble::Node(e) => marked(e) == Some(Refusal::RateLimited),

@@ -115,6 +115,34 @@ pub struct Entry {
     pub settled: u64,
     pub logs: Vec<W>,
     pub single_source: bool,
+    pub vouched: Vec<(String, u64)>,
+}
+
+impl Entry {
+    pub fn vouched_to(&self, node: &str) -> Option<u64> {
+        self.vouched.iter().find(|(n, _)| n == node).map(|(_, b)| *b)
+    }
+
+    pub fn vouched_by(mut self, node: &str, to: u64) -> Entry {
+        self.vouched = merged_vouched(&self.vouched, &[(node.to_string(), to)]);
+        self
+    }
+}
+
+pub(crate) fn merged_vouched(a: &[(String, u64)], b: &[(String, u64)]) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = a.to_vec();
+    for (n, to) in b {
+        match out.iter_mut().find(|(m, _)| m == n) {
+            Some((_, have)) => *have = (*have).max(*to),
+            None => out.push((n.clone(), *to)),
+        }
+    }
+    out.sort();
+    out
+}
+
+fn covers(have: &[(String, u64)], given: &[(String, u64)]) -> bool {
+    given.iter().all(|(n, to)| have.iter().any(|(m, b)| m == n && b >= to))
 }
 
 pub fn block_of(log: &W) -> Option<u64> {
@@ -232,7 +260,7 @@ pub fn part_of(key: &Key) -> String {
 }
 
 pub fn render_entry(key: &Key, e: &Entry) -> Vec<u8> {
-    json::canon_bytes(&Value::Obj(vec![
+    let mut members: Vec<(String, Value)> = vec![
         ("chainId".into(), Value::Int(key.chain)),
         ("filter".into(), Value::Str(key.filter.clone())),
         ("form".into(), Value::Str(FORM.into())),
@@ -241,7 +269,11 @@ pub fn render_entry(key: &Key, e: &Entry) -> Vec<u8> {
         ("nodes".into(), Value::Str(key.nodes.clone())),
         ("settled".into(), Value::Int(e.settled)),
         ("singleSource".into(), Value::Bool(e.single_source)),
-    ]))
+    ];
+    if !e.vouched.is_empty() {
+        members.push(("vouched".into(), Value::Arr(e.vouched.iter().map(|(n, to)| Value::Obj(vec![("node".into(), Value::Str(n.clone())), ("to".into(), Value::Int(*to))])).collect())));
+    }
+    json::canon_bytes(&Value::Obj(members))
 }
 
 pub fn parse_entry(b: &[u8]) -> Option<(Key, Entry)> {
@@ -259,7 +291,11 @@ pub fn parse_entry(b: &[u8]) -> Option<(Key, Entry)> {
     if settled < from || logs.iter().any(|l| !block_of(l).is_some_and(|b| (from..=settled).contains(&b))) {
         return None;
     }
-    Some((key, Entry { from, settled, logs, single_source }))
+    let vouched: Vec<(String, u64)> = match e.member("vouched") {
+        None => Vec::new(),
+        Some(v) => v.as_arr()?.iter().map(|x| Some((x.member("node")?.as_str()?.to_string(), int(x.member("to"))?))).collect::<Option<_>>()?,
+    };
+    Some((key, Entry { from, settled, logs, single_source, vouched }))
 }
 
 fn load_entry(k: &dyn Keep, key: &Key) -> Option<Entry> {
@@ -367,8 +403,10 @@ pub(crate) fn carried_on(kept: Option<&Entry>, e: &Entry, base: Option<(u64, u64
         }
     }
     match kept {
-        Some(h) if h.from <= e.from && h.settled >= e.settled => None,
-        _ => Some(e.clone()),
+        Some(h) if h.from <= e.from && h.settled >= e.settled && covers(&h.vouched, &e.vouched) => None,
+        Some(h) if h.from <= e.from && h.settled >= e.settled => Some(Entry { vouched: merged_vouched(&h.vouched, &e.vouched), ..h.clone() }),
+        Some(h) => Some(Entry { vouched: merged_vouched(&h.vouched, &e.vouched), ..e.clone() }),
+        None => Some(e.clone()),
     }
 }
 
@@ -537,15 +575,16 @@ fn decided(runs: &[Vec<Settling>], held_back: &[u64]) -> Vec<(Key, Entry, Option
         let said: Vec<&Entry> = settlings.iter().filter_map(|s| s.entry.as_ref()).collect();
         let Some(first) = said.first() else { continue };
         let base = settlings.first().and_then(|s| s.base);
+        let vouched = said.iter().fold(Vec::new(), |v, e| merged_vouched(&v, &e.vouched));
         if places_in(&key.nodes) < 2 {
-            out.push((key.clone(), Entry { single_source: true, ..(*first).clone() }, base));
+            out.push((key.clone(), Entry { single_source: true, vouched, ..(*first).clone() }, base));
             continue;
         }
         let read_it = runs.iter().filter(|r| r.iter().any(|s| &s.key == key)).count();
         let alike = said.len() == read_it && said.iter().all(|e| e.from == first.from && e.settled == first.settled && same_logs(&e.logs, &first.logs));
         if alike && !held_back.contains(&key.chain) {
             let single_source = read_it < 2 || settlings.iter().any(|s| s.served_single);
-            out.push((key.clone(), Entry { single_source, ..(*first).clone() }, base));
+            out.push((key.clone(), Entry { single_source, vouched, ..(*first).clone() }, base));
         }
     }
     out
@@ -652,9 +691,9 @@ mod tests {
     #[test]
     fn each_part_reads_back_what_it_wrote_and_a_width_is_no_lack() {
         let k = |n: &str| Key { chain: 1, nodes: n.into(), filter: "{}".into() };
-        let good = Entry { from: 5, settled: 100, logs: vec![log(7), log(99)], single_source: false };
+        let good = Entry { from: 5, settled: 100, logs: vec![log(7), log(99)], single_source: false, vouched: Vec::new() };
         assert_eq!(parse_entry(&render_entry(&k("a b"), &good)), Some((k("a b"), good.clone())));
-        assert!(parse_entry(&render_entry(&k("c"), &Entry { from: 5, settled: 50, logs: vec![log(60)], single_source: true })).is_none(), "a log past the settled block: no entry");
+        assert!(parse_entry(&render_entry(&k("c"), &Entry { from: 5, settled: 50, logs: vec![log(60)], single_source: true, vouched: Vec::new() })).is_none(), "a log past the settled block: no entry");
         let other = String::from_utf8(render_entry(&k("a b"), &good)).unwrap().replace(FORM, "zikaron.settled-logs/1");
         assert!(parse_entry(other.as_bytes()).is_none(), "another form");
         assert_ne!(part_of(&k("a b")), part_of(&k("a c")));
@@ -716,7 +755,7 @@ mod tests {
         let held = Arc::new(Held::default());
         let key = |f: &str| Key { chain: 1, nodes: "a".into(), filter: f.into() };
         for i in 0..50 {
-            let _ = held.save(&part_of(&key(&format!("{{\"other\":{i}}}"))), &render_entry(&key(&format!("{{\"other\":{i}}}")), &Entry { from: 1, settled: 9_000, logs: (1..200).map(log).collect(), single_source: false }));
+            let _ = held.save(&part_of(&key(&format!("{{\"other\":{i}}}"))), &render_entry(&key(&format!("{{\"other\":{i}}}")), &Entry { from: 1, settled: 9_000, logs: (1..200).map(log).collect(), single_source: false, vouched: Vec::new() }));
         }
         held.saves.lock().unwrap().clear();
         {
@@ -725,9 +764,9 @@ mod tests {
             assert!(entry(&key("{}")).is_none());
             let read = held.read_bytes.load(std::sync::atomic::Ordering::SeqCst) - before;
             assert_eq!(read, 0, "reading a key not kept reads nothing of the others");
-            keep(&key("{}"), Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true });
-            keep_on(&key("{}"), Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true }, Some((5, 50)));
-            keep(&key("{\"x\":1}"), Entry { from: 1, settled: 10, logs: Vec::new(), single_source: false });
+            keep(&key("{}"), Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true, vouched: Vec::new() });
+            keep_on(&key("{}"), Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true, vouched: Vec::new() }, Some((5, 50)));
+            keep(&key("{\"x\":1}"), Entry { from: 1, settled: 10, logs: Vec::new(), single_source: false, vouched: Vec::new() });
             assert!(held.saves.lock().unwrap().is_empty(), "nothing written while the action lasts");
             assert_eq!(entry(&key("{}")).map(|e| e.settled), Some(90), "read in the action: what it settled");
         }
@@ -753,7 +792,7 @@ mod tests {
         let key = Key { chain: 1, nodes: "a".into(), filter: "{}".into() };
         {
             let _action = crate::action::open(Some(held.clone()));
-            keep(&key, Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true });
+            keep(&key, Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true, vouched: Vec::new() });
         }
         assert_eq!(load_entry(&*held, &key).map(|e| e.settled), Some(50));
         {
@@ -763,10 +802,10 @@ mod tests {
                 let _turn = turn();
                 held.parts.lock().unwrap().clear();
             }
-            keep_on(&key, Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true }, Some((5, 50)));
+            keep_on(&key, Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true, vouched: Vec::new() }, Some((5, 50)));
         }
         assert!(load_entry(&*held, &key).is_none(), "the deleted entry is not written back under the read carried on from it");
-        for (e, base, settled) in [(Entry { from: 5, settled: 90, logs: vec![log(60)], single_source: true }, None, Some(90)), (Entry { from: 5, settled: 120, logs: vec![log(60)], single_source: true }, Some((5, 90)), Some(120))] {
+        for (e, base, settled) in [(Entry { from: 5, settled: 90, logs: vec![log(60)], single_source: true, vouched: Vec::new() }, None, Some(90)), (Entry { from: 5, settled: 120, logs: vec![log(60)], single_source: true, vouched: Vec::new() }, Some((5, 90)), Some(120))] {
             let _action = crate::action::open(Some(held.clone()));
             keep_on(&key, e, base);
             drop(_action);

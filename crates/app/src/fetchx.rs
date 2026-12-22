@@ -23,7 +23,8 @@ impl Base {
 
 pub fn base_of(typed: &str) -> Result<Base, Fault> {
     let typed = typed.trim();
-    let Some(h) = crate::chainx::https(typed) else {
+    crate::chainx::speak();
+    let Some(url) = crate::chainx::kitsindex::base_url(typed) else {
         use crate::lang::{filln, Key};
         let why = crate::lang::both_of(|| match zikaron_net::read_address(typed) {
             Err(zikaron_net::NotAnAddress::Port) => filln(Key::TailNodePort, &[typed]),
@@ -32,11 +33,6 @@ pub fn base_of(typed: &str) -> Result<Base, Fault> {
         });
         return Err(Fault::known(Known::RemoteNotHttps, why));
     };
-    let normal = h.address();
-    let t = normal.as_str();
-    let t = t.strip_suffix(&format!("/{}", zikaron_glue::names::MANIFEST)).map(|x| format!("{x}/")).unwrap_or_else(|| t.to_string());
-    let t = t.as_str();
-    let url = if t.ends_with('/') { t.to_string() } else { format!("{t}/") };
     Ok(Base { url })
 }
 

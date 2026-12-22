@@ -119,7 +119,7 @@ pub(super) fn set_kit_link(shell: &mut Shell, path: &str, link: &str) -> Result<
     Ok(got)
 }
 
-pub(super) fn drop_kit_copy(shell: &mut Shell, path: &str) -> Result<(crate::kitsindex::Row, bool), crate::fault::Fault> {
+pub(super) fn drop_kit_copy(shell: &mut Shell, path: &str) -> Result<(crate::kitsindex::Row, bool, Vec<(String, String)>), crate::fault::Fault> {
     let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
     let root = crate::ledgerx::root_of(home)?;
     let got = crate::kitsindex::drop_copy(&crate::home::machine_dir()?, path, &root)?;

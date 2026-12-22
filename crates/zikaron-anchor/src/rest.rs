@@ -229,7 +229,8 @@ impl Rest {
         self.next_id += 1;
         let target = self.rpc_target(key);
         let said = &self.said;
-        let got = rpc::ask_node(&self.base, &target, limits, id, method, params, &|f| said(f))?;
+        let place = rpc::watching().then(|| place_at(&self.authority()));
+        let got = rpc::ask_node(&self.base, place.as_deref(), &target, limits, id, method, params, &|f| said(f))?;
         if method == "eth_getLogs" && got.as_arr().is_some_and(|a| a.len() >= BLOCKSCOUT_LOGS) {
             return Err(more_than(BLOCKSCOUT_LOGS));
         }
@@ -252,19 +253,42 @@ impl Rest {
         let form = all.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
         let once = query.iter().any(|(k, v)| *k == "action" && v == rpc::BROADCAST);
         pace(&self.authority());
+        let asking = rpc::asking();
         let got = if once {
             zikaron_net::post(&zikaron_net::Target { path: self.form_path(), ..self.target.clone() }, "application/x-www-form-urlencoded", form.as_bytes(), limits, zikaron_net::Ask::Once)
         } else {
             zikaron_net::get(&zikaron_net::Target { path: format!("{}?{form}", self.form_path()), ..self.target.clone() }, limits)
-        }
-        .map_err(|f| (self.said)(f))?;
+        };
+        let got = match got {
+            Ok(g) => g,
+            Err(f) => {
+                if let Some(a) = asking {
+                    self.noted(a, query, rpc::ended_of_fail(&f));
+                }
+                return Err((self.said)(f));
+            }
+        };
         let read = self.read(&got, logs);
+        if let Some(a) = asking {
+            let ended = match &read {
+                Ok(w) => rpc::Ended::Answered { logs: w.as_arr().map(<[W]>::len), bytes: got.body.len() },
+                Err(t) => rpc::ended_of(t),
+            };
+            self.noted(a, query, ended);
+        }
         if let Err(Trouble::Node(words)) = &read {
             if let Some(per_sec) = rate_named(words) {
                 learn_rate(&self.authority(), per_sec);
             }
         }
         read
+    }
+
+    fn noted(&self, a: rpc::Asking, query: &[(&str, String)], ended: rpc::Ended<'_>) {
+        let said = |k: &str| query.iter().find(|(q, _)| *q == k).map(|(_, v)| v.as_str());
+        let method = format!("{}.{}", said("module").unwrap_or_default(), said("action").unwrap_or_default());
+        let block = |k: &str| said(k).map_or(Value::Null, rpc::block_value);
+        rpc::asked(a, &self.base, &place_at(&self.authority()), &method, &[], (block("fromBlock"), block("toBlock")), ended);
     }
 
     fn read(&self, got: &zikaron_net::Answer, logs: bool) -> Result<W, Trouble> {
@@ -292,9 +316,7 @@ impl Rest {
         loop {
             match self.get(key, query, limits, logs) {
                 Err(t) if crate::said::says_rate_limited(&t) && n < pauses.len() => {
-                    if !pauses[n].is_zero() {
-                        std::thread::sleep(pauses[n]);
-                    }
+                    crate::action::step_aside(pauses[n]);
                     n += 1;
                 }
                 other => return other,
@@ -480,9 +502,7 @@ fn pace(authority: &str) {
         *next = at + *gap;
         at - now
     };
-    if !wait.is_zero() {
-        std::thread::sleep(wait);
-    }
+    crate::action::step_aside(wait);
 }
 
 fn learn_rate(authority: &str, per_sec: u32) {

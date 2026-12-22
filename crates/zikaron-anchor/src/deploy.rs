@@ -11,12 +11,14 @@ pub struct Row {
     pub block_ms: u64,
 }
 
-pub const ROWS: [Row; 5] = [
+pub const ROWS: [Row; 7] = [
     Row { name: "mainnet", chain_id: 1, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 26_087_229, nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
     Row { name: "sepolia", chain_id: 11_155_111, registry: "0xC29410B882c4C3b77e33659d2f06ac563e7B08a3", from_block: 11_715_660, nodes: &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io"], log_indexes: &["https://logs.galeed.xyz/sepolia"], block_ms: 12_000 },
     Row { name: "arbitrum-one", chain_id: 42_161, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 511_445_184, nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.gateway.tenderly.co"], log_indexes: &[], block_ms: 250 },
     Row { name: "op-mainnet", chain_id: 10, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 157_735_914, nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/optimism"], block_ms: 2_000 },
+    Row { name: "base", chain_id: 8_453, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 52_140_621, nodes: &["https://mainnet.base.org", "https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com"], log_indexes: &["https://logs.galeed.xyz/base"], block_ms: 200 },
     Row { name: "op-sepolia", chain_id: 11_155_420, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 52_436_763, nodes: &["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/op-sepolia"], block_ms: 2_000 },
+    Row { name: "base-sepolia", chain_id: 84_532, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 74_004_532, nodes: &["https://sepolia.base.org", "https://base-sepolia.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/base-sepolia"], block_ms: 200 },
 ];
 
 pub const BLOCK_MS_UNLISTED: u64 = 12_000;
@@ -29,8 +31,12 @@ pub fn blocks_in(chain_id: u64, ms: u64) -> u64 {
     (ms / block_ms(chain_id).max(1)).max(1)
 }
 
+fn public_node(url: &str) -> bool {
+    crate::rest::of_lane(url).is_none() && zikaron_net::parse(url).is_some_and(|t| !zikaron_net::only_nearby(&t.host))
+}
+
 pub fn preset_in(chain_id: u64, table: &str) -> bool {
-    ROWS.iter().any(|r| r.chain_id == chain_id && r.nodes.iter().any(|n| table.split(' ').any(|p| !p.is_empty() && p == crate::endpoints::place_of(n))))
+    ROWS.iter().any(|r| r.chain_id == chain_id) && table.split(' ').any(public_node)
 }
 
 pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
@@ -39,8 +45,20 @@ pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
 }
 
 pub fn keeps_its_nodes(chain_id: u64, registry: &[u8; 20], nodes: &[String]) -> bool {
-    let hex = zikaron::hexfmt::encode(registry);
-    ROWS.iter().any(|r| r.chain_id == chain_id && r.registry.eq_ignore_ascii_case(&hex) && nodes.iter().any(|n| r.nodes.contains(&n.as_str())))
+    preset_registry(chain_id, registry) && nodes.iter().any(|n| public_node(n))
+}
+
+pub fn deployed_at(chain_id: u64, at: &[u8; 20]) -> Option<u64> {
+    let hex = zikaron::hexfmt::encode(at);
+    let registry = ROWS.iter().filter(|r| r.chain_id == chain_id && r.registry.eq_ignore_ascii_case(&hex)).map(|r| r.from_block);
+    let revocations = crate::revoke::row(chain_id).filter(|r| r.at.eq_ignore_ascii_case(&hex)).map(|r| r.from_block);
+    let book = crate::book::ROWS.iter().filter(|(c, a, _)| *c == chain_id && a.eq_ignore_ascii_case(&hex)).map(|(_, _, b)| *b);
+    registry.chain(revocations).chain(book).min()
+}
+
+pub fn logs_from(chain_id: u64, addresses: &[[u8; 20]], from: u64) -> u64 {
+    let deployed: Option<Vec<u64>> = addresses.iter().map(|a| deployed_at(chain_id, a)).collect();
+    deployed.and_then(|d| d.into_iter().min()).map_or(from, |d| from.max(d))
 }
 
 pub fn start_of(chain_id: u64, registry: &[u8; 20]) -> u64 {

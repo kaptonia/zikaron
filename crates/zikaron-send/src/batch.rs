@@ -148,7 +148,7 @@ pub fn funds_gate(b: &Batch, signer: &dyn Signer, fees: Fees, note: &dyn Fn(Note
     let eps: Vec<Endpoint> = b.urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
     note(Note::Balance);
     let (have, _) = node::balance(&eps, b.chain, &who)?;
-    funds_check(fees.cap_wei(), have)
+    funds_check(fees.cap_wei(), node::caught_up(&eps, b.chain, &who, have, fees.cap_wei()))
 }
 
 pub fn funds_check(need: u128, have: u128) -> Result<(), Trouble> {
@@ -644,9 +644,7 @@ pub fn cast(_pass: &gate::Pass, urls: &[NodeAddr], chain: u64, raw: &[u8], hash:
             }
         };
         for w in &waits {
-            if !w.is_zero() {
-                std::thread::sleep(*w);
-            }
+            zikaron_anchor::action::step_aside(*w);
             asked += 1;
             match zikaron_anchor::send::submit(http.as_mut(), raw, &hash) {
                 Ok(()) => return Ok(Cast { hash, asked, taken: url.clone() }),

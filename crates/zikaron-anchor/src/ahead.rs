@@ -696,10 +696,7 @@ fn one_batch(ep: &mut dyn Endpoint, place: &str, part: &[crate::rpc::Ask<'_>], t
         let Some(next) = table.lock().unwrap_or_else(|e| e.into_inner()).next() else {
             return Ok((got, left(again, &stay)));
         };
-        let pause = crate::patience::waited(next);
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+        crate::action::step_aside(crate::patience::waited(next));
         let these: Vec<crate::rpc::Ask<'_>> = again.iter().map(|i| (part[*i].0, part[*i].1.clone())).collect();
         match posted(ep, place, &these, table, false) {
             Ok(answers) => {
@@ -726,10 +723,7 @@ fn posted(ep: &mut dyn Endpoint, place: &str, part: &[crate::rpc::Ask<'_>], tabl
                     return Err(Stopped::Limited);
                 }
                 let next = table.lock().unwrap_or_else(|e| e.into_inner()).next();
-                let pause = crate::patience::waited(next.ok_or(Stopped::Limited)?);
-                if !pause.is_zero() {
-                    std::thread::sleep(pause);
-                }
+                crate::action::step_aside(crate::patience::waited(next.ok_or(Stopped::Limited)?));
             }
             Err(t) => {
                 refused(place, &t);

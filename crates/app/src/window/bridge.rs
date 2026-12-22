@@ -246,7 +246,7 @@ impl Win {
                 let ready = matches!(tried, Some(Ok(_))) && !busy && !trying;
                 let phase = if busy { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = key::show(ui, key::Key::new(t(Key::BridgeGo), Role::Commit).enabled(ready).phase(phase)).clicked();
-                back = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                back = foot_cancel(ui, !busy);
             },
         );
         if (back || out.esc) && !busy {

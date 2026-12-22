@@ -1,4 +1,4 @@
-# Build and test the workspace on every push and pull request. macOS and Linux must pass before a change
+# Build and test the workspace on every push to main or stable and on every pull request. macOS and Linux must pass before a change
 # joins main (set both checks as required on the main branch); the Windows cell builds and tests the Windows
 # implementation of the platform pieces, and is not required until it has passed here and on a Windows machine.
 # The `nix` job builds the flake (`nix build`) and is not required. Started by hand (`workflow_dispatch`), only
@@ -12,7 +12,7 @@ name: test
 
 on:
   push:
-    branches: [main]
+    branches: [main, stable]
   pull_request:
   workflow_dispatch:
     inputs:

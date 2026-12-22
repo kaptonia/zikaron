@@ -117,7 +117,7 @@ fn flag_of(t: &Table, tool: &str, param: &'static str) -> &'static str {
 }
 
 fn repeated(tool: &str, param: &str) -> bool {
-    verbs::REPEATED.contains(&(tool, param))
+    verbs::repeated(tool, param)
 }
 
 fn is_path(t: &Table, tool: &str, param: &str) -> bool {
@@ -246,6 +246,11 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
     if let Some(r) = REST_KEYS.get().filter(|_| !(homed && !alone && !keyed) && takes("rest-keys")) {
         argv.extend(["--rest-keys".to_string(), r.clone()]);
     }
+    if !(homed && !alone && !keyed) && takes(crate::verbs_own::LOG_INDEX) {
+        for x in LOG_INDEXES.get().into_iter().flatten() {
+            argv.extend([format!("--{}", crate::verbs_own::LOG_INDEX), x.clone()]);
+        }
+    }
     if let Some(p) = PASSCODE_PATH.get().filter(|_| !keyed && takes(crate::verbs_own::PASSCODE_FILE)) {
         argv.extend([format!("--{}", crate::verbs_own::PASSCODE_FILE), p.clone()]);
     }
@@ -339,6 +344,8 @@ struct Running {
 
 static REST_KEYS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+static LOG_INDEXES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 struct Keyed {
     key_file: String,
     endpoints: Vec<String>,
@@ -353,6 +360,7 @@ pub fn serve(a: &Args, t: &'static Table) -> ! {
     if let Some(r) = a.one("rest-keys") {
         let _ = REST_KEYS.set(r);
     }
+    let _ = LOG_INDEXES.set(a.many(crate::verbs_own::LOG_INDEX));
     if let Some(p) = a.one(crate::verbs_own::PASSCODE_FILE) {
         let _ = PASSCODE_PATH.set(std::path::absolute(&p).map(|x| x.display().to_string()).unwrap_or(p));
     }
@@ -437,7 +445,7 @@ fn take(t: &Table, line: &[u8], calls: &mpsc::Sender<Call>, shared: &Arc<Mutex<S
                 o(vec![
                     ("protocolVersion", st(version)),
                     ("capabilities", o(vec![("tools", o(vec![("listChanged", Value::Bool(false))]))])),
-                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(env!("CARGO_PKG_VERSION")))])),
+                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(&zikaron_os::version::of(env!("CARGO_PKG_VERSION"))))])),
                 ]),
             );
         }

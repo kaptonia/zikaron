@@ -440,8 +440,7 @@ pub fn review_with(h: &Held, upstream: &[Vec<u8>], fragment: &Value, now: Option
         upstream_head,
         input: kept,
         from: None,
-        anchored_at: crate::auditx::first_anchored(upstream, fragment)
-            .and_then(|at| at.into_iter().find(|(id, _)| id.eq_ignore_ascii_case(&h.id)).map(|(_, t)| t)),
+        anchored_at: crate::auditx::anchored_at(Some(upstream), None, fragment, &h.id, &h.author),
         record_name: names.0,
         missed: Vec::new(),
         lacks,

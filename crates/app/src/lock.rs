@@ -5,6 +5,8 @@ use zikaron_seal::writer::{self, Took};
 
 pub const LOCK_FILE: &str = zikaron_seal::envelope::WRITER_LOCK;
 
+pub const WINDOW_FILE: &str = zikaron_seal::envelope::WINDOW_LOCK;
+
 pub const MARK_FILE: &str = writer::MARK_FILE;
 
 pub const MACHINE_FILE: &str = writer::MACHINE_FILE;
@@ -12,7 +14,7 @@ pub const MACHINE_FILE: &str = writer::MACHINE_FILE;
 pub fn files_under(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     crate::local::walk(dir, "", &mut found);
-    found.into_iter().filter(|(at, _)| at.file_name().is_some_and(|n| n == LOCK_FILE)).map(|(at, _)| at).collect()
+    found.into_iter().filter(|(at, _)| at.file_name().is_some_and(|n| n == LOCK_FILE || n == WINDOW_FILE)).map(|(at, _)| at).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,6 +149,7 @@ pub fn regain_behind(hand: &Hand, home: &std::path::Path, stop: &std::sync::atom
 
 pub struct Lock {
     file: Kept,
+    _window: Option<zikaron_os::LockFile>,
     mode: Mode,
     path: PathBuf,
     holder: String,
@@ -154,13 +157,16 @@ pub struct Lock {
 }
 
 impl Lock {
-    fn made(file: Option<zikaron_os::LockFile>, mode: Mode, path: PathBuf, holder: String, trouble: Option<Fault>) -> Lock {
+    fn made(file: Option<zikaron_os::LockFile>, window: Option<zikaron_os::LockFile>, mode: Mode, path: PathBuf, holder: String, trouble: Option<Fault>) -> Lock {
+        if let Some(w) = &window {
+            writer::stamp(w);
+        }
         let held = std::sync::Arc::new(std::sync::Mutex::new(Held { file, writes: mode.writable() }));
         let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         all.retain(|(_, w)| w.strong_count() > 0);
         all.push((path.clone(), std::sync::Arc::downgrade(&held)));
         drop(all);
-        Lock { file: Kept(held), mode, path, holder, trouble }
+        Lock { file: Kept(held), _window: window, mode, path, holder, trouble }
     }
 
     pub fn mode(&self) -> Mode {
@@ -310,34 +316,53 @@ pub fn take(home: &Home) -> Result<Lock, Fault> {
     take_as(home, false)
 }
 
+static COMMAND_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn as_command_line() {
+    COMMAND_LINE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn take_as(home: &Home, alone: bool) -> Result<Lock, Fault> {
     let path = path_of(home);
+    let window = if COMMAND_LINE.load(std::sync::atomic::Ordering::SeqCst) {
+        None
+    } else {
+        match writer::open_window(home.root())? {
+            writer::Window::Present(w) => Some(w),
+            writer::Window::Elsewhere { holder, turn } => return Ok(Lock::made(Some(turn), None, Mode::Reader, path, holder_or_unnamed(holder), None)),
+        }
+    };
     let t = writer::take(home.root(), &crate::home::machine_dir()?)?;
     Ok(match t.took {
-        Took::Writer => Lock::made(Some(t.held), Mode::Writer, path, format!("pid {}", std::process::id()), None),
+        Took::Writer => Lock::made(Some(t.held), window, Mode::Writer, path, format!("pid {}", std::process::id()), None),
         Took::OtherMachine => {
             let holder = crate::lang::filln(crate::lang::Key::TailOtherMachine, &[&mark_path(home).display().to_string()]);
-            Lock::made(Some(t.held), Mode::OtherMachine, path, holder, None)
+            Lock::made(Some(t.held), window, Mode::OtherMachine, path, holder, None)
         }
         Took::Unread(tr) => {
             let f = Fault::from(tr);
-            Lock::made(Some(t.held), Mode::OtherMachine, path, f.evidence(), Some(f))
+            Lock::made(Some(t.held), window, Mode::OtherMachine, path, f.evidence(), Some(f))
         }
         Took::Busy { .. } if alone => {
             let me = this_machine()?;
             match mark_read(home) {
-                Mark::Machine(m) if m == me => Lock::made(None, Mode::Writer, path, format!("pid {}", std::process::id()), None),
-                Mark::None => Lock::made(None, Mode::Writer, path, format!("pid {}", std::process::id()), None),
+                Mark::Machine(m) if m == me => Lock::made(None, window, Mode::Writer, path, format!("pid {}", std::process::id()), None),
+                Mark::None => Lock::made(None, window, Mode::Writer, path, format!("pid {}", std::process::id()), None),
                 Mark::Machine(_) => {
                     let holder = crate::lang::filln(crate::lang::Key::TailOtherMachine, &[&mark_path(home).display().to_string()]);
-                    Lock::made(None, Mode::OtherMachine, path, holder, None)
+                    Lock::made(None, window, Mode::OtherMachine, path, holder, None)
                 }
-                Mark::Unread(f) => Lock::made(None, Mode::OtherMachine, path, f.evidence(), Some(f)),
+                Mark::Unread(f) => Lock::made(None, window, Mode::OtherMachine, path, f.evidence(), Some(f)),
             }
         }
-        Took::Busy { holder } => {
-            let holder = if holder.trim().is_empty() { crate::lang::t(crate::lang::Key::Tail184).to_string() } else { holder };
-            Lock::made(Some(t.held), Mode::Reader, path, holder, None)
-        }
+        Took::Busy { holder } => Lock::made(Some(t.held), None, Mode::Reader, path, holder_or_unnamed(holder), None),
     })
+}
+
+fn holder_or_unnamed(holder: String) -> String {
+    if holder.trim().is_empty() {
+        crate::lang::t(crate::lang::Key::Tail184).to_string()
+    } else {
+        holder
+    }
 }

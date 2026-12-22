@@ -357,7 +357,7 @@ fn two_processes_keeping_reads_at_once_each_keep_theirs() {
         let _action = zikaron_anchor::action::open(Some(Arc::new(direct_logs(&machine))));
         for i in 0..KEPT_EACH {
             let key = settled::Key { chain: CHAIN, nodes: role.clone(), filter: format!("{role}-{i}") };
-            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true });
+            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true, vouched: Vec::new() });
         }
         return;
     }

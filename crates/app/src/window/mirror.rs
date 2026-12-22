@@ -41,7 +41,7 @@ impl Win {
                 if page::Page::new().primary_with(ui, t(Key::DoExportMirrorGo), Self::landing_ok(&me.typed.mirror_out)).1.clicked() {
                     go = Some(Action::ExportMirror { to: me.typed.mirror_out.trim().to_string() });
                 }
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "bk-mirror", crate::platform::Pick::Folder);
             },
         );

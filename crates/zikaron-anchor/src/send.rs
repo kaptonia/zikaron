@@ -676,7 +676,7 @@ fn carried<R>(mail: &[Mail<R>]) -> Vec<(usize, R)> {
 
 fn settled<R>(mail: &[Mail<R>], until: std::time::Instant) -> Vec<(usize, R)> {
     while mail.iter().any(busy) && std::time::Instant::now() < until {
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        crate::action::step_aside(std::time::Duration::from_millis(1));
     }
     carried(mail)
 }
@@ -858,9 +858,7 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
                 Taken::Split if wait.is_zero() => match split_pauses.get(split_rounds) {
                     Some(pause) => {
                         split_rounds += 1;
-                        if !pause.is_zero() {
-                            std::thread::sleep(*pause);
-                        }
+                        crate::action::step_aside(*pause);
                         continue;
                     }
                     None => return Confirm::Split { has: has_names, not_yet },
@@ -894,9 +892,7 @@ pub fn confirm_each(eps: &mut [&mut dyn Endpoint], hash: &[u8; 32], wait: std::t
             }
             continue;
         }
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+        crate::action::step_aside(pause);
     }
 }
 

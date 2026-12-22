@@ -658,9 +658,12 @@ impl Win {
             }
             Applied::GrantCode { .. } => (String::new(), Tone::Note),
             Applied::KitLinked { link, .. } => (fill1(Key::SaidKitLinked, &link.unwrap_or_else(|| t(Key::KitNoLink).to_string())), Tone::Note),
-            Applied::KitDropped { .. } => {
+            Applied::KitDropped { kept, .. } => {
                 self.ux.u3.drop_armed = None;
-                (t(Key::SaidKitDroppedPlain).to_string(), Tone::Note)
+                match kept.first() {
+                    Some((path, _)) => (fill1(Key::SaidKitDroppedProofsKept, path), Tone::Note),
+                    None => (t(Key::SaidKitDroppedPlain).to_string(), Tone::Note),
+                }
             }
             Applied::Registered { path } => (fill1(Key::SaidRepo, &width::file_name(&path)), Tone::Note),
             Applied::Since { grew, .. } => (fill1(Key::SaidSincePlain, &grew.map(|n| n.to_string()).unwrap_or_else(|| t(Key::RepoUnknown).to_string())), Tone::Note),
@@ -1261,6 +1264,7 @@ struct Ux {
     chain_asked: bool,
     chain_trouble: Option<crate::fault::Fault>,
     chain_empty: Vec<usize>,
+    chain_index_edited: bool,
     chain_move: Option<(u64, Option<usize>)>,
     move_trouble: Option<crate::fault::Fault>,
     wiz_own_page: bool,
@@ -1268,6 +1272,7 @@ struct Ux {
     wiz_asked: bool,
     wiz_trouble: Option<crate::fault::Fault>,
     wiz_empty: Vec<usize>,
+    wiz_index_edited: bool,
     publish_sheet: bool,
     publish_edit: bool,
     proxy_manual: bool,

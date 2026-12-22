@@ -81,7 +81,14 @@ fn at_local(day: datepick::Day, of_day: u64, zone: crate::when::Zone) -> u64 {
 }
 
 const GRANT_START: [(Key, u64, u64); 2] = [(Key::GrantHour, 23, 3_600), (Key::GrantMinute, 59, 60)];
-const GRANT_LASTS: [(Key, u64, u64); 3] = [(Key::CliLastsDays, 999, 86_400), (Key::CliLastsHours, 23, 3_600), (Key::CliLastsMinutes, 59, 60)];
+const GRANT_LASTS: [(Key, u64, u64); 3] = [(Key::CliLastsDays, zikaron::json::MAX_INT / 86_400, 86_400), (Key::CliLastsHours, 23, 3_600), (Key::CliLastsMinutes, 59, 60)];
+
+fn lasts_from(start: u64) -> [(Key, u64, u64); 3] {
+    let tail: u64 = GRANT_LASTS[1..].iter().map(|(_, most, unit)| most * unit).sum();
+    let mut table = GRANT_LASTS;
+    table[0].1 = zikaron::json::MAX_INT.saturating_sub(start).saturating_sub(tail) / GRANT_LASTS[0].2;
+    table
+}
 
 fn parts_of<const N: usize>(table: &[(Key, u64, u64); N]) -> [(u64, u64); N] {
     table.map(|(_, most, unit)| (most, unit))
@@ -99,7 +106,7 @@ fn custom_start(day: &str, at: &[String; 2], today: datepick::Day, zone: crate::
 
 fn custom_window(day: &str, at: &[String; 2], lasts: &[String; 3], today: datepick::Day, zone: crate::when::Zone) -> Option<(u64, u64)> {
     let start = custom_start(day, at, today, zone)?;
-    match zikaron_ui::lasts::read(lasts, &parts_of(&GRANT_LASTS)) {
+    match zikaron_ui::lasts::read(lasts, &parts_of(&lasts_from(start))) {
         zikaron_ui::lasts::Read::Total(n) if n > 0 => Some((start, start + n)),
         _ => None,
     }
@@ -146,6 +153,39 @@ fn folder_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path: &str) {
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    Replaces,
+    ReplacedBy,
+}
+
+pub(super) fn other_of<'a>(all: &'a [crate::grantx::Row], g: &crate::grantx::Row) -> Option<(Side, String, Option<&'a crate::grantx::Row>)> {
+    let (side, id) = match (&g.supersedes, &g.superseded_by) {
+        (Some(x), _) => (Side::Replaces, x.clone()),
+        (None, Some(x)) => (Side::ReplacedBy, x.clone()),
+        (None, None) => return None,
+    };
+    let row = all.iter().find(|r| r.id.eq_ignore_ascii_case(&id));
+    Some((side, id, row))
+}
+
+pub(super) fn link_say(all: &[crate::grantx::Row], g: &crate::grantx::Row) -> Option<String> {
+    let (side, id, row) = other_of(all, g)?;
+    let no = row.map(|r| format!("#{}", r.seq)).unwrap_or_else(|| head_tail(&id));
+    Some(fill1(if side == Side::Replaces { Key::GrantReplacesNo } else { Key::GrantReplacedByNo }, &no))
+}
+
+pub(super) fn revoke_also(all: &[crate::grantx::Row], g: &crate::grantx::Row, story: bool) -> Option<String> {
+    let (side, _, row) = other_of(all, g)?;
+    let key = match (side, story) {
+        (Side::Replaces, false) => Key::RevokeAlsoReplaced,
+        (Side::ReplacedBy, false) => Key::RevokeAlsoReplacing,
+        (Side::Replaces, true) => Key::StoryAlsoReplaced,
+        (Side::ReplacedBy, true) => Key::StoryAlsoReplacing,
+    };
+    Some(fill1(key, &format!("#{}", row?.seq)))
+}
+
 fn standing(ui: &mut egui::Ui, m: Mark, s: Option<&str>) {
     let Some(s) = s.filter(|s| !s.is_empty()) else { return };
     let kind = match m {
@@ -176,7 +216,8 @@ impl Win {
                 .rev()
                 .filter(|row| {
                     let badge = row.badge(chain_now);
-                    matches(&query, &[&row.grantee, &self.work_label(&row.work), &row.work, t(badge_key(badge)), &format!("#{}", row.seq)])
+                    let link = all.and_then(|a| link_say(a, row)).unwrap_or_default();
+                    matches(&query, &[&row.grantee, &self.work_label(&row.work), &row.work, t(badge_key(badge)), &format!("#{}", row.seq), &link])
                 })
                 .filter(|row| crate::when::within(entry(&row.id).and_then(|r| r.anchored_at), &range.0, &range.1))
                 .map(|g| {
@@ -184,7 +225,10 @@ impl Win {
                     let lamp = rows.iter().find(|r| r.id == g.id).map(|r| r.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
                     let row = table::Row {
                         cells: vec![
-                            table::Cell::Text(self.work_label(&g.work)),
+                            match all.and_then(|a| link_say(a, g)) {
+                                Some(link) => table::Cell::Two(self.work_label(&g.work), link),
+                                None => table::Cell::Text(self.work_label(&g.work)),
+                            },
                             table::Cell::Short(span_say(g.window)),
                             table::Cell::Mono(format!("#{}", g.seq)),
                             table::Cell::Pill(t(badge_key(badge)).to_string(), badge_tone(badge)),
@@ -246,6 +290,9 @@ impl Win {
         let grantee = g.as_ref().map(|x| x.grantee.clone()).unwrap_or_default();
         let exclusive = g.as_ref().map(|x| t(exclusive_key(x.exclusive_from)).to_string()).unwrap_or_else(|| t(Key::WbNotRead).to_string());
         let doc = g.as_ref().and_then(|x| x.doc_name.clone());
+        let all: Vec<crate::grantx::Row> = self.shell.grants.clone().unwrap_or_default();
+        let other = g.as_ref().and_then(|x| other_of(&all, x)).map(|(side, id, r)| (side, id, r.map(|r| (r.seq, r.id.clone()))));
+        let mut go_other = false;
         let lamp_words = lamp_label(row.lamp, true, at);
         let inq = self.shell.queue.items.iter().filter(|q| !q.step.in_flight()).position(|q| q.id == row.id);
         let export_phase = self.phase_of(crate::task::Kind::Gate);
@@ -272,6 +319,15 @@ impl Win {
                     let _ = f.info(ui, t(Key::U3Work), card::Show::Text(&record));
                     let _ = f.info(ui, t(Key::ExclusiveMark), card::Show::Text(&exclusive));
                     let _ = f.info(ui, t(Key::U3TermsDoc), doc.as_deref().map(card::Show::Text).unwrap_or(card::Show::Empty(t(Key::TermsDocNone))));
+                    if let Some((side, id, r)) = &other {
+                        let label = t(if *side == Side::Replaces { Key::GrantReplaces } else { Key::GrantReplacedBy });
+                        match r {
+                            Some((seq, _)) => go_other = f.go(ui, label, &format!("#{seq} \u{b7} {}", head_tail(id)), true, "").clicked(),
+                            None => {
+                                let _ = f.info(ui, label, card::Show::Text(&head_tail(id)));
+                            }
+                        }
+                    }
                 });
             });
         });
@@ -295,20 +351,25 @@ impl Win {
         if let Some((chain, tx)) = row.tx.clone() {
             kv_rows.push((t(Key::AnchorTx), Val::mono(format!("{chain} \u{b7} {tx}"))));
         }
+        if let Some(x) = g.as_ref().and_then(|x| x.supersedes.clone()) {
+            kv_rows.push((t(Key::GrantReplaces), Val::mono(x)));
+        }
         stagger(ui, 3, |ui| details_card(ui, "grant-details", &kv_rows));
         let history = self.shell.story.clone().filter(|(a, _, _)| a.eq_ignore_ascii_case(&row.id)).map(|(_, _, revs)| {
             if revs.is_empty() {
                 return t(Key::StoryNone).to_string();
             }
             let rows_all: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-            revs.iter()
+            let mut said: Vec<String> = revs
+                .iter()
                 .map(|(id, _)| {
                     let r = rows_all.iter().find(|x| x.id.eq_ignore_ascii_case(id));
                     let said = fill1(Key::StoryRevokedBy, &r.map(|x| x.seq.to_string()).unwrap_or_default());
                     format!("{said} \u{b7} {}", first_anchor_say(r.and_then(|x| x.anchored_at)))
                 })
-                .collect::<Vec<_>>()
-                .join(t(Key::ListJoin))
+                .collect();
+            said.extend(g.as_ref().and_then(|x| revoke_also(&all, x, true)));
+            said.join(t(Key::ListJoin))
         });
         let live = g.as_ref().map(|x| !x.revoked).unwrap_or(false);
         stagger(ui, 4, |ui| {
@@ -338,6 +399,9 @@ impl Win {
         if revoke {
             self.ux.u3.revoking = Some(format!("#{}", row.seq));
             self.u3_open_confirm(U3Confirm::Revoke { grant: row.id.clone() });
+        }
+        if let (true, Some((_, _, Some((_, id))))) = (go_other, other) {
+            self.push(Route::Grant(id), now);
         }
     }
 
@@ -433,7 +497,7 @@ impl Win {
                 };
                 let why = if Self::landing_ok(&at) { t(Key::GrantFileUnread).to_string() } else { still_needs(&[(true, row_key)]) };
                 go = key::show(ui, k.enabled(ready).phase(phase).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "grant-folder", crate::platform::Pick::Folder);
             },
         );
@@ -771,7 +835,8 @@ impl Win {
                         (bad, said.join(t(Key::ListJoin)))
                     };
                     let (start_bad, start_said) = over(&self.typed.g_start_at, &GRANT_START);
-                    let (lasts_bad, lasts_said) = over(&self.typed.g_lasts, &GRANT_LASTS);
+                    let start = custom_start(&self.typed.g_start_day, &self.typed.g_start_at, self.grant_today(), crate::when::zone()).unwrap_or(0);
+                    let (lasts_bad, lasts_said) = over(&self.typed.g_lasts, &lasts_from(start));
                     let start_units: Vec<&str> = GRANT_START.iter().map(|(unit, _, _)| t(*unit)).collect();
                     let lasts_units: Vec<&str> = GRANT_LASTS.iter().map(|(unit, _, _)| t(*unit)).collect();
                     let typed = &mut self.typed;
@@ -955,7 +1020,7 @@ impl Win {
                 });
             },
             |ui, _me| {
-                if key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked() {
+                if foot_cancel(ui, true) {
                     close = true;
                 }
             },
@@ -975,7 +1040,7 @@ impl Win {
 
 #[cfg(test)]
 mod tests {
-    use super::{custom_of, custom_window, lasts_of, lasts_to};
+    use super::{custom_of, custom_start, custom_window, lasts_from, lasts_of, lasts_to, parts_of};
 
     fn s3(a: &str, b: &str, c: &str) -> [String; 3] {
         [a.to_string(), b.to_string(), c.to_string()]
@@ -995,7 +1060,17 @@ mod tests {
         assert_eq!(lasts_to("2026-10-03", &at, (2026, 9, 30), (2026, 1, 1), utc), None, "a day before the start");
         let far = lasts_to("2026-10-03", &at, (2029, 7, 1), (2026, 1, 1), utc).expect("a later day");
         assert_eq!(far, s3("1002", "0", "0"));
-        assert_eq!(custom_window("2026-10-03", &at, &far, (2026, 1, 1), utc), None, "past the days the length holds");
+        let (a, b) = custom_window("2026-10-03", &at, &far, (2026, 1, 1), utc).expect("past 999 days: a window, as the command line takes it");
+        assert_eq!(b - a, 1002 * day);
+        let (a, b) = custom_window("2026-10-03", &at, &s3("3357", "0", "0"), (2026, 1, 1), utc).expect("3357 days");
+        assert_eq!((b - a, crate::when::when_in(utc, b)), (3357 * day, "2035-12-12 10:30:00".to_string()), "victim: one who signs a long grant in the window and cannot, though the command line can");
+        let start = custom_start("2026-10-03", &at, (2026, 1, 1), utc).expect("a start");
+        let most = lasts_from(start)[0].1;
+        assert!(custom_window("2026-10-03", &at, &s3(&most.to_string(), "23", "59"), (2026, 1, 1), utc).is_some_and(|(_, b)| b <= zikaron::json::MAX_INT), "the most the days cell takes ends within the law's integer bound");
+        let past = s3(&(most + 1).to_string(), "0", "0");
+        assert_eq!(custom_window("2026-10-03", &at, &past, (2026, 1, 1), utc), None, "an end past the law's integer bound is no window, as the command line refuses it");
+        assert_eq!(zikaron_ui::lasts::read(&past, &parts_of(&lasts_from(start))), zikaron_ui::lasts::Read::Over(vec![true, false, false]), "and the days cell says so, never a grant signed without its window");
+        assert_eq!(custom_window("2026-10-03", &at, &s3(&(zikaron::json::MAX_INT / day + 1).to_string(), "0", "0"), (2026, 1, 1), utc), None, "nor a day count past it");
         assert_eq!(lasts_to("2026-10-03", &["24".to_string(), String::new()], (2026, 11, 5), (2026, 1, 1), utc), None, "the start does not read");
         assert_eq!(lasts_to("", &at, (2026, 1, 3), (2026, 1, 1), utc), Some(s3("2", "0", "0")));
     }

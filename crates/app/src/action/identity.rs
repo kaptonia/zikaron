@@ -285,11 +285,17 @@ pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Sec
     Ok(())
 }
 
+fn building(shell: &Shell) -> bool {
+    !shell.rooted || shell.settings.chain_id().is_none()
+}
+
 pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crate::fault::Fault> {
     let name = crate::deploy::as_chosen(name);
+    let building = building(shell);
     if shell.home.is_some() {
         chain_kept(&shell.settings, shell.rooted, name)?;
-        if !shell.rooted && crate::deploy::is_test_row(name) && shell.settings.watched().iter().any(|n| !crate::deploy::in_test_set(n.chain_id)) {
+        let laid: Vec<u64> = crate::deploy::named(name).map(|d| crate::deploy::laid_by(d).collect()).unwrap_or_default();
+        if building && crate::deploy::is_test_row(name) && shell.settings.chains.iter().any(|c| c.standing == zikaron_seal::ground::Standing::Watch && !crate::own::laid_untouched(c) && !laid.contains(&c.chain_id)) {
             return Err(crate::fault::Fault::known(crate::fault::Known::TestModeWatching, String::new()));
         }
     }
@@ -301,16 +307,16 @@ pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crat
     let s = &shell.settings;
     let bare = s.bare();
     let row = crate::deploy::named(name);
-    let from_a_choice = bare || s.network.is_some() || (!shell.rooted && row.is_some());
+    let from_a_choice = bare || s.network.is_some() || (building && row.is_some());
     if shell.home.is_none() || !shell.settings_writable() || !from_a_choice {
         return Ok(false);
     }
-    if !shell.rooted && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
+    if building && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
         return Ok(true);
     }
     match row {
-        Some(d) => adopt_network(shell, crate::deploy::Network::Known(d), (!shell.rooted).then(|| crate::deploy::is_test_row(d.name))).map(|()| true),
-        None if shell.rooted => Ok(false),
+        Some(d) => adopt_network(shell, crate::deploy::Network::Known(d), building.then(|| crate::deploy::is_test_row(d.name))).map(|()| true),
+        None if !building => Ok(false),
         None => clear_network(shell).map(|()| false),
     }
 }

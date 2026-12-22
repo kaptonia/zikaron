@@ -94,7 +94,7 @@ pub(super) fn pick_path(ui: &mut egui::Ui, slot: &mut String, kind: crate::platf
 }
 
 pub(super) fn foot_pick(ui: &mut egui::Ui, salt: &str, kind: crate::platform::Pick) -> Option<String> {
-    let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_label(kind), Role::Secondary, true).clicked()).inner;
+    let asked = foot_key(ui, pick_label(kind));
     path_answer(ui.ctx(), egui::Id::new(("zikaron-foot-pick", salt)), asked, kind)
 }
 
@@ -447,11 +447,19 @@ pub(super) fn still_needs(items: &[(bool, Key)]) -> String {
 
 pub(super) fn rot_back_key(ui: &mut egui::Ui, backed: &mut bool) -> bool {
     *backed = true;
-    key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked()
+    foot_cancel(ui, true)
 }
 
-pub(super) fn foot_left(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, text, Role::Secondary, true).clicked()).inner
+pub(super) fn foot_cancel(ui: &mut egui::Ui, on: bool) -> bool {
+    foot_leave(ui, t(Key::CfBack), on)
+}
+
+pub(super) fn foot_leave(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    sheet::leave(ui, text, on).clicked()
+}
+
+pub(super) fn foot_key(ui: &mut egui::Ui, text: &str) -> bool {
+    key::key(ui, text, Role::Secondary, true).clicked()
 }
 
 pub(super) fn eth_cap(wei: u128) -> String {

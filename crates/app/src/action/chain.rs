@@ -8,6 +8,7 @@ pub struct Cells<'a> {
     pub from_block: &'a str,
     pub nodes: &'a str,
     pub rest: &'a str,
+    pub log_indexes: &'a str,
     pub registry: &'a str,
     pub revocations: &'a str,
     pub book: &'a str,
@@ -43,16 +44,25 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
             rest.push(target.url());
         }
     }
+    let mut log_indexes: Vec<String> = Vec::new();
+    for u in c.log_indexes.split_whitespace() {
+        let url = super::archive::log_index_url(chain_id, u)?;
+        if !log_indexes.contains(&url) {
+            log_indexes.push(url);
+        }
+    }
     let name = match crate::readnets::known_name(chain_id) {
         Some(_) => None,
         None => Some(c.name.trim().to_string()).filter(|n| !n.is_empty()),
     };
-    Ok(Chain { name, nodes, rest, revocations: Some(revocations), book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) })
+    let mut record = Chain { name, nodes, rest, log_indexes, revocations: Some(revocations), book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) };
+    crate::own::index_offered(&mut record);
+    Ok(record)
 }
 
 impl Cells<'_> {
     pub fn table(&self) -> Vec<String> {
-        [self.name, self.chain, self.from_block, self.nodes, self.rest, self.registry, self.revocations, self.book].iter().map(|x| x.to_string()).collect()
+        [self.name, self.chain, self.from_block, self.nodes, self.rest, self.log_indexes, self.registry, self.revocations, self.book].iter().map(|x| x.to_string()).collect()
     }
 }
 
@@ -104,7 +114,7 @@ fn verdicts_of(got: &zikaron_anchor::endpoints::Got<crate::own::Verdicts, ()>) -
 
 fn may_add(shell: &Shell, chain: u64) -> Result<(), Fault> {
     shell.may_save_settings()?;
-    if shell.settings.test_mode() {
+    if shell.settings.test_mode() && crate::deploy::listed(chain) {
         return Err(Fault::known(Known::TestModeFixed, String::new()));
     }
     if shell.settings.chain(chain).is_some() {
@@ -209,7 +219,7 @@ pub(super) fn fill_test_set(shell: &mut Shell) {
     if !shell.settings.test_mode() || !shell.settings_writable() || !writes_the_test_row(&shell.settings) {
         return;
     }
-    let missing: Vec<Chain> = crate::deploy::test_watched().filter(|d| shell.settings.chain(d.chain_id).is_none()).map(crate::own::test_watch).collect();
+    let missing: Vec<Chain> = crate::deploy::test_watched().filter(|d| shell.settings.chain(d.chain_id).is_none()).map(crate::own::row_watch).collect();
     if missing.is_empty() {
         return;
     }
@@ -263,7 +273,7 @@ pub(super) fn remove_chain(shell: &mut Shell, chain: &str) -> Result<u64, Fault>
 }
 
 pub(super) fn move_chain(shell: &mut Shell, chain: &str) -> Result<usize, Fault> {
-    shell.may_write_entries()?;
+    shell.may_move_chain()?;
     if shell.settings.test_mode() {
         return Err(Fault::known(Known::TestModeFixed, String::new()));
     }

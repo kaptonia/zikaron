@@ -1143,7 +1143,7 @@ impl Win {
                         Sheet::Enter { chain } => Action::Rotate { step: crate::action::RotateStep::Enroll { chain: *chain } },
                     });
                 }
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {
@@ -1239,7 +1239,7 @@ impl Win {
                 let r = key::show(ui, k.why(&still));
                 zikaron_ui::probe::spot(ui.ctx(), "persona:consentGo", r.rect);
                 go = r.clicked() && ready;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {

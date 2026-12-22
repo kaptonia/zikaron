@@ -28,6 +28,10 @@ pub fn set_provisional(p: Places) -> bool {
     PROVISIONAL.set(p).is_ok()
 }
 
+pub fn peek() -> Option<&'static Places> {
+    PLACES.get().or_else(|| PROVISIONAL.get())
+}
+
 pub fn get() -> &'static Places {
     if let Some(p) = PLACES.get() {
         return p;

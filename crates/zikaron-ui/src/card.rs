@@ -17,7 +17,7 @@ fn block<R>(ui: &mut egui::Ui, pad: egui::Vec2, edge: f32, add: impl FnOnce(&mut
     let (inner, shown) = crate::flow::grow(ui, id, |ui| {
         let r = egui::Frame::new().inner_margin(egui::Margin::symmetric((pad.x + edge) as i8, (pad.y + edge) as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            add(ui)
+            crate::sheet::framing(ui, add)
         });
         (r.inner, r.response.rect)
     });
@@ -36,7 +36,7 @@ pub fn open_card<R>(ui: &mut egui::Ui, id: egui::Id, add: impl FnOnce(&mut egui:
     let (inner, rect) = crate::flow::grow(ui, gid, |ui| {
         let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(tokens::CARD_PAD_X as i8, 16)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            add(ui)
+            crate::sheet::framing(ui, add)
         });
         (r.inner, r.response.rect)
     });
@@ -333,7 +333,7 @@ pub fn form<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut Form) -> 
         let r = ui
             .vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                add(ui, &mut f)
+                crate::sheet::framing(ui, |ui| add(ui, &mut f))
             })
             .inner;
         let bottom = f.bottom;
@@ -518,6 +518,31 @@ fn title_tag(ui: &egui::Ui, at: egui::Pos2, s: &str, quiet: bool) {
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, c(C::AccentInk));
 }
 
+#[derive(Clone, Copy, Default)]
+struct SheetRows {
+    pass: u64,
+    tallest: f32,
+    kept: f32,
+}
+
+impl SheetRows {
+    fn of(ui: &egui::Ui, own: f32) -> f32 {
+        let ctx = ui.ctx();
+        let pass = ctx.cumulative_pass_nr();
+        let id = egui::Id::new("zikaron-sheet-lit-rows").with(ui.layer_id());
+        let mut s = ctx.data(|d| d.get_temp::<SheetRows>(id)).unwrap_or_default();
+        if s.pass != pass {
+            s = SheetRows { pass, tallest: 0.0, kept: if s.pass + 1 == pass { s.tallest } else { 0.0 } };
+        }
+        if s.tallest > 0.0 && own > s.kept.max(s.tallest) + 0.5 {
+            ctx.request_discard("a sheet's pressable rows are one height");
+        }
+        s.tallest = s.tallest.max(own);
+        ctx.data_mut(|d| d.insert_temp(id, s));
+        s.kept.max(s.tallest)
+    }
+}
+
 impl Form {
     fn pad_x(&self) -> f32 {
         if self.sheet {
@@ -587,8 +612,7 @@ impl Form {
     fn band_of(&self, card: Rect, slot: Rect) -> (Rect, egui::CornerRadius) {
         use crate::band::Bound;
         let (slot, _) = self.bounds_of(card, slot);
-        let end = if self.sheet { Bound::Line } else { Bound::Edge };
-        let at = |y: f32| if self.lines.iter().any(|l| (l - y).abs() < 0.5) && (y - card.top()).abs() >= 0.5 && (y - card.bottom()).abs() >= 0.5 { Bound::Line } else { end };
+        let at = |y: f32| if !self.sheet && self.lines.iter().any(|l| (l - y).abs() < 0.5) && (y - card.top()).abs() >= 0.5 && (y - card.bottom()).abs() >= 0.5 { Bound::Line } else { Bound::Edge };
         crate::band::block(slot, self.corner, at(slot.top()), at(slot.bottom()))
     }
 
@@ -617,6 +641,11 @@ impl Form {
         let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
         let words = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
         (words.max(self.next_trail_h.unwrap_or(0.0)) + pad * 2.0).max(least)
+    }
+
+    fn lit_height(&self, ui: &egui::Ui, sub: &str) -> f32 {
+        let own = self.height(sub);
+        if self.sheet { SheetRows::of(ui, own) } else { own }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -671,7 +700,7 @@ impl Form {
 
     #[allow(clippy::too_many_arguments)]
     fn line_as<R>(&mut self, ui: &mut egui::Ui, lead: Option<Lead>, title: &str, sub: &str, sub_mono: bool, open: bool, nav: bool, ink: egui::Color32, trail: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, R) {
-        let h = self.height(sub);
+        let h = if open { self.lit_height(ui, sub) } else { self.height(sub) };
         self.next_trail_h = None;
         let (rect, resp) = self.place(ui, h, if open { egui::Sense::click() } else { egui::Sense::hover() });
         let hot = self.lit(ui, resp.id, rect, &resp, open);
@@ -698,6 +727,9 @@ impl Form {
         let ctl = Rect::from_min_max(pos2((x + Self::title_share(ui, title, sub, sub_mono, self.next_tag.as_ref(), rx - x)).min(rx), rect.top()), pos2(rx, rect.bottom()));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = TRAIL_GAP;
+        if open {
+            child.style_mut().interaction.selectable_labels = false;
+        }
         let r = trail(&mut child);
         let used = child.min_rect();
         let words_h = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
@@ -974,7 +1006,7 @@ impl Form {
     }
 
     pub fn add_row(&mut self, ui: &mut egui::Ui, title: &str) -> egui::Response {
-        let h = self.height("");
+        let h = self.lit_height(ui, "");
         let (rect, resp) = self.place(ui, h, egui::Sense::click());
         let _ = self.lit(ui, resp.id, rect, &resp, true);
         let x = rect.left() + self.pad_x();
@@ -983,7 +1015,7 @@ impl Form {
     }
 
     pub fn add_glyph(&mut self, ui: &mut egui::Ui, glyph: Glyph, title: &str) -> egui::Response {
-        let h = self.height("");
+        let h = self.lit_height(ui, "");
         let (rect, resp) = self.place(ui, h, egui::Sense::click());
         let _ = self.lit(ui, resp.id, rect, &resp, true);
         let x = rect.left() + self.pad_x();

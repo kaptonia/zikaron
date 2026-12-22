@@ -43,12 +43,14 @@ pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
     ids
 }
 
-pub const DEPLOYMENTS: [crate::deploy::Deployment; 5] = [
+pub const DEPLOYMENTS: [crate::deploy::Deployment; 7] = [
     deploy_row("mainnet", crate::lang::Key::DeployMainnet, crate::deploy::Kind::Wizard),
     deploy_row("sepolia", crate::lang::Key::DeploySepolia, crate::deploy::Kind::TestOnly),
     deploy_row("arbitrum-one", crate::lang::Key::ChainArbitrumOne, crate::deploy::Kind::Legacy),
     deploy_row("op-mainnet", crate::lang::Key::ChainOpMainnet, crate::deploy::Kind::Preset),
+    deploy_row("base", crate::lang::Key::ChainBase, crate::deploy::Kind::Preset),
     deploy_row("op-sepolia", crate::lang::Key::ChainOpSepolia, crate::deploy::Kind::TestOnly),
+    deploy_row("base-sepolia", crate::lang::Key::ChainBaseSepolia, crate::deploy::Kind::TestOnly),
 ];
 
 pub const UPDATE_PAGE: &str = "https://api.github.com";
@@ -244,8 +246,27 @@ pub fn refill(cells: &mut [String], was_chain: &str) {
     }
 }
 
+pub fn log_index_for(chain: &str, registry: &str, nodes: &str) -> String {
+    let Some(row) = crate::deploy::of_chain(chain.trim().parse::<u64>().ok(), crate::key::Address::parse(registry)) else { return String::new() };
+    let nodes: Vec<String> = nodes.split_whitespace().filter(|u| zikaron_net::parse(u).is_some()).map(str::to_string).collect();
+    if !nodes.is_empty() && !zikaron_anchor::deploy::keeps_its_nodes(row.chain_id, &row.registry_address().0, &nodes) {
+        return String::new();
+    }
+    row.log_indexes.join(" ")
+}
+
+pub fn index_prefilled(cells: &[String]) -> String {
+    use crate::chainpages as cp;
+    let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
+    log_index_for(cell(cp::CHAIN), cell(cp::CONTRACTS), cell(cp::NODES))
+}
+
+pub fn index_edited(cells: &[String]) -> bool {
+    cells.get(crate::chainpages::INDEXES).is_some_and(|x| x.trim() != index_prefilled(cells))
+}
+
 pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
-    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new()];
+    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new(), d.log_indexes.join(" ")];
     cells.extend(Contract::ALL.iter().map(|k| k.table(d.chain_id).map(|a| a.hex()).unwrap_or_default()));
     cells
 }
@@ -268,13 +289,21 @@ pub fn row_nodes(d: &crate::deploy::Deployment) -> Vec<String> {
     }
 }
 
-pub fn test_watch(d: &crate::deploy::Deployment) -> zikaron_seal::ground::Chain {
+pub fn row_watch(d: &crate::deploy::Deployment) -> zikaron_seal::ground::Chain {
     zikaron_seal::ground::Chain {
         nodes: row_nodes(d),
         revocations: Contract::Revocations.table(d.chain_id).map(|a| a.0),
         book: Contract::Book.table(d.chain_id).map(|a| a.0),
         ..zikaron_seal::ground::Chain::new(d.chain_id, zikaron_seal::ground::Standing::Watch, d.registry_address().0, d.from_block)
     }
+}
+
+pub fn laid_untouched(c: &zikaron_seal::ground::Chain) -> bool {
+    crate::deploy::KNOWN.iter().flat_map(crate::deploy::watched_beside).find(|d| d.chain_id == c.chain_id).is_some_and(|d| {
+        let mut laid = row_watch(d);
+        seed_log_indexes(&mut laid);
+        *c == laid
+    })
 }
 
 pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
@@ -294,6 +323,12 @@ pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
         changed = true;
     }
     changed
+}
+
+pub fn index_offered(c: &mut zikaron_seal::ground::Chain) {
+    let kept = c.log_indexes.clone();
+    seed_log_indexes(c);
+    c.log_indexes = kept;
 }
 
 pub fn online(v: &Verdicts) -> bool {
@@ -328,6 +363,17 @@ impl NetPick {
             NetPick::Main
         } else {
             NetPick::Custom
+        }
+    }
+
+    pub fn shown(self) -> String {
+        match self {
+            NetPick::Main => match crate::deploy::of_kind(crate::deploy::Kind::Wizard).next() {
+                Some(head) => std::iter::once(head).chain(crate::deploy::watched_beside(head)).map(|d| crate::lang::t(d.label)).collect::<Vec<_>>().join("/"),
+                None => crate::lang::t(crate::lang::Key::DeployMainnet).to_string(),
+            },
+            NetPick::Custom => crate::lang::t(crate::lang::Key::U3Custom).to_string(),
+            NetPick::Test => crate::lang::t(crate::deploy::test_row().map_or(crate::lang::Key::ChainTagTest, |d| d.label)).to_string(),
         }
     }
 
@@ -471,4 +517,108 @@ impl OwnProgress {
             OwnStep::Genesis => self.genesis,
         }
     }
+}
+
+pub const ASKS_OUT: &str = "ZIKARON_ASKS_OUT";
+
+pub const ASKS_CAP_BYTES: u64 = 8 << 20;
+
+static ASKS_TOLD: std::sync::OnceLock<fn(&crate::lang::Words)> = std::sync::OnceLock::new();
+
+pub fn tell_asks_later(f: fn(&crate::lang::Words)) {
+    let _ = ASKS_TOLD.set(f);
+}
+
+pub fn asks_out() {
+    static ON: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ON.get_or_init(|| {
+        let Some(at) = std::env::var_os(ASKS_OUT).filter(|v| !v.is_empty()).map(std::path::PathBuf::from) else { return };
+        let turn = std::sync::Mutex::new(());
+        let said = std::sync::atomic::AtomicBool::new(false);
+        zikaron_anchor::rpc::watch_asks(move |a| {
+            let line = asks_line(a);
+            let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(why) = append_ask(&at, &line) {
+                if !said.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    let path = at.display().to_string();
+                    let told = crate::lang::both_of(|| {
+                        let why = match &why {
+                            Unwritten::Full => crate::lang::fill1(crate::lang::Key::AsksOutFull, &ASKS_CAP_BYTES.to_string()),
+                            Unwritten::Io(e) => e.clone(),
+                        };
+                        crate::lang::fill2(crate::lang::Key::AsksOutUnwritable, &path, &why)
+                    });
+                    match ASKS_TOLD.get() {
+                        Some(f) => f(&told),
+                        None => eprintln!("{}", told.spoken()),
+                    }
+                }
+            }
+        });
+    });
+}
+
+pub fn node_digest(place: &str) -> String {
+    zikaron::hexfmt::encode(&zikaron::cryptox::sha256(place.as_bytes())).trim_start_matches("0x").to_string()
+}
+
+pub fn asks_line(a: &zikaron_anchor::rpc::Asked<'_>) -> Vec<u8> {
+    use zikaron::json::Value;
+    use zikaron_anchor::rpc::Ended;
+    let ms = |d: std::time::Duration| Value::Int(u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let mut row: Vec<(&str, Value)> = vec![
+        ("at", ms(a.at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default())),
+        ("pid", Value::Int(u64::from(std::process::id()))),
+        ("node", Value::Str(node_digest(a.place))),
+        ("lane", Value::Str(a.lane.word().to_string())),
+        ("method", Value::Str(a.method.to_string())),
+        ("from", a.from.clone()),
+        ("to", a.to.clone()),
+        ("ms", ms(a.took)),
+    ];
+    if !a.methods.is_empty() {
+        let mut methods: Vec<&str> = a.methods.to_vec();
+        methods.sort_unstable();
+        methods.dedup();
+        row.push(("batch", Value::Int(a.methods.len() as u64)));
+        row.push(("methods", Value::Arr(methods.into_iter().map(|m| Value::Str(m.to_string())).collect())));
+    }
+    let (word, extra): (&str, Vec<(&str, Value)>) = match &a.ended {
+        Ended::Answered { logs, bytes } => ("answered", vec![("logs", logs.map_or(Value::Null, |n| Value::Int(n as u64))), ("bytes", Value::Int(*bytes as u64))]),
+        Ended::Rejected(words) => ("rejected", vec![("words", Value::Str((*words).to_string()))]),
+        Ended::Deadline => ("deadline", Vec::new()),
+        Ended::Closed => ("closed", Vec::new()),
+        Ended::Status(code) => ("status", vec![("status", Value::Int(u64::from(*code)))]),
+        Ended::Broke(kind) => ("broke", vec![("kind", Value::Str((*kind).to_string()))]),
+        Ended::Unserved => ("unserved", Vec::new()),
+        Ended::Contradiction => ("contradiction", Vec::new()),
+    };
+    row.push(("ended", Value::Str(word.to_string())));
+    row.extend(extra);
+    let mut line = zikaron::json::canon_bytes(&Value::Obj(row.into_iter().map(|(k, v)| (k.to_string(), v)).collect()));
+    line.push(b'\n');
+    line
+}
+
+enum Unwritten {
+    Full,
+    Io(String),
+}
+
+fn append_ask(at: &std::path::Path, line: &[u8]) -> Result<(), Unwritten> {
+    use std::io::Write;
+    let io = |e: std::io::Error| Unwritten::Io(e.to_string());
+    let open = || std::fs::OpenOptions::new().append(true).open(at);
+    let mut f = match open() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            zikaron_os::owner_only(zikaron_os::Options::new().write(true).create(true)).open(at).map_err(io)?;
+            open().map_err(io)?
+        }
+        other => other.map_err(io)?,
+    };
+    let size = f.metadata().map_err(io)?.len();
+    if size + line.len() as u64 > ASKS_CAP_BYTES {
+        return Err(Unwritten::Full);
+    }
+    f.write_all(line).map_err(io)
 }

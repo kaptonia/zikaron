@@ -14,7 +14,7 @@ impl Win {
                     self.ux.wiz_tab = i;
                     self.ux.wiz_trouble = None;
                     self.ux.wiz_empty.clear();
-                    self.typed.wiz_cells = tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default();
+                    self.chain_cells_put(super::chainpages::CellsAt::Wizard, tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default());
                 } else if o.changed {
                     self.ux.wiz_trouble = None;
                     self.ux.wiz_empty.clear();
@@ -22,7 +22,7 @@ impl Win {
             }
             OwnStep::Network => {
                 let pick = self.wiz_pick();
-                let rows = [t(Key::DeployMainnet).to_string(), t(Key::U3Custom).to_string()];
+                let rows = [crate::own::NetPick::Main.shown(), crate::own::NetPick::Custom.shown()];
                 let at = usize::from(pick == crate::own::NetPick::Custom);
                 match self.chain_pick(ui, &rows, at, pick == crate::own::NetPick::Test) {
                     Some(super::chainpages::PickHit::Row(i)) => {
@@ -139,7 +139,7 @@ impl Win {
         self.ux.wiz_trouble = None;
         self.ux.wiz_empty.clear();
         self.ux.wiz_tab = tabs.len() - 1;
-        self.typed.wiz_cells = tabs.last().map(|(_, c)| c.clone()).unwrap_or_default();
+        self.chain_cells_put(super::chainpages::CellsAt::Wizard, tabs.last().map(|(_, c)| c.clone()).unwrap_or_default());
     }
 
     pub(super) fn own_wiz_readable(&self, o: OwnStep) -> bool {
@@ -192,7 +192,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Pen::new().press(ui, t(Key::WizGenesisTitle), true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -221,7 +221,7 @@ impl Win {
             },
             |ui, me| {
                 go = page::Pen::new().press(ui, t(Key::DoAdopt), !me.ux.wiz_adopt.trim().is_empty()).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "wizard-adopt", crate::platform::Pick::Folder);
             },
         );

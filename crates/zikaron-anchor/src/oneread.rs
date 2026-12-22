@@ -101,7 +101,7 @@ pub fn passes_over(method: &str, t: &crate::rpc::Trouble) -> bool {
     match t {
         crate::rpc::Trouble::Transport(crate::rpc::Broke::Unserved { .. } | crate::rpc::Broke::NoKey { .. } | crate::rpc::Broke::LogsBehind { .. }) => false,
         crate::rpc::Trouble::Transport(_) => true,
-        crate::rpc::Trouble::Node(_) => !crate::patience::lacks_the_method(method, t) && !crate::patience::answers_the_question(t) && !crate::patience::refuses_the_question(t),
+        crate::rpc::Trouble::Node(_) => !crate::patience::lacks_the_method(method, t) && !crate::patience::answers_the_question(t) && !crate::patience::refuses_the_question(t) && !crate::said::block_not_there(t),
         crate::rpc::Trouble::NotServed(_) | crate::rpc::Trouble::Contradiction(_) => false,
     }
 }

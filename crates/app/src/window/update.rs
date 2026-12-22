@@ -9,6 +9,7 @@ pub(super) enum Press {
     Cancel,
     AutoCheck(bool),
     AutoFetch(bool),
+    Small(bool),
 }
 
 pub(super) struct Row {
@@ -17,6 +18,14 @@ pub(super) struct Row {
     pub small: String,
     pub bar: Option<f32>,
     pub key: Option<(Key, Press, Role)>,
+}
+
+pub(super) struct Turn {
+    pub title: &'static str,
+    pub sub: &'static str,
+    pub on: bool,
+    pub enabled: bool,
+    pub press: Press,
 }
 
 const BAR_W: f32 = 120.0;
@@ -48,6 +57,7 @@ impl Win {
                 }
             }
             Phase::Ready(r) => row(Some(Mark::Ok), fill1(Key::UpdateReady, &shown(r.version)), fill1(Key::UpdateReadySmall, &r.block.to_string()), Some((Key::UpdateInstall, Press::Open, Role::Primary))),
+            Phase::Summed(r) => row(Some(Mark::Ok), fill1(Key::UpdateSummed, &shown(r.version)), t(Key::UpdateSummedSmall).to_string(), Some((Key::UpdateInstall, Press::Open, Role::Primary))),
             Phase::Failed { release, sums } => row(
                 Some(Mark::Bad),
                 fill1(if *sums { Key::UpdateSumsFailed } else { Key::UpdateChainFailed }, &shown(release.version)),
@@ -67,9 +77,19 @@ impl Win {
         }
     }
 
-    pub(super) fn update_card(&mut self, ui: &mut egui::Ui, now: f64) {
+    pub(super) fn update_turns(&self) -> [Turn; 3] {
         let unlocked = self.shell.unlocked();
-        let (check_on, fetch_on) = (self.shell.machine.update_check, self.shell.machine.update_fetch);
+        let m = &self.shell.machine;
+        let (check_on, fetch_on, small_on) = (m.update_check, m.update_fetch, m.takes_small());
+        [
+            Turn { title: t(Key::UpdateAutoCheck), sub: "", on: check_on, enabled: unlocked, press: Press::AutoCheck(!check_on) },
+            Turn { title: t(Key::UpdateAutoFetch), sub: t(Key::UpdateAutoFetchSub), on: check_on && fetch_on, enabled: unlocked && check_on, press: Press::AutoFetch(!fetch_on) },
+            Turn { title: t(Key::UpdateSmall), sub: t(Key::UpdateSmallSub), on: small_on, enabled: unlocked, press: Press::Small(!small_on) },
+        ]
+    }
+
+    pub(super) fn update_card(&mut self, ui: &mut egui::Ui, now: f64) {
+        let turns = self.update_turns();
         let row = self.update_row();
         let (on, busy) = row.key.map_or((true, false), |(_, p, _)| self.update_key_on(p));
         let mut pressed: Option<Press> = None;
@@ -94,11 +114,10 @@ impl Win {
                         let _ = card::status(ui, row.lead, &row.line, &row.small);
                     }
                 });
-                if f.switch(ui, t(Key::UpdateAutoCheck), "", check_on, unlocked) {
-                    pressed = Some(Press::AutoCheck(!check_on));
-                }
-                if f.switch(ui, t(Key::UpdateAutoFetch), t(Key::UpdateAutoFetchSub), check_on && fetch_on, unlocked && check_on) {
-                    pressed = Some(Press::AutoFetch(!fetch_on));
+                for s in &turns {
+                    if f.switch(ui, s.title, s.sub, s.on, s.enabled) {
+                        pressed = Some(s.press);
+                    }
                 }
             });
         });
@@ -108,6 +127,7 @@ impl Win {
     }
 
     pub(super) fn update_turn(&mut self, ctx: &egui::Context, now: f64) {
+        self.shell.keep_small_line();
         let wall = crate::when::wall_secs();
         let busy = self.shell.tasks.in_flight(crate::task::Kind::UpdateCheck) || self.shell.tasks.in_flight(crate::task::Kind::UpdateFetch);
         let check_on = self.shell.machine.update_check;
@@ -126,7 +146,10 @@ impl Win {
             self.ux.update_notice = Some((id, say));
         } else if let Some((id, say)) = self.ux.update_notice {
             let (text, keys) = notice_words(say);
-            if !self.toasts.reword(id, text, keys) {
+            if !self.shell.update.stands(&say) {
+                self.toasts.withdraw(id, now);
+                self.ux.update_notice = None;
+            } else if !self.toasts.reword(id, text, keys) {
                 self.ux.update_notice = None;
             }
         }
@@ -138,6 +161,7 @@ fn notice_words(say: Say) -> (String, Vec<(String, zikaron_ui::toast::Act)>) {
     let (text, word, tag) = match say {
         Say::CanUpdate(v) => (fill2(Key::UpdateToastCan, name, &shown(v)), Key::UpdateFetchGo, UPDATE_FETCH_TAG),
         Say::Ready(v) => (fill2(Key::UpdateToastReady, name, &shown(v)), Key::UpdateInstall, UPDATE_OPEN_TAG),
+        Say::Summed(v) => (fill2(Key::UpdateToastSummed, name, &shown(v)), Key::UpdateInstall, UPDATE_OPEN_TAG),
     };
     (text, vec![(t(word).to_string(), zikaron_ui::toast::Act::Tag(tag))])
 }

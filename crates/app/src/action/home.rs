@@ -302,7 +302,7 @@ fn take_identity_network(home: &crate::home::Home, read: &mut crate::shell::Hydr
     let Some(n) = row.network_now() else { return Ok(()) };
     let mut next = read.settings.clone();
     next.testing = matches!(&n, crate::deploy::Network::Known(d) if crate::deploy::is_test_row(d.name));
-    network_into(&mut next, n);
+    network_into(&mut next, n, true);
     next.write(home)?;
     crate::chainx::forget_serving();
     *read = crate::shell::Hydrated::read(home)?;

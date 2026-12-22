@@ -38,6 +38,8 @@ pub enum Item<'a> {
 }
 
 pub const WHO_H: f32 = 48.0;
+pub const ROW_H: f32 = 34.0;
+pub const SUB_ROW_H: f32 = 44.0;
 
 const PAD: f32 = crate::band::GAP;
 const SEP_H: f32 = 2.0 * PAD + 1.0;
@@ -110,13 +112,13 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
         }
     };
     let w = items.iter().map(row_w).fold(min_w, f32::max).min(ctx.content_rect().width() - 32.0) + 2.0 * PAD;
+    let rh = float_h(items);
     let h: f32 = items
         .iter()
         .map(|it| match it {
             Item::Head(_) => 24.0,
             Item::Sep => SEP_H,
-            Item::Row(r) => if r.sub.is_empty() { 34.0 } else { 44.0 },
-            Item::Who(_) => WHO_H,
+            Item::Row(_) | Item::Who(_) => rh,
         })
         .sum::<f32>()
         + 2.0 * PAD;
@@ -134,10 +136,10 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
             match it {
                 Item::Head(_) => y += 24.0,
                 Item::Sep => y += SEP_H,
-                Item::Row(r) => y += if r.sub.is_empty() { 34.0 } else { 44.0 },
+                Item::Row(_) => y += rh,
                 Item::Who(_) => {
                     who_rows.push((i, y));
-                    y += WHO_H;
+                    y += rh;
                 }
             }
         }
@@ -183,21 +185,14 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
                     y += SEP_H;
                 }
                 Item::Row(r) => {
-                    let rh = row_h(r);
                     let rr = Rect::from_min_size(pos2(rect.left() + PAD, y), vec2(w - 2.0 * PAD, rh));
-                    let bound = |k: Option<&Item>, sep: crate::band::Bound| match k {
-                        None => crate::band::Bound::Edge,
-                        Some(Item::Sep) => sep,
-                        Some(_) => crate::band::Bound::Row,
-                    };
-                    let above = bound(i.checked_sub(1).and_then(|k| items.get(k)), crate::band::Bound::Rule);
-                    if draw_row(ui, id.with(("row", i)), rr, r, (above, bound(items.get(i + 1), crate::band::Bound::Line))).clicked() {
+                    if draw_row(ui, id.with(("row", i)), rr, r).clicked() {
                         picked = Some(i);
                     }
                     y += rh;
                 }
                 Item::Who(wr) => {
-                    let rr = Rect::from_min_size(pos2(rect.left() + PAD, y), vec2(w - 2.0 * PAD, WHO_H));
+                    let rr = Rect::from_min_size(pos2(rect.left() + PAD, y), vec2(w - 2.0 * PAD, rh));
                     let resp = draw_who(ui, id.with(("who", i)), rr, wr);
                     if crate::flow::pointer_on(ui, rr) {
                         ctx.data_mut(|d| d.insert_temp(id.with("hovered-who"), i));
@@ -205,7 +200,7 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
                     if resp.clicked() {
                         picked = Some(i);
                     }
-                    y += WHO_H;
+                    y += rh;
                 }
             }
         }
@@ -214,7 +209,7 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
         }
         if lens && !who_rows.is_empty() {
             let hovered = ctx.data(|d| d.get_temp::<usize>(id.with("hovered-who")));
-            let pointer_in = ctx.input(|i| i.pointer.hover_pos()).map(|p| who_rows.iter().any(|(_, y)| Rect::from_min_size(pos2(rect.left() + PAD, *y), vec2(w - 2.0 * PAD, WHO_H)).contains(p))).unwrap_or(false);
+            let pointer_in = ctx.input(|i| i.pointer.hover_pos()).map(|p| who_rows.iter().any(|(_, y)| Rect::from_min_size(pos2(rect.left() + PAD, *y), vec2(w - 2.0 * PAD, rh)).contains(p))).unwrap_or(false);
             let home = who_rows.iter().position(|(i, _)| matches!(items[*i], Item::Who(w) if w.current)).unwrap_or(0);
             let keyed = ctx.data(|d| d.get_temp::<usize>(keyed_id));
             let target = match (pointer_in, hovered) {
@@ -223,8 +218,9 @@ pub fn show_from(ctx: &egui::Context, parent: Option<egui::LayerId>, id: egui::I
             };
             let opened = ctx.data(|d| d.get_temp::<u64>(id.with("opened"))).unwrap_or(0);
             let top = motion::to(ctx, id.with(("lens", opened)), who_rows[target].1, tokens::LENS, Curve::Ease);
-            let lr = Rect::from_min_size(pos2(rect.left() + PAD, top), vec2(w - 2.0 * PAD, WHO_H));
-            ui.painter().set(lens_slot, egui::epaint::RectShape::filled(lr, crate::band::corners(Radius::Menu.px(), WHO_H, crate::band::Bound::Row, crate::band::Bound::Row), c(C::Hover)));
+            let lr = Rect::from_min_size(pos2(rect.left() + PAD, top), vec2(w - 2.0 * PAD, rh));
+            ui.painter().set(lens_slot, egui::epaint::RectShape::filled(lr, round(rh), c(C::Hover)));
+            lit_probe(ui, lr);
         }
         ui.allocate_rect(rect, egui::Sense::hover());
     });
@@ -276,16 +272,14 @@ pub fn plain_key(ui: &mut egui::Ui, id_salt: &str, label: &str, enabled: bool, l
     picked
 }
 
-pub(crate) fn draw_row(ui: &mut egui::Ui, id: egui::Id, rr: Rect, r: &Row, bounds: (crate::band::Bound, crate::band::Bound)) -> egui::Response {
+pub(crate) fn draw_row(ui: &mut egui::Ui, id: egui::Id, rr: Rect, r: &Row) -> egui::Response {
     let sense = if r.disabled { egui::Sense::hover() } else { egui::Sense::click() };
-    let lit = lit_rect(ui, rr, bounds);
-    let resp = ui.interact(lit, id, sense);
-    let hovered = !r.disabled && crate::flow::pointer_on(ui, lit);
+    let resp = ui.interact(rr, id, sense);
+    let hovered = !r.disabled && crate::flow::pointer_on(ui, rr);
     if hovered {
         let press = resp.is_pointer_button_down_on();
-        let corners = crate::band::corners(Radius::Menu.px(), lit.height(), bounds.0, bounds.1);
-        ui.painter().with_clip_rect(ui.clip_rect().union(lit)).rect_filled(lit, corners, c(if press { C::Press } else { C::Hover }));
-        lit_probe(ui, rr, lit, corners, bounds);
+        ui.painter().rect_filled(rr, round(rr.height()), c(if press { C::Press } else { C::Hover }));
+        lit_probe(ui, rr);
     }
     let alpha = if r.disabled { 0.4 } else { 1.0 };
     let ink = c(C::Ink).gamma_multiply(alpha);
@@ -328,9 +322,10 @@ pub(crate) fn draw_row(ui: &mut egui::Ui, id: egui::Id, rr: Rect, r: &Row, bound
             p.hline(lr.x_range(), rr.center().y, egui::Stroke::new(1.0_f32, ink));
         }
     } else {
-        paint::at(p, ui, pos2(tx, rr.top() + 5.0), egui::Align2::LEFT_TOP, r.label, Type::Small, ink, room);
+        let top = rr.center().y - SUB_ROW_H / 2.0;
+        paint::at(p, ui, pos2(tx, top + 5.0), egui::Align2::LEFT_TOP, r.label, Type::Small, ink, room);
         let sub_c = if r.sub_ok { c(C::OkInk) } else { c(C::Ink3) };
-        paint::at(p, ui, pos2(tx, rr.top() + 23.0), egui::Align2::LEFT_TOP, r.sub, Type::Small, sub_c, room);
+        paint::at(p, ui, pos2(tx, top + 23.0), egui::Align2::LEFT_TOP, r.sub, Type::Small, sub_c, room);
     }
     if r.disabled {
         resp
@@ -339,8 +334,19 @@ pub(crate) fn draw_row(ui: &mut egui::Ui, id: egui::Id, rr: Rect, r: &Row, bound
     }
 }
 
-pub(crate) fn row_h(r: &Row) -> f32 {
-    if r.sub.is_empty() { 34.0 } else { 44.0 }
+pub fn float_h(items: &[Item]) -> f32 {
+    items
+        .iter()
+        .map(|it| match it {
+            Item::Who(_) => WHO_H,
+            Item::Row(r) if !r.sub.is_empty() => SUB_ROW_H,
+            _ => ROW_H,
+        })
+        .fold(ROW_H, f32::max)
+}
+
+fn round(height: f32) -> egui::CornerRadius {
+    crate::band::corners(Radius::Menu.px(), height, crate::band::Bound::Row, crate::band::Bound::Row)
 }
 
 pub(crate) fn draw_who(ui: &mut egui::Ui, id: egui::Id, rr: Rect, wr: &Who) -> egui::Response {
@@ -364,26 +370,9 @@ pub(crate) fn card_is(ctx: &egui::Context, rect: Rect) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(CARD), rect));
 }
 
-fn lit_rect(ui: &egui::Ui, rr: Rect, bounds: (crate::band::Bound, crate::band::Bound)) -> Rect {
-    use crate::band::Bound;
-    let clip = ui.clip_rect();
-    let reach = PAD + crate::band::LINE_HALF;
-    let at_line = |b: Bound| matches!(b, Bound::Line | Bound::Rule);
-    let up = if at_line(bounds.0) && rr.top() >= clip.top() - 0.5 { reach } else { 0.0 };
-    let down = if at_line(bounds.1) && rr.bottom() <= clip.bottom() + 0.5 { reach } else { 0.0 };
-    Rect::from_min_max(pos2(rr.left(), rr.top() - up), pos2(rr.right(), rr.bottom() + down))
-}
-
-fn lit_probe(ui: &egui::Ui, rr: Rect, lit: Rect, corners: egui::CornerRadius, bounds: (crate::band::Bound, crate::band::Bound)) {
-    use crate::band::Bound;
+fn lit_probe(ui: &egui::Ui, rr: Rect) {
     let card = ui.ctx().data(|d| d.get_temp::<Rect>(egui::Id::new(CARD))).unwrap_or(rr.expand(PAD));
-    let out = |b: Bound, gap_to_edge: f32| match b {
-        Bound::Line | Bound::Rule => PAD + crate::band::LINE_HALF,
-        _ if (gap_to_edge - PAD).abs() < 0.5 => PAD,
-        _ => 0.0,
-    };
-    let up = out(bounds.0, rr.top() - card.top());
-    let down = out(bounds.1, card.bottom() - rr.bottom());
-    let slot = Rect::from_min_max(pos2(card.left(), rr.top() - up), pos2(card.right(), rr.bottom() + down));
-    crate::probe::lit(ui.ctx(), crate::probe::Lit { block: lit, corners, slot, card, card_corner: Radius::Menu.px() });
+    let at_edge = |gap: f32| if (gap - PAD).abs() < 0.5 { PAD } else { 0.0 };
+    let slot = Rect::from_min_max(pos2(card.left(), rr.top() - at_edge(rr.top() - card.top())), pos2(card.right(), rr.bottom() + at_edge(card.bottom() - rr.bottom())));
+    crate::probe::lit(ui.ctx(), crate::probe::Lit { block: rr, corners: round(rr.height()), slot, card, card_corner: Radius::Menu.px() });
 }

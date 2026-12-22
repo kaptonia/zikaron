@@ -117,6 +117,7 @@ pub use zikaron_send::issue::{member_of, Member};
 pub use zikaron_send::withdraw::standing;
 pub use zikaron_send::withdraw::{judged, Back};
 pub use zikaron_send::withdraw::unsettled;
+pub use zikaron_send::withdraw::{link_of, links, Link};
 
 pub fn keep_noticed(eps: &[crate::chainx::Endpoint], sites: &dyn Fn(u64) -> zikaron_anchor::revoke::Sites, pile: &[Vec<u8>]) -> usize {
     let found = zikaron_send::withdraw::unrecorded(eps, sites, pile, &record::noticed());

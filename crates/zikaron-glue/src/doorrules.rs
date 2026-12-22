@@ -60,7 +60,7 @@ impl Own {
     }
 }
 
-pub const DESK: [(&str, &str, Option<&str>); 276] = [
+pub const DESK: [(&str, &str, Option<&str>); 277] = [
     ("FONT_MISSING", "E_FONT_MISSING", None),
     ("FILE_MISSING", "E_FILE_MISSING", None),
     ("DENIED", "E_DENIED", None),
@@ -79,7 +79,7 @@ pub const DESK: [(&str, &str, Option<&str>); 276] = [
     ("ADDRESS_MISMATCH", "E_ADDRESS_MISMATCH", None),
     ("OCCUPIED", "E_OCCUPIED", None),
     ("COPY_MISMATCH", "E_COPY_MISMATCH", None),
-    ("LANDING", "E_LEDGER", None),
+    ("LANDING", "E_IO", None),
     ("READ_ONLY", "E_READ_ONLY", Some("READ_ONLY")),
     ("MIRROR_SHAPE", "E_MIRROR_SHAPE", None),
     ("MIRROR_ENTRY", "E_MIRROR_ENTRY", None),
@@ -186,6 +186,7 @@ pub const DESK: [(&str, &str, Option<&str>); 276] = [
     ("WORDS_UNWRITTEN", "E_WORDS_UNWRITTEN", None),
     ("NETWORK_OTHER_CHAIN", "E_NETWORK_OTHER_CHAIN", None),
     ("CHAIN_NOT_ADDED", "E_CHAIN_NOT_ADDED", None),
+    ("NOT_IN_LIST", "E_NOT_IN_LIST", None),
     ("TEST_MODE_FIXED", "E_TEST_MODE_FIXED", None),
     ("TEST_MODE_WATCHING", "E_TEST_MODE_WATCHING", None),
     ("CHAIN_KEPT", "E_CHAIN_KEPT", None),

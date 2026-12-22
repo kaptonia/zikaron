@@ -111,6 +111,16 @@ impl Toasts {
         }
     }
 
+    pub fn withdraw(&mut self, id: u64, now: f64) {
+        self.queued.retain(|s| s.id != id);
+        if self.cur.as_ref().is_some_and(|s| s.id == id) {
+            if let Some(s) = self.cur.take() {
+                self.leaving.push((s, now));
+                self.next_in(now);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn say_slip(&mut self, text: String, next: &str, raw: &str, tone: Tone, now: f64, keys: Vec<(String, Act)>, stays: bool) -> u64 {
         if let Some(cur) = self.cur.as_mut() {

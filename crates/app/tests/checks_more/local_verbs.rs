@@ -56,7 +56,8 @@ fn command(args: &[&str], user: &Path, envs: &[(&str, &str)]) -> std::process::C
         .env_remove("LC_ALL")
         .env_remove("LC_MESSAGES")
         .env_remove("LANGUAGE")
-        .env("LANG", "en_US.UTF-8");
+        .env("LANG", "en_US.UTF-8")
+        .env_remove(app::own::ASKS_OUT);
     for (k, v) in envs {
         c.env(k, v);
     }
@@ -1381,3 +1382,75 @@ fn what_is_in(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
     out.sort();
     out
 }
+
+fn asking_alone(name: &str, file: &Path) -> bool {
+    let full = format!("{}::{name}", module_path!().split_once("::").map(|(_, m)| m).unwrap_or(module_path!()));
+    if std::env::var(super::ALONE_CHILD).as_deref() == Ok(full.as_str()) {
+        return false;
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([full.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(super::ALONE_CHILD, &full)
+        .env(app::own::ASKS_OUT, file)
+        .output()
+        .expect("the child runs");
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{full}\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    true
+}
+
+fn asks_in(file: &Path) -> Vec<Value> {
+    std::fs::read_to_string(file).unwrap_or_default().lines().map(|l| zikaron::json::parse(l.as_bytes()).expect("a JSON line")).collect()
+}
+
+fn asked_by(rows: &[Value]) -> Vec<u64> {
+    let mut pids: Vec<u64> = rows.iter().filter_map(|r| r.member("pid").and_then(Value::as_int)).collect();
+    pids.dedup();
+    pids
+}
+
+#[test]
+fn the_window_the_door_and_the_credential_each_write_the_questions_their_own_process_asks() {
+    let file = std::env::temp_dir().join(format!("zklv-asks-window-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    if asking_alone("the_window_the_door_and_the_credential_each_write_the_questions_their_own_process_asks", &file) {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    let file = PathBuf::from(std::env::var_os(app::own::ASKS_OUT).expect("the window's own file"));
+    let me = u64::from(std::process::id());
+    let root = scratch("asks");
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("问链"));
+    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let n = receipts_node(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    answers!(apply_settled(&mut shell, Action::Genesis { statement: "逐问落档".into() }), Applied::Genesised { .. });
+    chained(&home, &n.url);
+    let h = home.display().to_string();
+    answers!(apply(&mut shell, Action::OpenHome { root: h.clone() }), Applied::Homed { .. });
+    let got = apply_settled(&mut shell, Action::EstimateGas { count: 1 });
+    assert!(matches!(got, Applied::Gas { .. }), "{got:?}");
+    let window = asks_in(&file);
+    assert!(!window.is_empty(), "the window's questions are written");
+    assert_eq!(asked_by(&window), vec![me], "by the window's process");
+    let user = user_pointing_at(&machine, &root);
+    let r = through(&mut shell, &["anchor-estimate", "--home", &h], &user);
+    assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+    let door = asks_in(&file);
+    assert!(door.len() > window.len(), "the door's questions are asked by the window and written in its file");
+    assert_eq!(asked_by(&door), vec![me], "the command line, given no file, writes none");
+    let key = credentialed(&mut shell);
+    drop(shell);
+    let cli_file = root.join("cli.jsonl");
+    let nobody = root.join("nobody");
+    std::fs::create_dir_all(&nobody).expect("user");
+    let m = machine.display().to_string();
+    let r = alone(&["anchor-estimate", "--data", &m], &nobody, &[(zikaron_seal::credential::PASS_ENV, key.as_str()), (app::own::ASKS_OUT, cli_file.to_str().expect("a path"))]);
+    assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+    let cli = asks_in(&cli_file);
+    assert!(!cli.is_empty(), "the credential's road writes the questions it asks");
+    assert!(asked_by(&cli).iter().all(|p| *p != me), "in the command line's own file, by its own process");
+    let node = zikaron::hexfmt::encode(&zikaron::cryptox::sha256(format!("{}/", n.url).as_bytes())).trim_start_matches("0x").to_string();
+    assert!(door.iter().chain(&cli).all(|r| r.member("node").and_then(Value::as_str) == Some(node.as_str())), "each by the digest of the node address the settings give");
+    assert_eq!(asks_in(&file).len(), door.len(), "the window's file takes none of the command line's");
+}
+

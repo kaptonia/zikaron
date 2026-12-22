@@ -1,4 +1,4 @@
-use crate::envelope::{SETTINGS_DIR, WRITER_LOCK};
+use crate::envelope::{SETTINGS_DIR, WINDOW_LOCK, WRITER_LOCK};
 use crate::trouble::{Code, Trouble};
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,10 @@ pub fn lock_path(home: &Path) -> PathBuf {
     home.join(SETTINGS_DIR).join(WRITER_LOCK)
 }
 
+pub fn window_path(home: &Path) -> PathBuf {
+    home.join(SETTINGS_DIR).join(WINDOW_LOCK)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
     None,
@@ -79,15 +83,43 @@ pub struct Taken {
     pub took: Took,
 }
 
-pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
-    let path = lock_path(home);
+fn opened(path: &Path) -> Result<zikaron_os::LockFile, Trouble> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Trouble::io(&e, &parent.display().to_string()))?;
     }
     let mut o = zikaron_os::Options::new();
     o.create(true).read(true).write(true);
     zikaron_os::owner_only(&mut o);
-    let held = zikaron_os::LockFile::open(&o, &path).map_err(|e| Trouble::io(&e, &path.display().to_string()))?;
+    zikaron_os::LockFile::open(&o, path).map_err(|e| Trouble::io(&e, &path.display().to_string()))
+}
+
+pub fn stamp(held: &zikaron_os::LockFile) {
+    use std::io::{Seek, Write};
+    let mut h = held.file();
+    let _ = h.set_len(0);
+    let _ = h.rewind();
+    let _ = h.write_all(format!("pid {}", std::process::id()).as_bytes());
+    let _ = h.flush();
+}
+
+pub enum Window {
+    Present(zikaron_os::LockFile),
+    Elsewhere { holder: String, turn: zikaron_os::LockFile },
+}
+
+pub fn open_window(home: &Path) -> Result<Window, Trouble> {
+    let path = window_path(home);
+    let held = opened(&path)?;
+    if !zikaron_os::lock_now(held.file()) {
+        let holder = std::fs::read_to_string(&path).unwrap_or_default();
+        return Ok(Window::Elsewhere { holder, turn: opened(&lock_path(home))? });
+    }
+    Ok(Window::Present(held))
+}
+
+pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
+    let path = lock_path(home);
+    let held = opened(&path)?;
     if !zikaron_os::lock_now(held.file()) {
         let holder = std::fs::read_to_string(&path).unwrap_or_default();
         return Ok(Taken { held, took: Took::Busy { holder } });
@@ -99,12 +131,7 @@ pub fn take(home: &Path, machine_dir: &Path) -> Result<Taken, Trouble> {
         Mark::None => write_mark(home, machine_dir)?,
         Mark::Unread(t) => return Ok(Taken { held, took: Took::Unread(t) }),
     }
-    use std::io::{Seek, Write};
-    let mut h = held.file();
-    let _ = h.set_len(0);
-    let _ = h.rewind();
-    let _ = h.write_all(format!("pid {}", std::process::id()).as_bytes());
-    let _ = h.flush();
+    stamp(&held);
     Ok(Taken { held, took: Took::Writer })
 }
 
@@ -141,5 +168,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(mark_path(&home)).expect("mark"), format!("{}\n", "ab".repeat(16)), "left as it is");
         std::fs::write(mark_path(&home), b"not a mark").expect("laid");
         assert!(matches!(take(&home, &machine).expect("asked").took, Took::Unread(ref t) if t.code == Code::SettingsShape));
+    }
+
+    #[test]
+    fn a_window_present_is_held_apart_from_the_turn_and_a_second_is_told_whose_it_is() {
+        let (home, machine) = dirs("window");
+        let first = match open_window(&home).expect("opened") {
+            Window::Present(w) => w,
+            Window::Elsewhere { holder, .. } => panic!("the first window found one present: {holder}"),
+        };
+        stamp(&first);
+        assert!(matches!(take(&home, &machine).expect("taken").took, Took::Writer), "a window present leaves the turn to whoever takes it");
+        match open_window(&home).expect("asked") {
+            Window::Present(_) => panic!("a second window found none present"),
+            Window::Elsewhere { holder, turn } => {
+                assert_eq!(holder, format!("pid {}", std::process::id()));
+                assert!(matches!(take(&home, &machine).expect("taken beside it").took, Took::Writer), "the second window's handle on the turn holds nothing");
+                drop(turn);
+            }
+        }
+        drop(first);
+        assert!(matches!(open_window(&home).expect("opened again"), Window::Present(_)), "let go when dropped");
     }
 }

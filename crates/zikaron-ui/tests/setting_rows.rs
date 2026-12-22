@@ -203,3 +203,42 @@ fn a_status_with_a_small_line_keeps_both_lines_inside_its_row_and_a_one_line_row
     assert!((s.right() - l.right()).abs() < 1.0, "the small line's right edge {s:?} meets the status line's {l:?}");
     assert!((second.height() - 56.0).abs() < 0.5 && (third.height() - 56.0).abs() < 0.5, "one-line rows keep their height: {second:?} {third:?}");
 }
+
+fn centre_of(out: &egui::FullOutput, said: &str) -> Pos2 {
+    out.shapes
+        .iter()
+        .find_map(|cs| match &cs.shape {
+            egui::Shape::Text(t) if t.galley.text() == said => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{said:?} is drawn"))
+}
+
+#[test]
+fn a_row_that_opens_opens_from_its_value_words_and_a_plain_value_stays_selectable() {
+    const GO: &str = "#1 \u{b7} 0xc15e\u{2026}39dc";
+    const PLAIN: &str = "一段可以选中的字";
+    let ctx = dressed();
+    let draw = |ctx: &egui::Context, events: Vec<egui::Event>| {
+        let mut opened = false;
+        let out = frame(ctx, events, |ui| {
+            card::form(ui, |ui, f| {
+                opened |= f.go(ui, "替代", GO, true, "").clicked();
+                let _ = f.row(ui, "条目", "", card::Value::Text(PLAIN));
+            });
+        });
+        (out, opened)
+    };
+    let (mut out, _) = draw(&ctx, Vec::new());
+    for _ in 0..3 {
+        out = draw(&ctx, Vec::new()).0;
+    }
+    let at = centre_of(&out, GO);
+    let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let (_, pressed) = draw(&ctx, vec![egui::Event::PointerMoved(at), b(true)]);
+    let (out, released) = draw(&ctx, vec![b(false)]);
+    assert!(pressed || released, "a press on the value's words opens the row");
+    let plain = centre_of(&out, PLAIN);
+    let selectable = ctx.viewport(|v| v.prev_pass.widgets.layers().any(|(_, ws)| ws.iter().any(|w| w.rect.contains(plain) && w.sense.senses_drag())));
+    assert!(selectable, "the words of a row that opens nothing can still be selected");
+}

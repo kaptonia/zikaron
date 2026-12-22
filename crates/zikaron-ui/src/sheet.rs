@@ -100,6 +100,23 @@ pub fn inside(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(inside_id())).unwrap_or(false)
 }
 
+fn framed_id() -> egui::Id {
+    egui::Id::new("zikaron-framed")
+}
+
+pub fn framed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(framed_id())).unwrap_or(false)
+}
+
+pub(crate) fn framing<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let was = framed(&ctx);
+    ctx.data_mut(|d| d.insert_temp(framed_id(), true));
+    let r = add(ui);
+    ctx.data_mut(|d| d.insert_temp(framed_id(), was));
+    r
+}
+
 pub fn up(ctx: &egui::Context) -> bool {
     let pass = crate::motion::pass(ctx);
     ctx.data(|d| d.get_temp::<u64>(egui::Id::new("zikaron-sheet-up"))).map(|at| at + 1 >= pass).unwrap_or(false)
@@ -211,7 +228,7 @@ pub fn show<T, B, F>(ctx: &egui::Context, spec: Spec, state: &mut T, body: impl 
                         ui.ctx().data_mut(|d| d.remove::<String>(title_id()));
                         let corner_was = ui.ctx().data(|d| d.get_temp::<f32>(rows_corner_id()));
                         ui.ctx().data_mut(|d| d.insert_temp(rows_corner_id(), Radius::Sheet.px()));
-                        let (b, inner) = crate::flow::watch_moving(&ui.ctx().clone(), || motion::shifted(ui, vec2(slide_x, 0.0), slide_a, motion::key_of(&st.step), |ui| body(ui, state)));
+                        let (b, inner) = crate::flow::watch_moving(&ui.ctx().clone(), || motion::shifted(ui, vec2(slide_x, 0.0), slide_a, motion::key_of(&st.step), |ui| framing(ui, |ui| body(ui, state))));
                         ui.ctx().data_mut(|d| d.insert_temp(inner_id, inner));
                         ui.ctx().data_mut(|d| d.insert_temp(inside_id(), was));
                         ui.ctx().data_mut(|d| match title_was {
@@ -246,13 +263,24 @@ pub fn show<T, B, F>(ctx: &egui::Context, spec: Spec, state: &mut T, body: impl 
             let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(foot_rect).layout(egui::Layout::top_down(egui::Align::Min)));
             let fr = egui::Frame::new().inner_margin(egui::Margin { left: SIDE, right: SIDE, top: (spec.keys_above - BODY_FOOT - trim).max(0.0) as i8, bottom: 22 }).show(&mut fui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(ui.available_width(), tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), tokens::KEY_H));
+                let left_id = id.with("left-w");
+                let left = ui.ctx().data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
+                ui.ctx().data_mut(|d| d.insert_temp(foot_row_id(), FootRow { row, left: None }));
+                let keys = ui.scope_builder(egui::UiBuilder::new().max_rect(row.with_min_x((row.left() + left).min(row.right()))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                     ui.spacing_mut().item_spacing.x = tokens::S2;
-                    let row = ui.max_rect();
                     let keys = foot(ui, state);
-                    let laid = ui.min_rect();
+                    let leave = ui.ctx().data(|d| d.get_temp::<FootRow>(foot_row_id())).and_then(|f| f.left);
+                    ui.ctx().data_mut(|d| d.remove::<FootRow>(foot_row_id()));
+                    let laid = leave.map_or(ui.min_rect(), |c| c.union(ui.min_rect()));
+                    let took = leave.map_or(0.0, |c| c.width() + LEAVE_APART);
+                    if (took - left).abs() > 0.5 {
+                        ui.ctx().data_mut(|d| d.insert_temp(left_id, took));
+                        ui.ctx().request_discard("the keys that leave a sheet take the left of its row");
+                    }
                     let pressed: Vec<Rect> = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).filter(|w| w.sense.senses_click() && laid.expand(0.5).contains_rect(w.interact_rect)).map(|w| w.rect).collect());
-                    let asked = keys_width(&pressed);
+                    let beside = if leave.is_some() { row.width() - (ui.min_rect().left() - row.left() - left) + 2.0 * tokens::SHEET_SIDE } else { 0.0 };
+                    let asked = keys_width(&pressed).max(beside);
                     let wants = if asked > spec.width + 0.5 { asked } else { 0.0 };
                     if (ui.ctx().data(|d| d.get_temp::<f32>(keys_w_id)).unwrap_or(0.0) - wants).abs() > 0.5 {
                         ui.ctx().data_mut(|d| d.insert_temp(keys_w_id, wants));
@@ -261,9 +289,13 @@ pub fn show<T, B, F>(ctx: &egui::Context, spec: Spec, state: &mut T, body: impl 
                     if !ui.ctx().will_discard() && (crate::probe::overruns(row, laid) || crate::probe::overlap(&pressed)) {
                         crate::probe::foot_out(crate::probe::FootOut { id: spec.id.to_string(), row, laid });
                     }
-                    keys
+                    (keys, leave)
                 })
-                .inner
+                .inner;
+                if let Some(c) = keys.1 {
+                    ui.expand_to_include_rect(c);
+                }
+                keys.0
             });
             let fh = fr.response.rect.height() + trim;
             if (fh - foot_h).abs() > 0.5 {
@@ -286,6 +318,8 @@ fn keys_width(keys: &[Rect]) -> f32 {
 }
 
 const FOOT_ABOVE: f32 = 34.0;
+
+pub const LEAVE_APART: f32 = 24.0;
 
 const BODY_FOOT: f32 = 4.0;
 
@@ -341,6 +375,27 @@ pub fn busy_note(ui: &mut egui::Ui, s: &str, centred: bool) {
     let y = rect.center().y;
     crate::mark::spinner(ui.ctx(), ui.painter(), egui::pos2(x + ring, y), ring, 1.5, colour, crate::tokens::CYCLE);
     ui.painter().galley(egui::pos2(x + ring * 2.0 + gap, y - g.size().y / 2.0), g, colour);
+}
+
+pub fn leave(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let key = crate::button::Key::new(label, crate::button::Role::Secondary).enabled(enabled);
+    let Some(FootRow { row, left }) = ui.ctx().data(|d| d.get_temp::<FootRow>(foot_row_id())) else { return crate::button::show(ui, key) };
+    let from = left.map_or(row.left(), |l| l.right() + tokens::S2);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row.with_min_x(from)).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let resp = crate::button::show(&mut child, key);
+    let left = Some(left.map_or(resp.rect, |l| l.union(resp.rect)));
+    ui.ctx().data_mut(|d| d.insert_temp(foot_row_id(), FootRow { row, left }));
+    resp
+}
+
+#[derive(Clone, Copy)]
+struct FootRow {
+    row: Rect,
+    left: Option<Rect>,
+}
+
+fn foot_row_id() -> egui::Id {
+    egui::Id::new("zikaron-sheet-foot-row")
 }
 
 pub fn foot_note(ui: &mut egui::Ui, s: &str) {

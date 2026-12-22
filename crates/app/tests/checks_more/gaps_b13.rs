@@ -106,7 +106,15 @@ fn a_lock_past_the_process_limit_is_refused_by_name_at_the_app() {
     let said = format!("{} {}", refused.said(), refused.tail());
     assert!(said.contains(&format!("more than {} held at once", zikaron_os::LOCKS_MAX)), "{said}");
     drop(fills.pop());
-    assert_eq!(app::lock::take(&home).expect("taken once one is let go").mode(), app::lock::Mode::Writer);
+    let short = app::lock::take(&home).err().expect("refused while only one is free: a writer holds two");
+    let said = format!("{} {}", short.said(), short.tail());
+    assert!(said.contains(&format!("more than {} held at once", zikaron_os::LOCKS_MAX)), "{said}");
+    match zikaron_seal::writer::open_window(home.root()).expect("the one let go is still free") {
+        zikaron_seal::writer::Window::Present(w) => drop(w),
+        zikaron_seal::writer::Window::Elsewhere { holder, .. } => panic!("the refused take kept the window: {holder}"),
+    }
+    drop(fills.pop());
+    assert_eq!(app::lock::take(&home).expect("taken once two are let go").mode(), app::lock::Mode::Writer);
     drop(fills);
     let _ = std::fs::remove_dir_all(&dir);
 }

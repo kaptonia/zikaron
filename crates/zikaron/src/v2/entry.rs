@@ -20,7 +20,11 @@ pub struct Entry {
 }
 
 fn is_token(v: &Value) -> bool {
-    matches!(v, Value::Str(s) if !s.is_empty() && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+    matches!(v, Value::Str(s) if !s.is_empty() && token_breaks(s).is_none())
+}
+
+pub fn token_breaks(s: &str) -> Option<char> {
+    s.chars().find(|c| !(0x21..=0x7e).contains(&(*c as u32)))
 }
 
 fn is_hex20(v: &Value) -> bool {

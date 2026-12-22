@@ -25,8 +25,10 @@ pub fn boxed(ui: &mut egui::Ui, id_salt: &str, values: &mut [String], units: &[&
             child.painter().vline(part.left(), part.y_range(), egui::Stroke::new(1.0_f32, c(C::Line)));
         }
         let g = paint::galley(&child, unit, Type::Small, c(C::Ink2));
-        let x = part.center().x - (NUM_W + GAP + g.size().x) / 2.0;
-        let num = egui::Rect::from_min_size(egui::pos2(x, part.top() + 4.0), egui::vec2(NUM_W, part.height() - 8.0));
+        let typed_w = paint::galley(&child, if value.is_empty() { hint } else { value.as_str() }, Type::Mono, c(C::Ink)).size().x + 8.0;
+        let num_w = typed_w.clamp(NUM_W, (part_w - GAP - g.size().x - 8.0).max(NUM_W));
+        let x = part.center().x - (num_w + GAP + g.size().x) / 2.0;
+        let num = egui::Rect::from_min_size(egui::pos2(x, part.top() + 4.0), egui::vec2(num_w, part.height() - 8.0));
         let cell_id = id.with(i);
         if child.interact(part, id.with(("part", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::Text).clicked() {
             child.memory_mut(|m| m.request_focus(cell_id));
@@ -40,7 +42,7 @@ pub fn boxed(ui: &mut egui::Ui, id_salt: &str, values: &mut [String], units: &[&
                 .font(font.clone())
                 .text_color(if wrong { c(C::Bad) } else { c(C::Ink) })
                 .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(2, 2)))
-                .desired_width(NUM_W - 4.0)
+                .desired_width(num_w - 4.0)
                 .horizontal_align(egui::Align::Max)
                 .vertical_align(egui::Align::Center);
             let resp = cu.add(edit);

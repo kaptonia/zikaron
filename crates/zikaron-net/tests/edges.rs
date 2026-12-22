@@ -475,3 +475,16 @@ fn a_get_hands_up_the_status_and_where_it_points() {
     });
     assert!(matches!(get(&parse(&format!("http://127.0.0.1:{port}/")).expect("address"), &limits(5000, 0)), Err(Fail::Stream(_))));
 }
+
+#[test]
+fn a_query_or_fragment_right_after_the_host_is_not_read_as_the_host() {
+    for (url, host, port) in [("https://node.example?apikey=k3y9secret", "node.example", 443), ("https://node.example#k3y9secret", "node.example", 443), ("https://node.example:8545?apikey=k3y9secret", "node.example", 8545)] {
+        let t = parse(url).expect("an address");
+        assert_eq!((t.host.as_str(), t.port), (host, port), "{url}: the host ends at the first of / ? #");
+        assert!(!zikaron_net::sayable(url).contains("k3y9secret"), "{url}: said without its key; victim: one whose key is printed in the refusal");
+    }
+    let t = parse("http://127.0.0.1?apikey=k3y9secret").expect("an address");
+    assert!(t.url().contains("/?apikey=k3y9secret"), "the key still goes to the node, on the path side: {}", t.url());
+    let failed = post_json(&t, b"{}", &limits(2000, 0), Ask::Read).err().map(|f| format!("{f:?}")).unwrap_or_default();
+    assert!(!failed.to_ascii_lowercase().contains("k3y9secret"), "a node that cannot be reached is named without the key: {failed}");
+}

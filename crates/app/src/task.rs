@@ -425,6 +425,7 @@ impl Tasks {
     }
 
     pub fn read_logs_at(&mut self, indexes: zikaron_send::node::IndexTable) {
+        zikaron_send::node::read_index_table_by_default(indexes.clone());
         self.log_indexes = indexes;
     }
 

@@ -315,7 +315,7 @@ fn each_desktop_refusal_is_answered_by_its_own_name_or_the_command_lines() {
     }
     let own = zikaron_cli::codes_own::desk_names();
     assert!(own.iter().all(|n| !Reason::ALL.iter().any(|r| r.as_str() == *n)), "an own name is no reason of the command line's");
-    for (code, name) in [("ALREADY_ROOTED", "E_ALREADY_ROOTED"), ("ENTRY_REFUSED", "E_ENTRY"), ("LANDING", "E_LEDGER"), ("EXTRACT_EXISTS", "E_EXTRACT"), ("ADDRESSED_HEAD", "E_ADDRESSED"), ("LEDGER_NOT_FETCHED", "E_READ_ONLY")] {
+    for (code, name) in [("ALREADY_ROOTED", "E_ALREADY_ROOTED"), ("ENTRY_REFUSED", "E_ENTRY"), ("LANDING", "E_IO"), ("EXTRACT_EXISTS", "E_EXTRACT"), ("ADDRESSED_HEAD", "E_ADDRESSED"), ("LEDGER_NOT_FETCHED", "E_READ_ONLY")] {
         assert_eq!(zikaron_cli::codes_own::desk_reason(code).map(|(r, _)| r.as_str()), Some(name), "{code}");
     }
 }

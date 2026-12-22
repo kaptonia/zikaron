@@ -125,6 +125,8 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
         ("zikaron_os::DATA_VAR", zikaron_os::DATA_VAR.into()),
         ("app::trace::SINK_ENV", app::trace::SINK_ENV.into()),
+        ("app::own::ASKS_OUT", app::own::ASKS_OUT.into()),
+        ("zikaron_net::LOOPBACK_ONLY_VAR", zikaron_net::LOOPBACK_ONLY_VAR.into()),
         ("app::chainx::REST_KEYS_ENV", app::chainx::REST_KEYS_ENV.into()),
         ("zikaron_os::door::NAME_HEAD", zikaron_os::door::NAME_HEAD.into()),
         ("zikaron_glue::door::FORM", zikaron_glue::door::FORM.into()),

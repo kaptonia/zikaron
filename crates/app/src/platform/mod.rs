@@ -113,6 +113,25 @@ pub fn say_without_window(line: &str, sentence: &str) {
     imp::say_without_window(line, sentence)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Line,
+    Dialog(String),
+}
+
+pub fn said_without_window(unread: bool, sentence: &str) -> Said {
+    if unread {
+        Said::Dialog(sentence.to_string())
+    } else {
+        Said::Line
+    }
+}
+
+#[cfg(unix)]
+pub fn unread(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    unix::unread(fd)
+}
+
 #[cfg(feature = "desktop")]
 pub fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -> bool {
     imp::open_package(path, form)

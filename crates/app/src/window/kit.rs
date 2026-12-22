@@ -457,7 +457,7 @@ impl Win {
                     },
                     |ui, _me| {
                         go = key::show(ui, key::Key::new(t(Key::IdExportGroup), Role::Primary).enabled(ready).phase(phase).why(why)).clicked();
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         picked = foot_pick(ui, "kit-out", crate::platform::Pick::Folder);
                     },
                 );
@@ -508,16 +508,14 @@ impl Win {
                         });
                     },
                     |ui, me| {
-                        close = page::Page::new().primary(ui, t(Key::ToastClose)).1.clicked();
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            if armed {
-                                if key::key(ui, t(Key::DropCopyConfirm), Role::Danger, true).clicked() {
-                                    drop_copy = true;
-                                }
-                            } else if key::key(ui, t(Key::DoDropCopy), Role::Secondary, true).clicked() {
-                                me.ux.u3.drop_armed = Some(r.path.clone());
+                        close = foot_leave(ui, t(Key::ToastClose), true);
+                        if armed {
+                            if key::key(ui, t(Key::DropCopyConfirm), Role::Danger, true).clicked() {
+                                drop_copy = true;
                             }
-                        });
+                        } else if key::key(ui, t(Key::DoDropCopy), Role::Secondary, true).clicked() {
+                            me.ux.u3.drop_armed = Some(r.path.clone());
+                        }
                     },
                 );
                 if close || out.esc {
@@ -620,7 +618,7 @@ impl Win {
                 if page::Page::new().primary(ui, t(Key::KitPickDone)).1.clicked() {
                     done = true;
                 }
-                if key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked() {
+                if foot_cancel(ui, true) {
                     close = true;
                 }
             },

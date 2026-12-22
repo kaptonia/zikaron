@@ -209,7 +209,7 @@ impl Win {
             },
             |ui, _me| {
                 go = key::key(ui, t(Key::DoSnapshot), Role::Primary, ready).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "others-snapshot", crate::platform::Pick::Folder);
             },
         );
@@ -360,6 +360,9 @@ impl Win {
                         let _ = f.line(ui, None, &name_of(&g.work), "", false, false, c(C::Ink), |ui| {
                             ui.label(egui::RichText::new(first_anchor_say(at)).font(Type::MonoSmall.font()).color(c(C::Ink3)));
                             ui.label(egui::RichText::new(window_short(g.window, chain_now, crate::when::zone())).font(Type::Note.font()).color(c(C::Ink2)));
+                            if let Some(w) = super::grants::link_say(&v.grants, g) {
+                                ui.label(egui::RichText::new(w).font(Type::Note.font()).color(c(C::Ink2)));
+                            }
                             if let Some(u) = &undecided {
                                 ui.label(egui::RichText::new(fill1(Key::WithdrawalUndecided, &u.words())).font(Type::Note.font()).color(c(C::WarnInk)));
                             }

@@ -40,6 +40,11 @@ impl Endpoint for Node {
             let n = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
             return Ok(crate::wire::parse(format!(r#"{{"hash":"0x{n:064x}","number":"0x{n:x}"}}"#).as_bytes()).expect("json"));
         }
+        if method == "eth_getTransactionReceipt" {
+            let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+            let log = format!(r#"{{"address":"{}","blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}"}}"#, hex20(&REGISTRY));
+            return Ok(crate::wire::parse(format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{log}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#).as_bytes()).expect("json"));
+        }
         assert_eq!(method, "eth_getLogs");
         let f = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(Value::Null);
         let n = |k: &str| f.member(k).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
@@ -438,7 +443,11 @@ fn a_log_index_node_that_refuses_breaks_or_serves_another_chain_leaves_todays_ro
         assert!(got.agreed, "read on today's road; victim: one who reads nothing while the log index node is down");
         assert_eq!(blocks(&got.logs), [3, 40_000, 70_001, 99_999]);
         assert_eq!((a.ranges(), b.ranges()), (vec![(0, 100_000)], vec![(0, 100_000)]), "each public node asked the whole range, as today");
-        assert!(index.log_ranges().len() <= 1, "asked once at most: {:?}", index.methods());
+        let ranges = index.log_ranges();
+        assert!(ranges.len() <= 1, "asked once at most: {:?}", index.methods());
+        if form == Index::Refuses {
+            assert_eq!(ranges, [(0, 100_000)], "a range refused as too wide was asked whole, once; victim: a reader whose log index is asked in pieces it never serves");
+        }
         let missed = crate::action::index_misses(CHAIN);
         assert_eq!(missed.len(), 1, "why it was not used is kept to be said");
         let said = missed[0].evidence();

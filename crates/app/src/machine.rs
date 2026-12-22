@@ -52,6 +52,7 @@ pub mod member {
     pub const CLI_DESKTOP: &str = "cli_desktop";
     pub const UPDATE_CHECK: &str = "update_check";
     pub const UPDATE_FETCH: &str = "update_fetch";
+    pub const UPDATE_SMALL: &str = "update_small";
     pub const BACKUP_FAILED: &str = "backup_failed";
     pub const AT: &str = "at";
     pub const COUNT: &str = "count";
@@ -77,6 +78,7 @@ pub struct Machine {
     pub rest_keys: zikaron_seal::machine::RestKeys,
     pub update_check: bool,
     pub update_fetch: bool,
+    pub update_small: Option<bool>,
     extra: Vec<(String, Value)>,
     held: bool,
 }
@@ -93,11 +95,15 @@ impl Machine {
     pub fn held(&self) -> bool {
         self.held
     }
+
+    pub fn takes_small(&self) -> bool {
+        self.update_small.unwrap_or_else(|| crate::update::small(crate::update::here()))
+    }
 }
 
 impl Default for Machine {
     fn default() -> Self {
-        Machine { auto_lock: LOCK_ON_DEFAULT, auto_lock_secs: LOCK_DEFAULT, backup: None, backup_failed: None, network: None, appearance: None, lang: None, homes: Vec::new(), aside_at: Vec::new(), proxy: None, cli_anchor: CliAnchor::Send, cli_desktop: true, cli_alone: None, rest_keys: zikaron_seal::machine::RestKeys::default(), update_check: UPDATE_CHECK_DEFAULT, update_fetch: UPDATE_FETCH_DEFAULT, extra: Vec::new(), held: false }
+        Machine { auto_lock: LOCK_ON_DEFAULT, auto_lock_secs: LOCK_DEFAULT, backup: None, backup_failed: None, network: None, appearance: None, lang: None, homes: Vec::new(), aside_at: Vec::new(), proxy: None, cli_anchor: CliAnchor::Send, cli_desktop: true, cli_alone: None, rest_keys: zikaron_seal::machine::RestKeys::default(), update_check: UPDATE_CHECK_DEFAULT, update_fetch: UPDATE_FETCH_DEFAULT, update_small: None, extra: Vec::new(), held: false }
     }
 }
 
@@ -289,6 +295,8 @@ fn parse(bytes: &[u8], p: &std::path::Path) -> Result<Machine, Fault> {
             (member::UPDATE_CHECK, _) => return Err(Fault::known(Known::MachineShape, member::UPDATE_CHECK.to_string())),
             (member::UPDATE_FETCH, Value::Bool(b)) => out.update_fetch = *b,
             (member::UPDATE_FETCH, _) => return Err(Fault::known(Known::MachineShape, member::UPDATE_FETCH.to_string())),
+            (member::UPDATE_SMALL, Value::Bool(b)) => out.update_small = Some(*b),
+            (member::UPDATE_SMALL, _) => return Err(Fault::known(Known::MachineShape, member::UPDATE_SMALL.to_string())),
             _ if zikaron_seal::machine::take(&mut cli, &k, &val)? => {}
             _ => out.extra.push((k, val)),
         }
@@ -364,6 +372,9 @@ pub fn to_bytes(m: &Machine) -> Result<Vec<u8>, Fault> {
     }
     if m.update_fetch != UPDATE_FETCH_DEFAULT {
         members.push((member::UPDATE_FETCH.into(), Value::Bool(m.update_fetch)));
+    }
+    if let Some(on) = m.update_small {
+        members.push((member::UPDATE_SMALL.into(), Value::Bool(on)));
     }
     match m.cli_alone {
         Some(l) if !l.ok() => return Err(Fault::known(Known::MachineShape, member::CLI_ALONE.to_string())),

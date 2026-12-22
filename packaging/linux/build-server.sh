@@ -14,7 +14,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)"
 ARCHES=("$@")
 [ ${#ARCHES[@]} -gt 0 ] || ARCHES=(x86_64 aarch64)
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
@@ -28,6 +27,7 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/
 # Keep local paths (home directory, checkout, build directory) out of the shipped binaries: the packaging tool
 # is built first and gives the flags, from the one table of path mappings (`zikaron-pack rustflags`).
 cargo build --release --locked -p zikaron-pack
+VERSION="$("$PACK" version)"
 CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
 export CARGO_ENCODED_RUSTFLAGS
 

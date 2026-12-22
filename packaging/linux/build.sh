@@ -13,7 +13,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)"
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64) DEB_ARCH=amd64 ;;
@@ -39,6 +38,7 @@ RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continu
 # Keep local paths (home directory, checkout, build directory) out of the shipped binaries: the packaging tool
 # is built first and gives the flags, from the one table of path mappings (`zikaron-pack rustflags`).
 cargo build --release --locked -p zikaron-pack
+VERSION="$("$PACK" version)"
 CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
 export CARGO_ENCODED_RUSTFLAGS
 cargo build --release --locked -p app -p zikaron-cli

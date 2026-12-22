@@ -8,6 +8,7 @@ pub const KITS_DIR: &str = "kits";
 pub const GRANTS_HELD_DIR: &str = "grants-held";
 pub const SETTINGS_DIR: &str = "settings";
 pub const WRITER_LOCK: &str = "writer.lock";
+pub const WINDOW_LOCK: &str = "window.lock";
 pub const VERDICT_SUFFIX: &str = ".verdict.json";
 pub const KEPT_DIR: &str = "files";
 pub const SEATS: [&str; 2] = ["author", "grantee"];

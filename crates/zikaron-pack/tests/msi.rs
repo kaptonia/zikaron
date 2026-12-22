@@ -21,7 +21,6 @@ fn an_installer_takes_three_numbers_within_the_installers_bounds() {
     assert_eq!(w::msi_version("0.0.0"), Ok((0, 0, 0)));
     for (bad, form) in [
         ("0.2", "two parts"),
-        ("0.2.2.1", "four parts"),
         ("0.1.2-android.2", "a suffix"),
         ("0.2.2+b", "build metadata"),
         ("256.0.0", "first past 255"),
@@ -35,6 +34,43 @@ fn an_installer_takes_three_numbers_within_the_installers_bounds() {
         let e = w::msi_version(bad).expect_err(form);
         assert!(e.contains(&format!("{bad:?}")) && e.contains("makes no installer"), "{form}: {e}");
     }
+}
+
+#[test]
+fn a_small_version_is_written_into_the_installer_as_its_first_three_numbers() {
+    for (said, three) in [("0.2.4", (0, 2, 4)), ("0.2.4.1", (0, 2, 4)), ("0.2.4.10", (0, 2, 4)), ("0.2.5.1", (0, 2, 5)), ("255.255.65535.65535", (255, 255, 65535))] {
+        assert_eq!(w::msi_version(said), Ok(three), "{said}");
+    }
+    for (bad, form) in [("0.2.4.1.1", "five parts"), ("0.2.4.", "an empty fourth"), ("0.2.4.x", "a fourth not a number"), ("0.2.4.65536", "fourth past 65535"), ("0.2.4.1-rc", "a suffix"), ("256.0.0.1", "first past 255")] {
+        let e = w::msi_version(bad).expect_err(form);
+        assert!(e.contains(&format!("{bad:?}")) && e.contains("makes no installer"), "{form}: {e}");
+    }
+}
+
+#[test]
+fn a_small_versions_program_keeps_the_releases_file_number_so_either_installs_over_the_other() {
+    let of = |v: &str| w::program_numbers(v).map(|n| (n.file, n.product));
+    assert_eq!(of("0.2.4"), Ok(([0, 2, 4, 0], [0, 2, 4, 0])));
+    assert_eq!(of("0.2.4.1"), Ok(([0, 2, 4, 0], [0, 2, 4, 1])));
+    assert_eq!(of("0.2.4.65535"), Ok(([0, 2, 4, 0], [0, 2, 4, 65535])));
+    assert!(of("0.2.4.65536").is_err() && of("0.2").is_err());
+}
+
+#[test]
+fn a_small_versions_installer_is_named_by_all_four_numbers_and_holds_three() {
+    let at = laid("small");
+    let out = at.parent().expect("out").to_path_buf();
+    let mut versions: Vec<String> = Vec::new();
+    let made = w::finish(&root(), &at, &out, "0.2.4.1", &WINDOWS, w::TARGET, true, &mut |s| match s {
+        w::Step::Wix(a) => {
+            versions.extend(a.iter().filter_map(|x| x.strip_prefix("Version=")).map(str::to_string));
+            let o = a.iter().position(|x| x == "-o").map(|i| a[i + 1].clone()).expect("-o");
+            std::fs::write(&o, b"made").map_err(|e| e.to_string())
+        }
+        w::Step::AddLanguage { .. } => Ok(()),
+    });
+    assert_eq!(made, Ok(Made::Msi(out.join("ZIKARON-0.2.4.1-windows-x86_64.msi"))), "the name the installation check and the update look for");
+    assert_eq!(versions, ["0.2.4", "0.2.4"], "both languages");
 }
 
 #[test]

@@ -426,9 +426,11 @@ fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str, machi
             let rows = if zikaron_seal::ground::has_chains(&v) { Vec::new() } else { zikaron_seal::readnets::read(machine).unwrap_or_default() };
             let g = zikaron_seal::ground::of_settings_on(&v, &rows);
             zikaron_anchor::action::take_asks_cap(g.log_asks.unwrap_or(zikaron_anchor::action::ASKS_DEFAULT));
+            let table = zikaron_send::node::index_table(&g);
             if !zikaron_anchor::action::reads_logs_set() {
-                zikaron_send::node::read_index_table(zikaron_send::node::index_table(&g));
+                zikaron_send::node::read_index_table(table.clone());
             }
+            zikaron_send::node::read_index_table_by_default(table);
             Ok(g)
         }
     }
@@ -506,6 +508,38 @@ impl Reading {
         let at = std::fs::canonicalize(path).map_err(|e| Trouble::io(&e, &path.display().to_string()))?;
         let rows = zikaron_seal::exports::listed(&self.exports_list()?, kind, &at, now).ok_or_else(|| Trouble::new(Code::Ledger, at.display().to_string()))?;
         self.write_exports_list(&rows)
+    }
+
+    fn kit_links(&self) -> Result<Vec<(String, String)>, Trouble> {
+        use zikaron_send::kitsindex as ix;
+        let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
+        match self.sealed(&self.machine, &rel, Doc::KitLinks, Owner::Machine)? {
+            None => Ok(Vec::new()),
+            Some(plain) => ix::overrides_of(&plain).map_err(|u| Trouble::new(Code::SettingsShape, format!("{rel}: {u:?}"))),
+        }
+    }
+
+    pub fn forget_links(&self, gone: &[String]) -> Result<(), Trouble> {
+        use zikaron_send::kitsindex as ix;
+        let Some(left) = ix::overrides_without(&self.kit_links()?, gone) else { return Ok(()) };
+        let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
+        let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Machine, doc: Doc::KitLinks, logical: rel }, &ix::overrides_bytes(&left))?;
+        zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::OVERRIDES, &sealed)
+    }
+
+    pub fn index_kit(&self, kit: &Path, id: &str, root: String, now: u64) -> Result<(), Trouble> {
+        use zikaron_send::kitsindex as ix;
+        let shape = |at: &str, u: ix::Unread| Trouble::new(Code::SettingsShape, format!("{at}: {u:?}"));
+        let at = std::fs::canonicalize(kit).map_err(|e| Trouble::io(&e, &kit.display().to_string()))?;
+        let mut rows = match zikaron_seal::exports::index_at(&self.machine)? {
+            None => Vec::new(),
+            Some(b) => ix::rows_of(&b).map_err(|u| shape(&format!("{}/{}", ix::DIR, ix::FILE), u))?,
+        };
+        let overrides = self.kit_links()?;
+        let facts = ix::facts_of(&at).map_err(|u| shape(&at.display().to_string(), u))?;
+        let publish = self.ground()?.publish;
+        ix::add(&mut rows, ix::Kit { path: &at, id, created: now, root, facts }, &overrides, publish.as_deref(), &self.home.join(env::KITS_DIR));
+        zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::FILE, &ix::bytes_of(&rows))
     }
 
     pub fn last_anchored(&self) -> Result<Option<zikaron_seal::lastaudit::Anchored>, Trouble> {

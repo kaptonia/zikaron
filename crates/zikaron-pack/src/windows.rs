@@ -96,23 +96,37 @@ pub fn msi_name(own: &Own, version: &str) -> String {
     format!("{}.msi", folder_name(own, version))
 }
 
-pub fn msi_version(version: &str) -> Result<(u32, u32, u32), String> {
+fn four(version: &str) -> Result<[u16; 4], String> {
     let refused = |why: &str| Err(format!("version {version:?} makes no installer: {why}"));
     let parts: Vec<&str> = version.split('.').collect();
-    if parts.len() != 3 {
-        return refused("an installer takes exactly three numbers");
+    if !matches!(parts.len(), 3 | 4) {
+        return refused("a version is three numbers, and a small version's fourth");
     }
-    let mut n = [0u32; 3];
+    let mut n = [0u32; 4];
     for (i, p) in parts.iter().enumerate() {
         if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
             return refused("each part is a number");
         }
         n[i] = p.parse().map_err(|_| format!("version {version:?} makes no installer: each part is a number"))?;
     }
-    if n[0] > 255 || n[1] > 255 || n[2] > 65535 {
-        return refused("the first two numbers are at most 255 and the third at most 65535");
+    if n[0] > 255 || n[1] > 255 || n[2] > 65535 || n[3] > 65535 {
+        return refused("the first two numbers are at most 255 and the others at most 65535");
     }
-    Ok((n[0], n[1], n[2]))
+    Ok(n.map(|x| x as u16))
+}
+
+pub fn msi_version(version: &str) -> Result<(u32, u32, u32), String> {
+    four(version).map(|n| (u32::from(n[0]), u32::from(n[1]), u32::from(n[2])))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramNumbers {
+    pub file: [u16; 4],
+    pub product: [u16; 4],
+}
+
+pub fn program_numbers(version: &str) -> Result<ProgramNumbers, String> {
+    four(version).map(|n| ProgramNumbers { file: [n[0], n[1], n[2], 0], product: n })
 }
 
 pub fn version_text(v: (u32, u32, u32)) -> String {
@@ -382,11 +396,11 @@ pub fn make_msi_keeping(root: &Path, laid: &Path, out: &Path, version: &str, own
         std::fs::write(&dialog_at, dialog).map_err(|e| format!("{}: {e}", dialog_at.display()))?;
         let banner_at = work.join("banner.bmp");
         std::fs::write(&banner_at, banner).map_err(|e| format!("{}: {e}", banner_at.display()))?;
-        let named = out.join(msi_name(own, &checked));
+        let named = out.join(msi_name(own, version));
         if named.is_file() {
             std::fs::remove_file(&named).map_err(|e| format!("{}: {e}", named.display()))?;
         }
-        let at = work.join(msi_name(own, &checked));
+        let at = work.join(msi_name(own, version));
         let base = Msi { own, definition: root.join(DEFINITION), culture: BASE.culture, localization: root.join(BASE.localization), product_code: product_code()?, laid: laid.clone(), icon: icon_at, licence: rtf_at, licence_files: files_at, dialog: dialog_at, banner: banner_at, version: checked.clone(), arch, out: at.clone() };
         let chinese_at = work.join(format!("{}.msi", CHINESE.culture));
         let chinese = Msi { culture: CHINESE.culture, localization: root.join(CHINESE.localization), out: chinese_at.clone(), ..base.clone() };
@@ -423,7 +437,7 @@ pub fn version(root: &Path) -> Result<String, String> {
     let manifest = std::fs::read_to_string(root.join("crates/app/Cargo.toml")).map_err(|e| format!("crates/app/Cargo.toml: {e}"))?;
     manifest
         .lines()
-        .find_map(|l| l.strip_prefix("version").map(|r| r.trim().trim_start_matches('=').trim().trim_matches('"').to_string()))
+        .find_map(|l| l.strip_prefix("version").map(|r| zikaron_os::version::of(r.trim().trim_start_matches('=').trim().trim_matches('"'))))
         .ok_or_else(|| "no version in crates/app/Cargo.toml".to_string())
 }
 

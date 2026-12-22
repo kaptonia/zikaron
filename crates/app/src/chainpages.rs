@@ -3,7 +3,8 @@ pub const CHAIN: usize = 1;
 pub const FROM: usize = 2;
 pub const NODES: usize = 3;
 pub const REST: usize = 4;
-pub const CONTRACTS: usize = 5;
+pub const INDEXES: usize = 5;
+pub const CONTRACTS: usize = 6;
 
 pub fn blank(contracts: &[String]) -> Vec<String> {
     let mut cells = vec![String::new(); CONTRACTS];

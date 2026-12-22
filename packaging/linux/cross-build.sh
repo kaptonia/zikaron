@@ -12,7 +12,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)"
 TRIPLE=x86_64-unknown-linux-gnu
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 DIST="$ROOT/dist"
@@ -31,6 +30,7 @@ RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continu
 # is built first and gives the flags, from the one table of path mappings (`zikaron-pack rustflags`).
 # The packaging pieces run here, on the building machine.
 cargo build --release --locked -p zikaron-pack
+VERSION="$("$PACK" version)"
 CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
 export CARGO_ENCODED_RUSTFLAGS
 rustup target add "$TRIPLE" >/dev/null

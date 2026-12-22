@@ -90,12 +90,16 @@ pub fn err_box(ui: &mut egui::Ui, id_salt: &str, what: &str, next: &str, raw_tit
     });
 }
 
+pub fn told(ui: &egui::Ui, fill: egui::Color32, line: egui::Color32, pad: egui::Margin) -> egui::Frame {
+    if crate::sheet::framed(ui.ctx()) {
+        return egui::Frame::new();
+    }
+    let edge = if line == egui::Color32::TRANSPARENT { 0.0_f32 } else { 1.0 };
+    egui::Frame::new().fill(fill).stroke(egui::Stroke::new(edge, line)).corner_radius(Radius::Tag.egui()).inner_margin(pad)
+}
+
 fn boxed(ui: &mut egui::Ui, fill: egui::Color32, line: egui::Color32, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, line))
-        .corner_radius(Radius::Tag.egui())
-        .inner_margin(egui::Margin::symmetric(14, 10))
+    told(ui, fill, line, egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -104,10 +108,7 @@ fn boxed(ui: &mut egui::Ui, fill: egui::Color32, line: egui::Color32, add: impl 
 }
 
 pub fn note_box(ui: &mut egui::Ui, s: &str) {
-    egui::Frame::new()
-        .fill(c(C::Rail))
-        .corner_radius(Radius::Tag.egui())
-        .inner_margin(egui::Margin::symmetric(14, 12))
+    told(ui, c(C::Rail), egui::Color32::TRANSPARENT, egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             paint::text(ui, s, Type::Note, c(C::Ink2));
@@ -130,11 +131,7 @@ pub fn banner<R>(ui: &mut egui::Ui, kind: Banner, s: &str, key: impl FnOnce(&mut
         Banner::Note => (c(C::Ground), c(C::Line), c(C::Ink2)),
     };
     let pad = if kind == Banner::Ok { egui::Margin::ZERO } else { egui::Margin::symmetric(14, 10) };
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(if kind == Banner::Ok { 0.0_f32 } else { 1.0_f32 }, line))
-        .corner_radius(Radius::Tag.egui())
-        .inner_margin(pad)
+    told(ui, fill, line, pad)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {

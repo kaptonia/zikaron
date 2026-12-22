@@ -64,7 +64,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("window/chainpages.rs", "self.own_chain_remove(", "window/own.rs", "fn own_chain_remove("),
     ("window/chainpages.rs", "self.own_chain_more(", "window/own.rs", "fn own_chain_more("),
     ("window/chainpages.rs", "self.own_chain_pressed(", "window/own.rs", "fn own_chain_pressed("),
-    ("window/chainpages.rs", "self.own_chain_fixed()", "window/own.rs", "fn own_chain_fixed("),
+    ("window/verify.rs", "self.own_chain_fixed(", "window/own.rs", "fn own_chain_fixed("),
     ("action/chain.rs", "crate::own::chain_before_add(", "own.rs", "pub fn chain_before_add("),
     ("deploy.rs", "crate::own::DEPLOYMENTS", "own.rs", "pub const DEPLOYMENTS"),
     ("deploy.rs", "crate::own::DEPLOY_DEFAULT", "own.rs", "pub const DEPLOY_DEFAULT"),

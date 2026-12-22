@@ -4,3 +4,4 @@
 [env]
 ZIKARON_TRACE_CAP_BYTES = "8388608"
 ZIKARON_DATA = { value = "", force = true }
+ZIKARON_LOOPBACK_ONLY = "1"

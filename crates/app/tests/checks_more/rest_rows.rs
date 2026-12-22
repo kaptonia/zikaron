@@ -60,7 +60,8 @@ fn a_rest_row_keeps_its_key_on_this_machine_and_only_its_base_url_in_the_ledger(
     }
     assert!(app::machine::read().expect("machine").rest_keys.of("api.etherscan.io").is_none(), "removing the row removes this machine's key");
     assert_eq!(shell.rest_key_tail(ETHERSCAN), None);
-    assert_eq!(refused(apply(&mut shell, Action::RemoveRest { chain: "11155111".into(), base: ETHERSCAN.into() })), "SETTINGS_SHAPE", "a row not listed");
+    assert_eq!(refused(apply(&mut shell, Action::RemoveRest { chain: "11155111".into(), base: ETHERSCAN.into() })), "NOT_IN_LIST", "a row not listed is named as such; victim: one who removes a row already gone and is sent to check the settings file");
+    assert_eq!(refused(apply(&mut shell, Action::RemoveRest { chain: "11155111".into(), base: "not a base".into() })), "SETTINGS_SHAPE", "a base that does not read is still a malformed setting");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -914,6 +914,7 @@ pub enum Walk {
     Press(String),
     PressLast(String),
     RowEnd(String),
+    Retype(String, String),
     Cells(Vec<String>),
     WizCells(Vec<String>),
     Land(crate::task::Kind),
@@ -951,6 +952,16 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Optio
                     let _ = run(&mut win, vec![click(false)]);
                 }
             }
+            Walk::Retype(words, typed) => {
+                if let Some(at) = texts_of(&out).iter().find(|d| d.text == *words).map(|d| d.rect.left_center() + egui::vec2(2.0, 0.0)) {
+                    let click = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                    let _ = run(&mut win, vec![egui::Event::PointerMoved(at), click(true)]);
+                    let _ = run(&mut win, vec![click(false)]);
+                    let _ = run(&mut win, vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+                    let _ = run(&mut win, vec![if typed.is_empty() { key(egui::Key::Backspace, egui::Modifiers::NONE) } else { egui::Event::Text(typed.clone()) }]);
+                }
+            }
             Walk::RowEnd(words) => {
                 let drawn = texts_of(&out);
                 let at = drawn.iter().find(|d| d.text == *words).map(|d| d.rect).and_then(|r| {
@@ -963,8 +974,8 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Optio
                     let _ = run(&mut win, vec![click(false)]);
                 }
             }
-            Walk::Cells(cells) => win.typed.chain_cells = cells.clone(),
-            Walk::WizCells(cells) => win.typed.wiz_cells = cells.clone(),
+            Walk::Cells(cells) => win.chain_cells_put(chainpages::CellsAt::Sheet, cells.clone()),
+            Walk::WizCells(cells) => win.chain_cells_put(chainpages::CellsAt::Wizard, cells.clone()),
             Walk::Land(kind) => {
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
                 while win.shell.tasks.in_flight(*kind) && std::time::Instant::now() < until {
@@ -2257,7 +2268,7 @@ fn stage(win: &mut Win, scene: Scene) {
                         let each: crate::own::Verdicts = crate::own::Contract::ALL.iter().map(|k| (*k, crate::chainx::Checked::OtherChain("0x7a69".into()))).collect();
                         win.shell.chain_check = Some(crate::chainpages::Judged { cells: cells.clone(), each });
                     }
-                    win.typed.chain_cells = cells;
+                    win.chain_cells_put(chainpages::CellsAt::Sheet, cells);
                 }
                 SheetScene::MoveChain | SheetScene::MoveChainBare => {
                     win.sheets_clear();
@@ -2419,8 +2430,9 @@ pub fn probe_picture(ctx: &egui::Context, shell: Shell, scene: Scene, width: f32
     let mut out = None;
     for i in 0..20 {
         t += 0.1;
-        if let Scene::IdMenu = scene {
-            zikaron_ui::menu::set(ctx, egui::Id::new("zikaron-id-menu"), true);
+        let menu = egui::Id::new("zikaron-id-menu");
+        if matches!(scene, Scene::IdMenu) && !zikaron_ui::menu::is_open(ctx, menu) {
+            zikaron_ui::menu::set(ctx, menu, true);
         }
         if i == 14 {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -2524,6 +2536,73 @@ pub fn probe_backup_export(ctx: &egui::Context, shell: Shell, pin: &str, passwor
     reading.open_after = win.ux.bk == Some(Bk::Export);
     reading.trouble = win.ux.bk_trouble.clone().or_else(|| win.shell.failed.get(&crate::task::Kind::Backup).cloned());
     (win.shell, reading)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Float {
+    IdMenuAboveLine,
+    IdMenuBelowLine,
+    PickOpen,
+    PickFirst,
+}
+
+impl Float {
+    pub const ALL: [Float; 4] = [Float::IdMenuAboveLine, Float::IdMenuBelowLine, Float::PickOpen, Float::PickFirst];
+}
+
+pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, height: f32) -> (Shell, Option<Picture>) {
+    let role = shell.settings.role;
+    let picks = matches!(float, Float::PickOpen | Float::PickFirst);
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(if picks { Place::View(crate::nav::View::Grants, 0) } else { Place::Home }, role));
+    ux.wizard_asked = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    if picks {
+        win.grant_form_fresh();
+        win.push(Route::NewGrant, 0.0);
+    }
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut textures: std::collections::HashMap<egui::TextureId, egui::ColorImage> = std::collections::HashMap::new();
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, mut events: Vec<egui::Event>| -> egui::FullOutput {
+        let mut out = egui::FullOutput::default();
+        for _ in 0..8 {
+            clock += 0.1;
+            out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(clock), events: std::mem::take(&mut events), ..Default::default() }, |ui| win.draw(ui));
+            take_textures(&mut textures, &out);
+        }
+        out
+    };
+    let below = run(&mut win, Vec::new());
+    let menu = egui::Id::new("zikaron-id-menu");
+    let opening = if picks {
+        let Some(at) = texts_of(&below).iter().find(|d| d.text == t(Key::U3RecentDots)).map(|d| d.rect.center()) else { return (win.shell, None) };
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        vec![egui::Event::PointerMoved(at), press(true), press(false)]
+    } else {
+        zikaron_ui::menu::set(ctx, menu, true);
+        Vec::new()
+    };
+    let before = texts_of(&below);
+    let mut out = run(&mut win, opening);
+    let first = win.recent_addresses().first().map(|a| head_tail(a));
+    let on = match float {
+        Float::PickOpen => None,
+        Float::IdMenuAboveLine => Some(t(Key::IdImportTitle).to_string()),
+        Float::IdMenuBelowLine => Some(t(Key::SetKeys).to_string()),
+        Float::PickFirst => first,
+    };
+    if let Some(words) = on {
+        let at = texts_of(&out).iter().find(|d| d.text == words && !before.iter().any(|b| b.text == d.text && b.rect == d.rect)).map(|d| d.rect.center());
+        let Some(at) = at else { return (win.shell, None) };
+        out = run(&mut win, vec![egui::Event::PointerMoved(at)]);
+    }
+    zikaron_ui::menu::set(ctx, menu, false);
+    let ppp = out.pixels_per_point;
+    let prims = ctx.tessellate(out.shapes, ppp);
+    (win.shell, Some(Picture { prims, textures, ppp }))
 }
 
 pub fn probe_more_open(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Option<Picture>) {
@@ -3862,6 +3941,7 @@ pub struct UpdateKeyReading {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateRowReading {
     pub line: String,
+    pub small: String,
     pub key: Option<UpdateKeyReading>,
 }
 
@@ -3872,8 +3952,25 @@ pub fn probe_update_row(shell: Shell) -> (Shell, UpdateRowReading) {
         let (enabled, busy) = win.update_key_on(p);
         UpdateKeyReading { word: t(k).to_string(), press: format!("{p:?}"), enabled, busy }
     });
-    let line = row.line;
-    (win.shell, UpdateRowReading { line, key })
+    let (line, small) = (row.line, row.small);
+    (win.shell, UpdateRowReading { line, small, key })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateSwitchReading {
+    pub title: String,
+    pub sub: String,
+    pub on: bool,
+    pub enabled: bool,
+}
+
+pub fn probe_update_switches(shell: Shell, press: Option<usize>) -> (Shell, Vec<UpdateSwitchReading>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    if let Some(p) = press.and_then(|i| win.update_turns().get(i).map(|s| s.press)) {
+        win.own_update_go(p, 0.1, false);
+    }
+    let seen = win.update_turns().iter().map(|s| UpdateSwitchReading { title: s.title.to_string(), sub: s.sub.to_string(), on: s.on, enabled: s.enabled }).collect();
+    (win.shell, seen)
 }
 
 #[derive(Clone, Debug)]
@@ -3883,6 +3980,7 @@ pub enum NoticeStep {
     Other(String),
     Wait(f64),
     Away,
+    Relined(bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3924,6 +4022,7 @@ pub fn probe_update_notice(ctx: &egui::Context, shell: Shell, steps: Vec<NoticeS
         match step {
             NoticeStep::Say(s) => win.shell.update.say = Some(s),
             NoticeStep::Lang(l) => crate::lang::set(l),
+            NoticeStep::Relined(on) => win.shell.update.relined(on, false),
             NoticeStep::Other(text) => win.toasts.say(text, zikaron_ui::toast::Tone::Note, t),
             NoticeStep::Wait(secs) => {
                 let _ = run(&mut win, &mut t, secs, None);

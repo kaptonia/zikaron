@@ -1011,3 +1011,195 @@ fn a_name_that_says_the_sheet_title_again_is_not_drawn() {
     assert_eq!(n(title), 2, "the sheet's title and the field outside any sheet; the field and the row in the sheet draw no name: {said:?}");
     assert_eq!(n("名称"), 1, "a field named otherwise keeps its name");
 }
+
+fn hovered_blocks(at: &[Pos2], mut show: impl FnMut(&egui::Context)) -> Vec<zikaron_ui::probe::Lit> {
+    let mut f = Frames::new();
+    for _ in 0..12 {
+        f.run(0.1, vec![], &mut show);
+    }
+    at.iter()
+        .map(|p| {
+            let mut got = Vec::new();
+            for _ in 0..6 {
+                f.run(0.2, vec![Event::PointerMoved(*p)], |ctx| {
+                    zikaron_ui::probe::begin(ctx);
+                    show(ctx);
+                    got = zikaron_ui::probe::lits(ctx);
+                });
+            }
+            got.into_iter().find(|l| l.block.contains(*p)).unwrap_or_else(|| panic!("the row at {p:?} is lit"))
+        })
+        .collect()
+}
+
+fn one_size_and_round(blocks: &[zikaron_ui::probe::Lit], what: &str) {
+    let first = blocks.first().expect("rows");
+    for b in blocks {
+        assert_eq!((b.block.width(), b.block.height()), (first.block.width(), first.block.height()), "{what}: every row's block is one size");
+        let c = b.corners;
+        assert!(c.nw > 0 && c.nw == c.ne && c.nw == c.sw && c.nw == c.se, "{what}: round on all four corners: {c:?}");
+        assert!(b.block.top() - b.card.top() >= zikaron_ui::band::GAP - 0.5 && b.card.bottom() - b.block.bottom() >= zikaron_ui::band::GAP - 0.5, "{what}: clear of the layer's edges: {b:?}");
+    }
+}
+
+fn thin_lines(out: &egui::FullOutput) -> Vec<f32> {
+    fn walk(s: &egui::Shape, out: &mut Vec<f32>) {
+        match s {
+            egui::Shape::LineSegment { points, .. } if (points[0].y - points[1].y).abs() < 0.01 && (points[0].x - points[1].x).abs() > 60.0 => out.push(points[0].y),
+            egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut got = Vec::new();
+    out.shapes.iter().for_each(|c| walk(&c.shape, &mut got));
+    got
+}
+
+#[test]
+fn every_row_of_a_menu_lights_one_size_of_block_clear_of_its_lines() {
+    let id = egui::Id::new("float-menu");
+    let items = [
+        menu::Item::Who(menu::Who { name: "甲", kind: "助记词身份", current: true, ..Default::default() }),
+        menu::Item::Who(menu::Who { name: "乙", kind: "助记词身份", ..Default::default() }),
+        menu::Item::Sep,
+        menu::row("新建身份"),
+        menu::Item::Row(menu::Row { label: "移除", sub: "只从本机移走", ..Default::default() }),
+        menu::Item::Sep,
+        menu::row("身份密钥"),
+    ];
+    let mut f = Frames::new();
+    menu::set(&f.ctx, id, true);
+    let mut out = None;
+    for _ in 0..12 {
+        out = Some(f.run(0.1, vec![], |ctx| {
+            menu::show(ctx, id, ANCHOR, true, 200.0, &items);
+        }));
+    }
+    let out = out.expect("a frame");
+    let words = texts(&out);
+    let at: Vec<Pos2> = ["甲", "乙", "新建身份", "移除", "身份密钥"].iter().map(|w| words.iter().find(|(t, _)| t == w).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{w} drawn"))).collect();
+    let lines: Vec<f32> = thin_lines(&out).into_iter().filter(|y| *y > at[0].y && *y < at[4].y).collect();
+    assert_eq!(lines.len(), 2, "both lines drawn");
+    let mut opened = false;
+    let blocks = hovered_blocks(&at, |ctx| {
+        if !std::mem::replace(&mut opened, true) {
+            menu::set(ctx, id, true);
+        }
+        menu::show(ctx, id, ANCHOR, true, 200.0, &items);
+    });
+    one_size_and_round(&blocks, "menu");
+    for b in &blocks {
+        for y in &lines {
+            assert!(b.block.bottom() <= y - 4.0 || b.block.top() >= y + 4.0, "clear of the line at {y}: {b:?}");
+        }
+    }
+}
+
+#[test]
+fn every_row_of_a_pick_list_lights_one_size_of_block_the_first_under_the_search_field_too() {
+    let id = egui::Id::new("float-pick");
+    let items = [menu::row("第一项"), menu::Item::Row(menu::Row { label: "第二项", sub: "说明", ..Default::default() }), menu::row("第三项")];
+    let spec = pick::Spec { hint: "搜索", empty: "没有", w: 260.0, dates: None };
+    let keep = |_: usize, _: &str, _: &str, _: &str| true;
+    let mut f = Frames::new();
+    menu::set(&f.ctx, id, true);
+    let mut out = None;
+    for _ in 0..12 {
+        out = Some(f.run(0.1, vec![], |ctx| {
+            pick::show(ctx, id, ANCHOR, true, &spec, &items, &keep);
+        }));
+    }
+    let out = out.expect("a frame");
+    let words = texts(&out);
+    let at: Vec<Pos2> = ["第一项", "第二项", "第三项"].iter().map(|w| words.iter().find(|(t, _)| t == w).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{w} drawn"))).collect();
+    let mut opened = false;
+    let blocks = hovered_blocks(&at, |ctx| {
+        if !std::mem::replace(&mut opened, true) {
+            menu::set(ctx, id, true);
+        }
+        pick::show(ctx, id, ANCHOR, true, &spec, &items, &keep);
+    });
+    one_size_and_round(&blocks, "pick list");
+    for y in thin_lines(&out) {
+        assert!(blocks.iter().all(|b| b.block.top() >= y + 4.0 || b.block.bottom() <= y - 4.0), "clear of the line under the search field at {y}");
+    }
+}
+
+#[test]
+fn a_sheets_pressable_rows_light_one_size_of_block_clear_of_the_lines_between_them() {
+    let draw = |ctx: &egui::Context| {
+        sheet::show(
+            ctx,
+            sheet::Spec::new("float-sheet", 420.0),
+            &mut (),
+            |ui, _| {
+                zikaron_ui::card::form(ui, |ui, f| {
+                    let _ = f.go_sub(ui, "第一行", "");
+                    let _ = f.go_sub(ui, "第二行", "带说明");
+                    let _ = f.go_sub(ui, "第三行", "");
+                })
+            },
+            |_, _| (),
+        );
+    };
+    let mut f = Frames::new();
+    let mut out = None;
+    for _ in 0..12 {
+        out = Some(f.run(0.1, vec![], draw));
+    }
+    let out = out.expect("a frame");
+    let words = texts(&out);
+    let at: Vec<Pos2> = ["第一行", "第二行", "第三行"].iter().map(|w| words.iter().find(|(t, _)| t == w).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("{w} drawn"))).collect();
+    let blocks = hovered_blocks(&at, draw);
+    one_size_and_round(&blocks, "sheet");
+    let lines = thin_lines(&out);
+    assert!(lines.len() >= 2, "the lines between the rows are drawn");
+    for y in lines {
+        assert!(blocks.iter().all(|b| b.block.top() >= y + 4.0 || b.block.bottom() <= y - 4.0), "clear of the line at {y}: {blocks:?}");
+    }
+}
+
+#[test]
+fn a_notice_in_a_card_or_a_sheet_is_drawn_without_a_box_and_on_a_page_with_one() {
+    use zikaron_ui::{callout, card, palette, states};
+    type Put = fn(&mut egui::Ui);
+    let notices: [(&str, Put, palette::C); 6] = [
+        ("callout", |ui| callout::callout(ui, "一条提示"), palette::C::WarnWash),
+        ("note", |ui| states::note_box(ui, "一条说明"), palette::C::Rail),
+        ("error", |ui| states::err_box(ui, "e", "出错了", "请重试", "原因", ""), palette::C::BadBox),
+        ("bad banner", |ui| states::banner(ui, states::Banner::Bad, "出错了", |_| ()), palette::C::BadBox),
+        ("warn banner", |ui| states::banner(ui, states::Banner::Warn, "请留意", |_| ()), palette::C::WarnWash),
+        ("bad hint", |ui| states::hint_ex(ui, "出错了", true), palette::C::BadBox),
+    ];
+    fn fills(s: &egui::Shape, c: egui::Color32, edges: &[egui::Color32], n: &mut usize) {
+        match s {
+            egui::Shape::Rect(r) if r.fill == c || (r.stroke.width > 0.0 && edges.contains(&r.stroke.color)) => *n += 1,
+            egui::Shape::Vec(v) => v.iter().for_each(|x| fills(x, c, edges, n)),
+            _ => {}
+        }
+    }
+    for (name, put, fill) in notices {
+        let edges = [palette::c(palette::C::BadEdge), palette::c(palette::C::WarnEdge)];
+        let count = |out: &egui::FullOutput| {
+            let mut n = 0;
+            out.shapes.iter().for_each(|c| fills(&c.shape, palette::c(fill), &edges, &mut n));
+            n
+        };
+        let page = |ctx: &egui::Context, add: &dyn Fn(&mut egui::Ui)| {
+            central(ctx, egui::CentralPanel::default(), |ui| add(ui));
+        };
+        let settle = |show: &dyn Fn(&egui::Context)| {
+            let mut f = Frames::new();
+            let mut out = None;
+            for _ in 0..12 {
+                out = Some(f.run(0.1, vec![], show));
+            }
+            count(&out.expect("a frame"))
+        };
+        assert!(settle(&|ctx| page(ctx, &|ui| put(ui))) > 0, "{name}: on a page it keeps its box");
+        assert_eq!(settle(&|ctx| page(ctx, &|ui| card::card(ui, |ui| put(ui)))), 0, "{name}: in a card");
+        assert_eq!(settle(&|ctx| page(ctx, &|ui| card::form(ui, |ui, f| { f.panel(ui, |ui| put(ui)); }))), 0, "{name}: in a card of rows");
+        assert_eq!(settle(&|ctx| { sheet::show(ctx, sheet::Spec::new("flat", 420.0), &mut (), |ui, _| put(ui), |_, _| ()); }), 0, "{name}: in a sheet");
+        assert!(settle(&|ctx| page(ctx, &|ui| { card::card(ui, |ui| { ui.label("卡"); }); put(ui); })) > 0, "{name}: on the page after a card, boxed again");
+    }
+}

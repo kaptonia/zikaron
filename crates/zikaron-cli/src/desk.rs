@@ -73,7 +73,7 @@ pub(crate) fn read_args(a: &Args) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for flag in own.into_iter().filter(|f| *f != verbs::HOME_FLAG) {
         let values: Vec<String> = match zikaron_glue::doorverbs::kind(a.verb(), flag).unwrap_or(Flag::Value) {
-            Flag::File if verbs::REPEATED.contains(&(a.verb(), flag)) => a.many(flag).iter().map(|p| whole_file(p)).collect(),
+            Flag::File if verbs::repeated(a.verb(), flag) => a.many(flag).iter().map(|p| whole_file(p)).collect(),
             Flag::File => a.one(flag).map(|p| whole_file(&p)).into_iter().collect(),
             Flag::Out => a.one(flag).map(|p| whole_place(&p)).into_iter().collect(),
             Flag::Place => a.one(flag).map(|p| if zikaron_glue::doorverbs::takes_address(a.verb(), flag, &p) { p } else { whole_place(&p) }).into_iter().collect(),
@@ -92,7 +92,7 @@ pub(crate) fn read_args(a: &Args) -> Vec<(String, String)> {
                     None => out::misuse(Reason::Args, out::Subject::flag("to"), Said::Not20),
                 }).into_iter().collect(),
                 ("clean", "yes") => crate::grantpack::yes_given(a).then(|| crate::CLEAN_YES.to_string()).into_iter().collect(),
-                (verb, _) if verbs::REPEATED.contains(&(verb, flag)) => a.many(flag),
+                (verb, _) if verbs::repeated(verb, flag) => a.many(flag),
                 _ => a.one(flag).into_iter().collect(),
             },
         };
@@ -156,6 +156,18 @@ pub fn reason_word(code: &str) -> &'static str {
 }
 
 pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
+    let next = match &r {
+        Reply::Refused { next: Some((zh, en)), .. } => Some(out::pick(zh.clone(), en.clone())),
+        _ => None,
+    };
+    let a = reply_answer(r, verb, home);
+    match next {
+        Some(line) => a.told_after(line),
+        None => a,
+    }
+}
+
+fn reply_answer(r: Reply, verb: &str, home: &str) -> Answer {
     match r {
         Reply::Wrote { entry_id, ledger, seq } => verbs::wrote(&entry_id, &ledger, seq, true),
         Reply::Noticed { entry_id, ledger, tx, notice, withdrawn } => crate::issuing::noticed_answer(&entry_id, &ledger, &tx, &notice, withdrawn),
@@ -189,6 +201,7 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::OnDesktop => on_desktop(),
         Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
         Reply::Refused { code, tail, network, own: Some(own), .. } => crate::named::of(own, &code, &tail, network, home),
+        Reply::Refused { tail, zh, en, landing: Some(landing), .. } => out::denied(crate::codes_own::landing_reason(&landing), vec![(Key::Detail, s(&tail))]).telling(out::pick(zh, en)),
         Reply::Refused { code, tail, network, zh, en, .. } => match crate::codes_own::desk_reason(&code) {
             Some((reason, token)) => {
                 let mut members = Vec::new();
@@ -234,7 +247,12 @@ fn with_work(a: Answer, work: Option<zikaron_glue::door::WorkSeen>) -> Answer {
                 }
             }
             m.push((Key::Mismatches, zikaron::json::Value::Arr(w.mismatches.iter().map(|x| s(x)).collect())));
-            a.with(m)
+            let failed = w.found == Some(false) || w.file.as_ref().is_some_and(|f| !f.found);
+            let a = a.with(m);
+            match (failed, a.value) {
+                (true, zikaron::json::Value::Obj(ms)) => out::shaped(crate::codes::Exit::Denied, Some(Reason::Records), ms).telling(Said::WorkNotMatched.text().to_string()),
+                (_, value) => out::Answer { value, ..a },
+            }
         }
         None => a,
     }

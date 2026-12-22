@@ -460,7 +460,7 @@ pub fn export_to(
         let landed = pack::export_as(out, b, form).map_err(|t| {
             Fault::of_landing(t)
         })?;
-        let facts = crate::kitsindex::RowFacts::of_kit(out)?;
+        let facts = crate::kitsindex::facts_of(out)?;
         let companion = match old {
             Some(c) => Some(write_companion(out, &c, None)?),
             None => None,
@@ -480,7 +480,7 @@ pub fn export_to(
     let pulled = chosen.pulled.clone();
     let ((landed, mut facts), one_time) = crate::addressedx::seal_out(to, out, |plain| {
         let landed = pack::export_as(plain, b, zikaron_glue::pack::Form::File).map_err(Fault::of_landing)?;
-        let facts = crate::kitsindex::RowFacts::of_kit(plain)?;
+        let facts = crate::kitsindex::facts_of(plain)?;
         crate::task::stage_at(crate::task::Kind::Kit, 4);
         Ok((landed, facts))
     })?;

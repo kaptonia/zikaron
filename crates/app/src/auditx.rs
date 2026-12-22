@@ -239,6 +239,20 @@ pub fn first_anchored(items: &[Vec<u8>], fragment: &Value) -> Option<Vec<(String
     Some(read.first.iter().map(|(id, f)| (id.clone(), f.block_timestamp)).collect())
 }
 
+pub fn anchored_at(copy: Option<&[Vec<u8>]>, under: Option<&str>, fragment: &Value, id: &str, author: &str) -> Option<u64> {
+    let held = |items: &[Vec<u8>]| items.iter().any(|b| zikaron::hexfmt::encode(&zikaron::entry::entry_id(b)).eq_ignore_ascii_case(id));
+    match copy {
+        Some(items) if held(items) => {
+            let read = match under {
+                Some(root) => first_anchored_under(root, items, fragment),
+                None => first_anchored(items, fragment),
+            };
+            read.and_then(|at| at.into_iter().find(|(i, _)| i.eq_ignore_ascii_case(id)).map(|(_, t)| t))
+        }
+        _ => first_anchor_by(fragment, id, author),
+    }
+}
+
 pub fn first_anchor_by(fragment: &Value, id: &str, author: &str) -> Option<u64> {
     let bare = |x: &str| x.trim().trim_start_matches("0x").to_ascii_lowercase();
     let Some(Value::Arr(anchors)) = fragment.member("anchors") else { return None };
@@ -247,7 +261,7 @@ pub fn first_anchor_by(fragment: &Value, id: &str, author: &str) -> Option<u64> 
         .filter(|a| a.member("hash").and_then(Value::as_str).is_some_and(|h| bare(h) == bare(id)))
         .filter(|a| a.member("sender").and_then(Value::as_str).is_some_and(|x| bare(x) == bare(author)))
         .filter_map(|a| match a.member("blockTimestamp") {
-            Some(Value::Int(t)) => Some(*t),
+            Some(Value::Int(t)) if *t <= zikaron::json::MAX_INT => Some(*t),
             _ => None,
         })
         .min()

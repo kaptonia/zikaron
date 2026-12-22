@@ -67,6 +67,8 @@
   {"role": "environment", "literal": "ZIKARON_DESK_HOME", "at": "app::home::HOME_ENV", "says": "where the home is, given by the environment"},
   {"role": "environment", "literal": "ZIKARON_DATA", "at": "zikaron_os::DATA_VAR", "says": "the folder all of this machine's data is kept in, given by the environment to the window and the command line alike; unset or empty, the system's own place"},
   {"role": "environment", "literal": "ZIKARON_TRACE", "at": "app::trace::SINK_ENV", "says": "where the trace goes, given by the environment"},
+  {"role": "environment", "literal": "ZIKARON_ASKS_OUT", "at": "app::own::ASKS_OUT", "says": "the file each node question is written to, one line each, given by the environment of the process that asks"},
+  {"role": "environment", "literal": "ZIKARON_LOOPBACK_ONLY", "at": "zikaron_net::LOOPBACK_ONLY_VAR", "says": "set, the process dials loopback only; set for every program cargo starts and by the driver"},
   {"role": "environment", "literal": "ZIKARON_REST_KEYS", "at": "app::chainx::REST_KEYS_ENV", "says": "the desktop's REST keys file, given by the environment when the window starts"},
   {"role": "name", "literal": "zikaron-door-", "at": "zikaron_os::door::NAME_HEAD", "says": "the head of the desktop door's name, for the command line through the desktop"},
   {"role": "document-form", "literal": "zikaron-door/1", "at": "zikaron_glue::door::FORM", "says": "the form of a request and a reply through the desktop's door"},

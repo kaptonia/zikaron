@@ -147,7 +147,7 @@ fn export(a: &Args) -> Answer {
             match zikaron_seal::addressed::seal_out(&key, &path, |plain| zikaron_glue::landing::land_bytes(plain, &bytes)) {
                 Ok(_) => Ok(()),
                 Err(Sealing::Lay(t)) | Err(Sealing::Land(t)) => Err(t),
-                Err(Sealing::Refused(r)) => return out::denied(Reason::Ledger, vec![(Key::Detail, s(r.tail())), (Key::Path, s(&path.display().to_string()))]),
+                Err(Sealing::Refused(r)) => return verbs::landing_refused(&crate::kitout::Trouble::Io(path.display().to_string(), r.tail().to_string())),
             }
         }
         None => zikaron_glue::landing::land_bytes(&path, &bytes),
@@ -267,6 +267,9 @@ pub fn clean(a: &Args) -> Answer {
         if let Err(t) = zikaron_seal::land::put_at(&room, zikaron_seal::exports::INDEX, &next) {
             return crate::sealed::refused(&t);
         }
+    }
+    if let Err(t) = r.forget_links(&gone) {
+        return crate::sealed::refused(&t);
     }
     let left: Vec<zikaron_seal::exports::Row> = list.into_iter().filter(|x| !gone.contains(&x.path)).collect();
     if let Err(t) = r.write_exports_list(&left) {

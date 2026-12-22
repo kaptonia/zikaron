@@ -113,26 +113,27 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         ("kit-export", vec!["--out", "/o"], Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()], companion: None }, 0, r#"{"dropped":[],"entries":2,"files":1,"kitId":"k","leftOut":["/gone/b.txt"],"ok":true,"originals":["a.txt"],"path":"/o","state":"KIT_OK"}"#),
         ("anchor", vec![], Reply::Queued { count: 3 }, 3, r#"{"count":3,"ok":false,"reason":"E_QUEUED"}"#),
         ("annotate", vec![], Reply::OnDesktop, 1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#),
-        ("annotate", vec![], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"READ_ONLY"}"#),
-        ("init", vec![], Reply::Refused { code: "ALREADY_ROOTED".into(), tail: "t".into(), network: false, zh: "已有根".into(), en: "rooted".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_ALREADY_ROOTED"}"#),
-        ("annotate", vec![], Reply::Refused { code: "ENTRY_REFUSED".into(), tail: "t".into(), network: false, zh: "条目被拒".into(), en: "entry refused".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_ENTRY"}"#),
-        ("kit-export", vec!["--out", "/o"], Reply::Refused { code: "LANDING".into(), tail: "t".into(), network: false, zh: "落盘".into(), en: "landing".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_LEDGER"}"#),
-        ("kit-verify", vec!["--kit", kit.as_str()], Reply::Refused { code: "EXTRACT_EXISTS".into(), tail: "t".into(), network: false, zh: "已有".into(), en: "exists".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_EXTRACT","token":"EXISTS"}"#),
-        ("kit-export", vec!["--out", "/o"], Reply::Refused { code: "ADDRESS_CHAIN_UNREAD".into(), tail: "t".into(), network: true, zh: "未读".into(), en: "unread".into(), own: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_ADDRESSED","token":"ADDRESS_CHAIN_UNREAD"}"#),
-        ("kit-verify", vec!["--kit", kit.as_str()], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_UNREACHABLE"}"#),
-        ("annotate", vec![], Reply::Refused { code: "HANDED_OVER".into(), tail: "t".into(), network: false, zh: "已移交".into(), en: "handed over".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_HANDED_OVER"}"#),
-        ("annotate", vec![], Reply::Refused { code: "DOOR_UNREAD".into(), tail: "t".into(), network: false, zh: "读不成".into(), en: "unread".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_DOOR_UNREAD"}"#),
-        ("annotate", vec![], Reply::Refused { code: "NOT_A_CODE".into(), tail: "t".into(), network: false, zh: "无".into(), en: "none".into(), own: None }, 4, r#"{"detail":"BROKEN","ok":false,"reason":"E_DESKTOP"}"#),
-        ("anchor", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"UNREACHABLE"}"#),
-        ("anchor", vec![], Reply::Refused { code: "QUEUE_EMPTY".into(), tail: "t".into(), network: false, zh: "队列空".into(), en: "queue empty".into(), own: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"QUEUE_EMPTY"}"#),
-        ("annotate", vec![], Reply::Refused { code: "BOOK_CODE".into(), tail: "11155111".into(), network: false, zh: "簿".into(), en: "book".into(), own: Some(Own::IssueRefused) }, 1, r#"{"detail":"11155111","ok":false,"reason":"E_ISSUE_REFUSED","token":"BOOK_CODE"}"#),
-        ("annotate", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: Some(Own::IssueRefused) }, 4, r#"{"detail":"t","ok":false,"reason":"E_ISSUE_REFUSED","token":"UNREACHABLE"}"#),
-        ("annotate", vec![], Reply::Refused { code: "NO_ENDPOINT".into(), tail: "11155111".into(), network: false, zh: "无节点".into(), en: "no node".into(), own: Some(Own::IssueRefused) }, 4, r#"{"detail":"11155111","ok":false,"reason":"E_ISSUE_REFUSED","token":"NO_ENDPOINT"}"#),
-        ("annotate", vec![], Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: "t".into(), network: false, zh: "未取".into(), en: "not fetched".into(), own: Some(Own::ReadOnly) }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"LEDGER_NOT_FETCHED"}"#),
-        ("annotate", vec![], Reply::Refused { code: "HANDED_OFF".into(), tail: "0xab".into(), network: false, zh: "已交接".into(), en: "handed off".into(), own: Some(Own::HandedOff) }, 1, r#"{"handoff":"0xab","ok":false,"reason":"E_HANDED_OFF"}"#),
-        ("annotate", vec![], Reply::Refused { code: "INSUFFICIENT_FUNDS".into(), tail: "t".into(), network: false, zh: "余额不足".into(), en: "short".into(), own: Some(Own::SendRefused) }, 1, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"INSUFFICIENT_FUNDS"}"#),
+        ("annotate", vec![], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"READ_ONLY"}"#),
+        ("init", vec![], Reply::Refused { code: "ALREADY_ROOTED".into(), tail: "t".into(), network: false, zh: "已有根".into(), en: "rooted".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_ALREADY_ROOTED"}"#),
+        ("annotate", vec![], Reply::Refused { code: "ENTRY_REFUSED".into(), tail: "t".into(), network: false, zh: "条目被拒".into(), en: "entry refused".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_ENTRY"}"#),
+        ("kit-export", vec!["--out", "/o"], Reply::Refused { code: "LANDING".into(), tail: "t".into(), network: false, zh: "落盘".into(), en: "landing".into(), own: None, landing: Some("E_OCCUPIED".into()), next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_OCCUPIED"}"#),
+        ("kit-export", vec!["--out", "/o"], Reply::Refused { code: "LANDING".into(), tail: "t".into(), network: false, zh: "落盘".into(), en: "landing".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_IO"}"#),
+        ("kit-verify", vec!["--kit", kit.as_str()], Reply::Refused { code: "EXTRACT_EXISTS".into(), tail: "t".into(), network: false, zh: "已有".into(), en: "exists".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_EXTRACT","token":"EXISTS"}"#),
+        ("kit-export", vec!["--out", "/o"], Reply::Refused { code: "ADDRESS_CHAIN_UNREAD".into(), tail: "t".into(), network: true, zh: "未读".into(), en: "unread".into(), own: None, landing: None, next: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_ADDRESSED","token":"ADDRESS_CHAIN_UNREAD"}"#),
+        ("kit-verify", vec!["--kit", kit.as_str()], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None, landing: None, next: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_UNREACHABLE"}"#),
+        ("annotate", vec![], Reply::Refused { code: "HANDED_OVER".into(), tail: "t".into(), network: false, zh: "已移交".into(), en: "handed over".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_HANDED_OVER"}"#),
+        ("annotate", vec![], Reply::Refused { code: "DOOR_UNREAD".into(), tail: "t".into(), network: false, zh: "读不成".into(), en: "unread".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_DOOR_UNREAD"}"#),
+        ("annotate", vec![], Reply::Refused { code: "NOT_A_CODE".into(), tail: "t".into(), network: false, zh: "无".into(), en: "none".into(), own: None, landing: None, next: None }, 4, r#"{"detail":"BROKEN","ok":false,"reason":"E_DESKTOP"}"#),
+        ("anchor", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None, landing: None, next: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"UNREACHABLE"}"#),
+        ("anchor", vec![], Reply::Refused { code: "QUEUE_EMPTY".into(), tail: "t".into(), network: false, zh: "队列空".into(), en: "queue empty".into(), own: None, landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"QUEUE_EMPTY"}"#),
+        ("annotate", vec![], Reply::Refused { code: "BOOK_CODE".into(), tail: "11155111".into(), network: false, zh: "簿".into(), en: "book".into(), own: Some(Own::IssueRefused), landing: None, next: None }, 1, r#"{"detail":"11155111","ok":false,"reason":"E_ISSUE_REFUSED","token":"BOOK_CODE"}"#),
+        ("annotate", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: Some(Own::IssueRefused), landing: None, next: None }, 4, r#"{"detail":"t","ok":false,"reason":"E_ISSUE_REFUSED","token":"UNREACHABLE"}"#),
+        ("annotate", vec![], Reply::Refused { code: "NO_ENDPOINT".into(), tail: "11155111".into(), network: false, zh: "无节点".into(), en: "no node".into(), own: Some(Own::IssueRefused), landing: None, next: None }, 4, r#"{"detail":"11155111","ok":false,"reason":"E_ISSUE_REFUSED","token":"NO_ENDPOINT"}"#),
+        ("annotate", vec![], Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: "t".into(), network: false, zh: "未取".into(), en: "not fetched".into(), own: Some(Own::ReadOnly), landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"LEDGER_NOT_FETCHED"}"#),
+        ("annotate", vec![], Reply::Refused { code: "HANDED_OFF".into(), tail: "0xab".into(), network: false, zh: "已交接".into(), en: "handed off".into(), own: Some(Own::HandedOff), landing: None, next: None }, 1, r#"{"handoff":"0xab","ok":false,"reason":"E_HANDED_OFF"}"#),
+        ("annotate", vec![], Reply::Refused { code: "INSUFFICIENT_FUNDS".into(), tail: "t".into(), network: false, zh: "余额不足".into(), en: "short".into(), own: Some(Own::SendRefused), landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_SEND_REFUSED","token":"INSUFFICIENT_FUNDS"}"#),
         ("annotate", vec![], Reply::Noticed { entry_id: "0xe".into(), ledger: "/l".into(), tx: "0xt".into(), notice: zikaron_send::withdraw::NOT_INCLUDED.into(), withdrawn: false }, 4, r#"{"entryId":"0xe","notice":"not-included","ok":false,"reason":"E_NOT_NOTICED","tx":"0xt"}"#),
-        ("init", vec![], Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: "t".into(), network: false, zh: "未取".into(), en: "not fetched".into(), own: Some(Own::ReadOnly) }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"LEDGER_NOT_FETCHED"}"#),
+        ("init", vec![], Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: "t".into(), network: false, zh: "未取".into(), en: "not fetched".into(), own: Some(Own::ReadOnly), landing: None, next: None }, 1, r#"{"detail":"t","ok":false,"reason":"E_READ_ONLY","token":"LEDGER_NOT_FETCHED"}"#),
         ("anchor", vec![], Reply::OnChain { names: vec!["0xh".into()], tx: "0xt".into(), block: 5 }, 1, r#"{"blockNumber":5,"names":["0xh"],"ok":false,"reason":"E_ON_CHAIN","tx":"0xt"}"#),
         ("annotate", vec![], Reply::Closed, 4, r#"{"detail":"CLOSED","ok":false,"reason":"E_DESKTOP"}"#),
         ("annotate", vec![], Reply::RuleRefused { rule: Rule::Retraction, token: Some("E_RETRACT_REPEATED".into()), entry_id: None, names: None, zh: "已删过".into(), en: "already deleted".into() }, 1, r#"{"ok":false,"reason":"E_RETRACTION","token":"E_RETRACT_REPEATED"}"#),
@@ -175,8 +176,8 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
 fn the_output_through_the_desktop_is_the_same_in_either_language() {
     let b = Bench::new("tongue");
     let replies = [
-        ("annotate", Reply::Refused { code: "READ_ONLY".into(), tail: "read-only evidence".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None }),
-        ("anchor", Reply::Refused { code: "UNREACHABLE".into(), tail: "transport failed".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None }),
+        ("annotate", Reply::Refused { code: "READ_ONLY".into(), tail: "read-only evidence".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None, landing: None, next: None }),
+        ("anchor", Reply::Refused { code: "UNREACHABLE".into(), tail: "transport failed".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None, landing: None, next: None }),
         ("anchor", Reply::Unheard { tx: "0xt".into(), detail: "no node answered".into() }),
         ("annotate", Reply::RuleRefused { rule: Rule::Annotation, token: Some("E_NAME_NOT_IN_LEDGER".into()), entry_id: Some("0xs".into()), names: None, zh: "不在账本".into(), en: "not in the ledger".into() }),
     ];
@@ -328,4 +329,50 @@ fn a_blank_subject_is_refused_as_on_every_road_before_the_desktop_is_asked() {
     let v = json(&out);
     assert_eq!((text(&v, "reason"), text(&v, "token")), ("E_ANNOTATION".into(), "E_NAME_SHAPE".into()), "{v:?}");
     assert_eq!(std::fs::read_dir(&b.home).expect("home").count(), 0, "nothing written into the home");
+}
+
+#[test]
+fn a_refusal_through_the_desktop_says_what_to_do_next_on_its_second_line() {
+    let b = Bench::new("next-line");
+    let refused = |next: Option<(String, String)>| Reply::Refused { code: "IN_FLIGHT".into(), tail: "review".into(), network: false, zh: "同类操作正在进行,本次未开始。".into(), en: "The same kind of work is already running; this one was not started.".into(), own: None, landing: None, next };
+    for (reply, lines) in [(refused(Some(("请等该操作完成后重试。".into(), "Wait for it to finish, then try again.".into()))), 2), (refused(None), 1)] {
+        let bytes = reply.to_bytes();
+        let (closer, _rx) = desktop(&b.place(), move |_| Some(bytes.clone()));
+        let (code, out, err) = b.run(&["held-review", "--home", b.home.to_str().unwrap()], ZH);
+        closer.close();
+        let out = String::from_utf8_lossy(&out).into_owned();
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("\"reason\":\"E_IN_FLIGHT\""), "{out}");
+        assert_eq!(err.lines().filter(|l| !l.trim().is_empty()).count(), lines, "{err}");
+        if lines == 2 {
+            assert!(err.lines().nth(1).is_some_and(|l| l.starts_with("请等")), "what to do next: {err}");
+        }
+    }
+}
+
+#[test]
+fn a_file_or_work_the_package_does_not_hold_is_a_record_that_does_not_stand() {
+    let b = Bench::new("work-unmatched");
+    let verified = |work: zikaron_glue::door::WorkSeen| Reply::Verified {
+        kit_id: "k".into(),
+        entries: 1,
+        records: vec![zikaron_glue::door::Record { entry_id: "0xe".into(), content: "0xc".into(), original: zikaron_glue::recordcheck::Original::Match, chain: zikaron_glue::recordcheck::OnChain::Anchored { first_at: 9 }, deleted: None }],
+        taken: None,
+        unanswered: Vec::new(),
+        work: Some(work),
+    };
+    let file = |found: bool| zikaron_glue::door::FileSeen { found, digest: "0xd".into(), entry: found.then(|| "0xe".to_string()) };
+    let absent = zikaron_glue::door::WorkSeen { found: None, file: Some(file(false)), mismatches: vec!["file absent".into()] };
+    let matched = zikaron_glue::door::WorkSeen { found: None, file: Some(file(true)), mismatches: Vec::new() };
+    let unfound = zikaron_glue::door::WorkSeen { found: Some(false), file: None, mismatches: vec!["work absent".into()] };
+    let unanchored = zikaron_glue::door::WorkSeen { found: None, file: Some(file(true)), mismatches: vec!["unanchored 0xe2".into()] };
+    for (work, exit, reason) in [(absent, 1, Some("E_RECORDS")), (unfound, 1, Some("E_RECORDS")), (matched, 0, None), (unanchored, 0, None)] {
+        let bytes = verified(work.clone()).to_bytes();
+        let (closer, _rx) = desktop(&b.place(), move |_| Some(bytes.clone()));
+        let (code, out, _) = b.run(&["kit-verify", "--home", b.home.to_str().unwrap(), "--kit", "k.zkit", "--file", "/f"], EN);
+        closer.close();
+        let v = json(&out);
+        assert_eq!((code, v.member("reason").and_then(zikaron::json::Value::as_str)), (exit, reason), "{work:?}: as the window's mismatches say; victim: a script that reads exit 0 for an original the package does not hold");
+        assert!(v.member("kitId").is_some() && v.member("mismatches").is_some(), "the members still come with it: {}", String::from_utf8_lossy(&out));
+    }
 }

@@ -303,3 +303,28 @@ fn the_add_network_form_has_no_rest_cell_and_adds_no_rest_row() {
     assert_eq!(rest(&said[2]), rest(&said[0]), "the form draws no REST cell of its own");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_add_network_card_offers_the_presets_of_the_table_and_in_test_mode_only_a_chain_of_ones_own() {
+    if super::alone_in(module_path!(), "the_add_network_card_offers_the_presets_of_the_table_and_in_test_mode_only_a_chain_of_ones_own") {
+        return;
+    }
+    let presets: Vec<&str> = app::deploy::of_kind(app::deploy::Kind::Preset).map(|d| t(d.label)).collect();
+    assert_eq!(presets, [t(Key::ChainOpMainnet), t(Key::ChainBase)], "the presets are OP Mainnet and Base, from the table");
+    let ctx = egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Network);
+    let steps = [app::window::Walk::Land(app::task::Kind::Chain), app::window::Walk::Press(t(Key::ChainAddNetwork).to_string())];
+    for test in [false, true] {
+        let (mut shell, dir) = shell_with_home(if test { "add-test" } else { "add-main" }, Some(31337), &["31337=http://127.0.0.1:9"]);
+        if test {
+            shell.commit_settings(|s| s.testing = true).expect("a test home");
+        }
+        let (_, said) = app::window::probe_walk(&ctx, shell, place.clone(), None, &steps, 1180.0, 760.0);
+        assert!(said.len() == 2 && said[0].iter().any(|x| x == t(Key::ChainAddNetwork)), "test {test}: the add row is there; victim: a tester with no way to watch a chain of their own: {:?}", said.first());
+        let shown: Vec<&str> = presets.iter().copied().filter(|p| said[1].iter().any(|x| x == p)).collect();
+        assert!(said[1].iter().any(|x| x == t(Key::BasisFrom)) && (test || said[1].iter().any(|x| x == t(Key::U3Custom))), "test {test}: a chain of one's own offered: {:?}", said[1]);
+        assert_eq!(shown, if test { Vec::new() } else { presets.clone() }, "test {test}: the presets of the main mode, and none in test mode");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

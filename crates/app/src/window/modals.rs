@@ -230,7 +230,7 @@ impl Win {
             },
             |ui, _me| {
                 sure = page::Pen::new().press(ui, t(Key::DoFetchReplace), ready).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -306,7 +306,7 @@ impl Win {
                 if key::key(ui, t(Key::PickFolder), Role::Secondary, true).clicked() {
                     kind = Some(crate::platform::Pick::Folder);
                 }
-                close = foot_left(ui, t(Key::CfBack));
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -693,7 +693,7 @@ impl Win {
                     return;
                 }
                 if bookless || unchecked.is_some() {
-                    close = key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                    close = foot_leave(ui, t(Key::WizLater), true);
                     return;
                 }
                 let mut on: Option<Stage> = None;
@@ -737,7 +737,7 @@ impl Win {
                             go = Some(Action::Rotate { step: RotateStep::Hand { to: me.ux.rot_addr.trim().to_string() } });
                         }
                         close = rot_back_key(ui, &mut backed);
-                        back = foot_left(ui, t(Key::WizPrev));
+                        back = foot_leave(ui, t(Key::WizPrev), true);
                     }
                     Stage::Ready if me.ux.rot_to_given => {
                         if page::Page::new().primary_why(ui, t(Key::WizardNext), addr.is_some() && !busy, &addr_why).1.clicked() {
@@ -830,9 +830,9 @@ impl Win {
                     _ => {}
                 }
                 if !backed && stage != Stage::Done {
-                    close |= key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                    close |= foot_leave(ui, t(Key::WizLater), true);
                 }
-                if !matches!(stage, Stage::Ready) && handed.is_none() && next.is_some() && foot_left(ui, t(Key::RotCancel)) {
+                if !matches!(stage, Stage::Ready) && handed.is_none() && next.is_some() && foot_leave(ui, t(Key::RotCancel), true) {
                     go = Some(Action::Rotate { step: RotateStep::Cancel });
                 }
             },
@@ -974,7 +974,7 @@ impl Win {
                     if !auto {
                         go = page::Page::new().primary_why(ui, t(Key::UpConfirmGo), cost.is_some(), t(Key::PeekReading)).1.clicked();
                     }
-                    close = key::key(ui, t(Key::WizLater), Role::Secondary, true).clicked();
+                    close = foot_leave(ui, t(Key::WizLater), true);
                 }
             },
         );
@@ -1202,8 +1202,8 @@ impl Win {
                 let busy_say = t(if hashing_now { Key::U3Hashing } else { Key::U3Recording });
                 let why = still_needs(&[(!ready, Key::RecordContent)]);
                 ahead = key::show(ui, key::Key::new(go, Role::Guide).enabled(ready).why(&why).phase(phase).busy_text(busy_say)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
-                let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_label(crate::platform::Pick::FileOrFolder), Role::Secondary, true).clicked()).inner;
+                close = foot_cancel(ui, true);
+                let asked = foot_key(ui, pick_label(crate::platform::Pick::FileOrFolder));
                 chose = path_answer(ui.ctx(), egui::Id::new("zikaron-path-new-record"), asked, crate::platform::Pick::FileOrFolder);
             },
         );
@@ -1271,7 +1271,7 @@ impl Win {
             |ui, _me| {
                 let phase = if recording_now { Phase::Busy { frac: None } } else { Phase::Idle };
                 commit = page::Pen::new().press_saying(ui, go, t(Key::U3Recording), true, phase).clicked();
-                back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
+                back = foot_leave(ui, t(Key::OldDataBack), true);
             },
         );
         if (back || out.esc) && !recording_now {
@@ -1415,11 +1415,11 @@ impl Win {
             |ui, me| {
                 if failed.is_none() {
                     go = page::Pen::new().press_long_saying(ui, t(Key::U3SendGo), busy, gas.is_some() && !sending, phase).clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, !sending).clicked();
+                    close = foot_cancel(ui, !sending);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| me.stage_line(ui, crate::task::Kind::Anchor));
                 } else {
                     retry = page::Page::new().primary(ui, t(Key::U3Retry)).1.clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    close = foot_cancel(ui, true);
                 }
             },
         );
@@ -1490,7 +1490,7 @@ impl Win {
             |ui, _me| {
                 let phase = if waiting { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = page::Pen::new().press_long_saying(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpKey }), t(Key::U3BumpWaiting), !waiting, phase).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1530,7 +1530,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Erase::press(ui, t(Key::V2DeleteGo), true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1587,7 +1587,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Pen::new().press(ui, go_label, true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1615,6 +1615,7 @@ impl Win {
         let record = g.as_ref().map(|x| self.work_label(&x.work)).unwrap_or_default();
         let window = grants::span_say(g.as_ref().and_then(|x| x.window));
         let grantee = g.as_ref().map(|x| x.grantee.clone()).unwrap_or_default();
+        let also = g.as_ref().and_then(|x| grants::revoke_also(self.shell.grants.as_deref().unwrap_or_default(), x, false));
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
@@ -1629,13 +1630,16 @@ impl Win {
                     copied = if grantee.is_empty() { f.info(ui, t(Key::U3ToWhom), card::Show::Empty(t(Key::WbNotRead))) } else { f.info(ui, t(Key::U3ToWhom), card::Show::Short(&grantee)) };
                 });
                 tell_copied(ui.ctx(), copied);
+                if let Some(w) = also.as_deref() {
+                    paint::text(ui, w, Type::Small, c(C::Ink2));
+                }
                 fields::stack(ui, |ui, st| {
                     st.field(ui, t(Key::RevokeCaseName), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut me.ux.u3.revoke_case, "0x\u{2026}", w, fields::Look { mono: true, ..Default::default() }));
                 });
             },
             |ui, _me| {
                 go = page::Pen::new().press(ui, t(Key::U3RevokeGo), true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1667,7 +1671,7 @@ impl Win {
                 });
             },
             |ui, _me| {
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1736,7 +1740,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Pen::new().press(ui, t(Key::U3AnnotateGo), true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if (self.typed.annotate_note.clone(), self.typed.annotate_subject.clone()) != was {
@@ -1831,7 +1835,7 @@ impl Win {
             |ui, me| {
                 let why = still_needs(&[(me.typed.vt_typed.trim().is_empty(), Key::U3CheckPaste)]);
                 go = page::Page::new().primary_why(ui, t(Key::V2AddGrantGo), !me.typed.vt_typed.trim().is_empty(), &why).1.clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
                 picked = foot_pick(ui, "add-grant", crate::platform::Pick::File);
             },
         );
@@ -1901,7 +1905,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Guide::key(ui, t(Key::U4ToDrafter), h.is_some()).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -1961,7 +1965,7 @@ fn not_sent(count: usize, f: &crate::fault::Fault) -> U3Confirm {
 fn err_call(ui: &mut egui::Ui, id_salt: &str, what: &str, next: &str, raw_title: &str, raw: &str) {
     const MARK: f32 = 16.0;
     const LINE: f32 = 19.0;
-    egui::Frame::new().fill(c(C::BadWash)).corner_radius(tk::Radius::Tag.egui()).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+    states::told(ui, c(C::BadWash), egui::Color32::TRANSPARENT, egui::Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;

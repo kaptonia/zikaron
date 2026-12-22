@@ -31,7 +31,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icons = workspace.join("packaging/icon/hicolor");
         let res = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("zikaron-desk.res");
-        let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+        let version = zikaron_pack::windows::version(&workspace).unwrap_or_else(|e| panic!("windows resources: {e}"));
         std::fs::write(&res, resources(&icons, &version)).unwrap_or_else(|e| panic!("windows resources: cannot write {}: {e}", res.display()));
         println!("cargo:rustc-link-arg-bin=app={}", res.display());
     }
@@ -117,10 +117,11 @@ fn block(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8
 }
 
 fn version_info(version: &str) -> Vec<u8> {
-    let n: Vec<u16> = version.split('.').map(|x| x.parse().unwrap_or(0)).chain(std::iter::repeat(0)).take(4).collect();
-    let (ms, ls) = ((u32::from(n[0]) << 16) | u32::from(n[1]), (u32::from(n[2]) << 16) | u32::from(n[3]));
+    let n = zikaron_pack::windows::program_numbers(version).unwrap_or_else(|e| panic!("windows resources: {e}"));
+    let halves = |n: [u16; 4]| ((u32::from(n[0]) << 16) | u32::from(n[1]), (u32::from(n[2]) << 16) | u32::from(n[3]));
+    let ((file_ms, file_ls), (product_ms, product_ls)) = (halves(n.file), halves(n.product));
     let mut fixed = Vec::new();
-    for d in [0xFEEF_04BDu32, 0x0001_0000, ms, ls, ms, ls, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0] {
+    for d in [0xFEEF_04BDu32, 0x0001_0000, file_ms, file_ls, product_ms, product_ls, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0] {
         fixed.extend_from_slice(&d.to_le_bytes());
     }
     let strings: Vec<Vec<u8>> = [

@@ -176,9 +176,7 @@ pub fn ask(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Tro
             }
             return Err(t);
         };
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+        crate::action::step_aside(pause);
         match taken.iter_mut().find(|(k, _)| *k == c) {
             Some((_, m)) => *m += 1,
             None => taken.push((c, 1)),
@@ -223,10 +221,7 @@ pub fn asked_again(method: &str, t: &Trouble) -> bool {
 pub fn ask_again_once(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Trouble> {
     match ask(ep, method, params) {
         Err(t) if asked_again(method, &t) && method != rpc::BROADCAST && ep.asks_a_node() => {
-            let pause = waited(AGAIN_AFTER);
-            if !pause.is_zero() {
-                std::thread::sleep(pause);
-            }
+            crate::action::step_aside(waited(AGAIN_AFTER));
             ask(ep, method, params)
         }
         got => got,

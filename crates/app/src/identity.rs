@@ -803,8 +803,8 @@ fn network_value(chosen: &Chosen) -> Value {
         if !c.rest.is_empty() {
             m.push(("restApis".to_string(), Value::Arr(c.rest.iter().map(|e| Value::Str(e.clone())).collect())));
         }
-        if !c.log_indexes.is_empty() {
-            m.push(("logIndexes".to_string(), Value::Arr(c.log_indexes.iter().map(|e| Value::Str(e.clone())).collect())));
+        if let Some(kept) = &c.log_indexes {
+            m.push(("logIndexes".to_string(), Value::Arr(kept.iter().map(|e| Value::Str(e.clone())).collect())));
         }
         m.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -856,8 +856,8 @@ fn network_of(v: &Value) -> Option<Chosen> {
         _ => return None,
     };
     let log_indexes = match v.member("logIndexes") {
-        Some(Value::Arr(a)) => a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<String>>>()?,
-        None => Vec::new(),
+        Some(Value::Arr(a)) => Some(a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<String>>>()?),
+        None => None,
         _ => return None,
     };
     let name = match v.member("chainName") {
@@ -1087,7 +1087,7 @@ mod tests {
     #[test]
     fn registry_round_trips_without_key_material() {
         let mut chose = row(9, Kind::Existing);
-        chose.network = Some(Chosen::Custom(Some(crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([3; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: Vec::new() })));
+        chose.network = Some(Chosen::Custom(Some(crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([3; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: None })));
         let mut row_named = row(11, Kind::Words);
         row_named.network = Some(Chosen::named(crate::deploy::DEFAULT));
         let reg = Registry { current: Some((row(7, Kind::Words).id, Role::Grantee)), rows: vec![row(7, Kind::Words), chose, row_named], left: Vec::new() };
@@ -1139,7 +1139,7 @@ mod tests {
         assert_eq!(String::from_utf8(back.to_bytes()).unwrap(), off, "carried whole");
         let id = back.rows[0].id.clone();
         let mut filled = Registry::parse(off.as_bytes()).unwrap();
-        let c = crate::deploy::Custom { name: None, chain_id: 5, registry: crate::key::Address([0x22; 20]), from_block: 3, endpoints: vec!["5=https://m.example".to_string()], revocations: None, book: None, rest: Vec::new(), log_indexes: Vec::new() };
+        let c = crate::deploy::Custom { name: None, chain_id: 5, registry: crate::key::Address([0x22; 20]), from_block: 3, endpoints: vec!["5=https://m.example".to_string()], revocations: None, book: None, rest: Vec::new(), log_indexes: None };
         assert_eq!(remember_custom(&mut filled, &id, c).ok(), Some(true));
         let written = String::from_utf8(filled.to_bytes()).unwrap();
         assert!(!written.contains("0x10") && !written.contains("n.example"), "the carried cell is gone: {written}");
@@ -1150,12 +1150,14 @@ mod tests {
 
     #[test]
     fn a_custom_networks_log_index_nodes_are_kept_beside_its_nodes_and_an_old_cell_reads_none() {
-        let c = crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: vec!["https://logs.example/x".into()] };
+        let c = crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: Some(vec!["https://logs.example/x".into()]) };
         let v = network_value(&Chosen::Custom(Some(c.clone())));
         assert_eq!(network_of(&v), Some(Chosen::Custom(Some(c.clone()))), "written and read back");
-        let old = network_value(&Chosen::Custom(Some(crate::deploy::Custom { log_indexes: Vec::new(), ..c.clone() })));
-        assert!(old.member("logIndexes").is_none(), "none written when none kept: an older build reads the same cell");
-        assert_eq!(network_of(&old).and_then(|n| n.custom().map(|x| x.log_indexes.clone())), Some(Vec::new()), "a cell without the key reads as none");
+        let old = network_value(&Chosen::Custom(Some(crate::deploy::Custom { log_indexes: None, ..c.clone() })));
+        assert!(old.member("logIndexes").is_none(), "none written where none was ever held: an older build reads the same cell");
+        assert_eq!(network_of(&old).and_then(|n| n.custom().map(|x| x.log_indexes.clone())), Some(None), "a cell without the key says nothing of them");
+        let cleared = Chosen::Custom(Some(crate::deploy::Custom { log_indexes: Some(Vec::new()), ..c.clone() }));
+        assert_eq!(network_of(&network_value(&cleared)), Some(cleared), "one cleared reads back as cleared; victim: one whose removed log index node comes back with the network");
         let odd = match v {
             Value::Obj(ms) => Value::Obj(ms.into_iter().map(|(k, x)| if k == "logIndexes" { (k, Value::Int(3)) } else { (k, x) }).collect()),
             other => other,
@@ -1175,7 +1177,7 @@ mod tests {
             let r = Registry::parse(t.as_bytes()).unwrap().rows[0].clone();
             (r.network, r.unread_network.is_some())
         };
-        let filled = crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: Vec::new() };
+        let filled = crate::deploy::Custom { name: None, chain_id: 31337, registry: Address([0x33; 20]), from_block: 7, endpoints: vec!["31337=https://n.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: None };
         let d = crate::deploy::DEFAULT;
         assert_eq!(with(Some(format!("{{\"name\":\"{d}\"}}"))), (Some(Chosen::Row(d.into())), false), "a row alone");
         assert_eq!(with(Some(format!("{{\"name\":\"{}\"}}", crate::deploy::CUSTOM))), (Some(Chosen::Custom(None)), false), "custom alone");
@@ -1188,10 +1190,10 @@ mod tests {
         reg.rows[0].network = Some(Chosen::Custom(Some(filled)));
         let id = reg.rows[0].id.clone();
         assert_eq!(set_network(&mut reg, &id, d).unwrap().network, Some(Chosen::Row(d.into())), "a row chosen: custom's values go with it");
-        assert_eq!(remember_custom(&mut reg, &id, crate::deploy::Custom { name: None, chain_id: 1, registry: Address([1; 20]), from_block: 0, endpoints: Vec::new(), revocations: None, book: None, rest: Vec::new(), log_indexes: Vec::new() }).ok(), Some(false), "a row takes no hand-filled values");
+        assert_eq!(remember_custom(&mut reg, &id, crate::deploy::Custom { name: None, chain_id: 1, registry: Address([1; 20]), from_block: 0, endpoints: Vec::new(), revocations: None, book: None, rest: Vec::new(), log_indexes: None }).ok(), Some(false), "a row takes no hand-filled values");
         let custom = crate::deploy::CUSTOM;
         assert_eq!(set_network(&mut reg, &id, custom).unwrap().network, Some(Chosen::Custom(None)), "custom chosen after a row: nothing filled in yet");
-        let again = crate::deploy::Custom { name: None, chain_id: 5, registry: Address([5; 20]), from_block: 1, endpoints: vec!["5=https://m.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: Vec::new() };
+        let again = crate::deploy::Custom { name: None, chain_id: 5, registry: Address([5; 20]), from_block: 1, endpoints: vec!["5=https://m.example".into()], revocations: None, book: None, rest: Vec::new(), log_indexes: None };
         assert_eq!(remember_custom(&mut reg, &id, again.clone()).ok(), Some(true), "custom takes what is filled in");
         assert_eq!(set_network(&mut reg, &id, custom).unwrap().network, Some(Chosen::Custom(Some(again))), "custom chosen again: what was filled in stays");
         assert_eq!(set_network(&mut reg, &id, d).unwrap().network, Some(Chosen::Row(d.into())));

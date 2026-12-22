@@ -458,7 +458,7 @@ fn a_refused_kit_export_answers_in_the_shape_the_cli_schema_names() {
     let r = run_in(&w, &["kit-export", "--ledger", "b", "--out", "p2", "--note", ""]);
     assert_eq!(r.code, 1);
     let t = String::from_utf8_lossy(&r.out).into_owned();
-    assert!(t.contains("\"reason\":\"E_LEDGER\"") && t.contains("\"path\":\"p2\""), "{t}");
+    assert!(t.contains("\"reason\":\"E_OCCUPIED\"") && t.contains("\"path\":\"p2\""), "{t}");
     let bogus = format!("0x{}", "99".repeat(32));
     let r = run_in(&w, &["kit-export", "--ledger", "b", "--out", "p3", "--entry", &bogus, "--note", ""]);
     assert_eq!(r.code, 1);
@@ -917,6 +917,7 @@ fn the_repeated_flags_are_the_ones_read_many_times() {
     read.sort();
     read.dedup();
     let mut table: Vec<String> = zikaron_cli::verbs::REPEATED.iter().map(|(_, f)| f.to_string()).collect();
+    table.push("log-index".to_string());
     table.sort();
     table.dedup();
     assert_eq!(read, table, "flags read many times against the table of repeated flags");
@@ -1222,4 +1223,41 @@ fn the_face_verbs_misuse_is_judged_before_anything_is_asked() {
         assert_eq!(r.code, 2, "{args:?} is misuse");
         assert!(r.out.is_empty(), "{args:?}: misuse writes nothing to stdout");
     }
+}
+
+fn told_in(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .env(zikaron_os::HOME_VAR, own_home())
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("LANGUAGE")
+        .env("LANG", "zh_CN.UTF-8")
+        .output()
+        .expect("起不动 zikaron");
+    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+#[test]
+fn a_file_that_cannot_land_is_named_by_the_landing_and_never_as_the_ledger() {
+    let w = scratch("landing-names");
+    assert_eq!(run_in(&w, &["init", "--ledger", "l", "--key", A_KEY, "--statement", "x"]).code, 0);
+    std::fs::write(w.0.join("taken.zkit"), b"mine").expect("a file in the way");
+    let (code, out, err) = told_in(&w, &["kit-export", "--ledger", "l", "--out", "taken.zkit", "--note", ""]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("\"reason\":\"E_OCCUPIED\"") && out.contains("\"path\":\"taken.zkit\""), "named by the landing, with its path: {out}");
+    assert!(err.contains("taken.zkit 已存在,未覆盖。") && err.contains("请换一个位置"), "what happened, then what to do: {err}");
+    assert_eq!(std::fs::read(w.0.join("taken.zkit")).expect("left"), b"mine");
+    std::fs::write(w.0.join("in.json"), b"mine").expect("a file in the way");
+    let (code, out, err) = told_in(&w, &["audit", "--ledger", "l", "--out", "in.json"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("\"reason\":\"E_OCCUPIED\""), "{out}");
+    assert!(err.contains("请换一个位置"), "{err}");
+    let id = old_grant::old_grant(&w.0.join("l"), A_KEY, &format!("0x{}", "33".repeat(20)), &format!("0x{}", "0a".repeat(32)), &format!("0x{}", "0b".repeat(32)));
+    assert_eq!(run_in(&w, &["grant-package", "--ledger", "l", "--grant", &id, "--out", "gp"]).code, 0);
+    let (code, out, err) = told_in(&w, &["grant-package", "--ledger", "l", "--grant", &id, "--out", "gp"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("\"reason\":\"E_OCCUPIED\""), "{out}");
+    assert!(err.contains("已存在,未覆盖。"), "{err}");
 }

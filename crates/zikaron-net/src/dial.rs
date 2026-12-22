@@ -1,6 +1,7 @@
 use crate::{keep, Clock, Fail, Target, SLICE};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,6 +42,35 @@ pub(crate) fn order(addrs: &[SocketAddr], last: Option<SocketAddr>) -> Vec<Socke
     out
 }
 
+pub const LOOPBACK_ONLY_VAR: &str = "ZIKARON_LOOPBACK_ONLY";
+
+static LOOPBACK_ONLY: AtomicBool = AtomicBool::new(false);
+
+fn loopback_only() -> bool {
+    if LOOPBACK_ONLY.load(Ordering::SeqCst) {
+        return true;
+    }
+    let set = std::env::var_os(LOOPBACK_ONLY_VAR).is_some_and(|v| !v.is_empty());
+    if set {
+        LOOPBACK_ONLY.store(true, Ordering::SeqCst);
+    }
+    set
+}
+
+fn held(t: &Target) -> Option<Fail> {
+    let host = t.dial_host();
+    match host.parse::<IpAddr>() {
+        Ok(ip) if ip.is_loopback() => None,
+        Ok(ip) => Some(Fail::Connect(format!("{}: not on loopback, held by {LOOPBACK_ONLY_VAR}", SocketAddr::new(ip, t.port)))),
+        Err(_) if host.eq_ignore_ascii_case("localhost") => None,
+        Err(_) => Some(Fail::Name(format!("{host}: not on loopback, held by {LOOPBACK_ONLY_VAR}"))),
+    }
+}
+
+pub fn held_to_loopback(f: &Fail) -> bool {
+    matches!(f, Fail::Name(s) | Fail::Connect(s) if s.ends_with(LOOPBACK_ONLY_VAR))
+}
+
 pub(crate) type Resolver = fn(&str, u16) -> std::io::Result<Vec<SocketAddr>>;
 
 fn system_resolver(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
@@ -52,6 +82,13 @@ fn resolve(t: &Target, clock: &Clock) -> Result<Vec<SocketAddr>, Fail> {
 }
 
 fn resolve_with(t: &Target, clock: &Clock, resolver: Resolver) -> Result<Vec<SocketAddr>, Fail> {
+    if let (true, Some(f)) = (loopback_only(), held(t)) {
+        return Err(f);
+    }
+    resolved(t, clock, resolver)
+}
+
+fn resolved(t: &Target, clock: &Clock, resolver: Resolver) -> Result<Vec<SocketAddr>, Fail> {
     let host = t.dial_host().to_string();
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, t.port)]);
@@ -214,9 +251,18 @@ mod tests {
         let t = crate::parse("http://node.example:8545/").expect("an address");
         let clock = Clock::start(Duration::from_millis(300));
         let began = Instant::now();
-        assert_eq!(resolve_with(&t, &clock, slow).err(), Some(Fail::Late(Duration::from_millis(300))));
+        assert_eq!(resolved(&t, &clock, slow).err(), Some(Fail::Late(Duration::from_millis(300))));
         let took = began.elapsed();
         assert!(took >= Duration::from_millis(300) && took < Duration::from_millis(300 + 1500), "took {took:?}");
+    }
+
+    #[test]
+    fn a_name_that_does_not_resolve_is_named_as_the_name() {
+        fn unknown(_: &str, _: u16) -> std::io::Result<Vec<SocketAddr>> {
+            Err(std::io::Error::other("no such name"))
+        }
+        let t = crate::parse("http://no-such-node.invalid/").expect("an address");
+        assert_eq!(resolved(&t, &Clock::start(Duration::from_secs(5)), unknown), Err(Fail::Name("no-such-node.invalid: no such name".into())));
     }
 
     #[test]
@@ -230,7 +276,7 @@ mod tests {
         let clock = Clock::start(Duration::from_secs(30));
         let asking = std::thread::spawn(move || {
             let began = Instant::now();
-            (resolve_with(&t, &clock, slow).err(), began.elapsed())
+            (resolved(&t, &clock, slow).err(), began.elapsed())
         });
         std::thread::sleep(Duration::from_millis(100));
         let cut_before = keep::cuts();
@@ -295,5 +341,34 @@ mod tests {
         let v4 = [a("127.0.0.1:1"), a("127.0.0.2:1"), a("[::1]:1")];
         assert_eq!(order(&v4, None), vec![a("127.0.0.1:1"), a("[::1]:1"), a("127.0.0.2:1")]);
         assert!(order(&[], None).is_empty());
+    }
+
+    static RESOLVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    #[test]
+    fn a_name_off_loopback_is_refused_before_it_is_resolved() {
+        const CHILD: &str = "LOOPBACK_ONLY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+                .args(["--exact", "dial::tests::a_name_off_loopback_is_refused_before_it_is_resolved", "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .env("ZIKARON_LOOPBACK_ONLY", "1")
+                .output()
+                .expect("child");
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        fn counting(_: &str, _: u16) -> std::io::Result<Vec<SocketAddr>> {
+            RESOLVED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec!["127.0.0.1:1".parse().expect("an address")])
+        }
+        let at = |url: &str| resolve_with(&crate::parse(url).expect("an address"), &Clock::start(Duration::from_secs(5)), counting);
+        let got = at("https://mainnet.example/");
+        assert_eq!(RESOLVED.load(std::sync::atomic::Ordering::SeqCst), 0, "victim: whoever runs the resolver a test asked for a public node's name: {got:?}");
+        assert!(matches!(&got, Err(f @ Fail::Name(s)) if s.starts_with("mainnet.example: ") && held_to_loopback(f)), "as on a machine with no network; victim: a reader told a name that never resolved did not connect: {got:?}");
+        let got = at("http://192.0.2.1:9/");
+        assert!(matches!(&got, Err(f @ Fail::Connect(s)) if s.starts_with("192.0.2.1:9: ") && held_to_loopback(f)), "an address has no name to resolve: {got:?}");
+        assert_eq!(RESOLVED.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(at("http://localhost:1/").is_ok() && RESOLVED.load(std::sync::atomic::Ordering::SeqCst) == 1, "the loopback name resolves as before");
     }
 }

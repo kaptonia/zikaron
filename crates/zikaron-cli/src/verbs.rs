@@ -68,10 +68,17 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
         if crate::verbs_own::opens_vault(verb, &all) {
             all.push(crate::verbs_own::PASSCODE_FILE);
         }
+        if crate::verbs_own::reads_through(&all) {
+            all.push(crate::verbs_own::LOG_INDEX);
+        }
         all.into_iter().filter(|f| !(homed && *f == crate::verbs_own::DATA)).collect()
     })
 }
 
+
+pub fn repeated(verb: &str, flag: &str) -> bool {
+    REPEATED.contains(&(verb, flag)) || (flag == crate::verbs_own::LOG_INDEX && accepts(verb, false).is_some_and(|all| all.contains(&flag)))
+}
 
 pub(crate) fn proxy_from(a: &Args) {
     use zikaron_anchor::rpc::{follow_the_terminal, proxy_of, set_choice, Choice};
@@ -1272,7 +1279,7 @@ pub(crate) fn audit_verb(a: &Args) -> Answer {
     };
     if let Some(p) = a.one("out") {
         if let Err(t) = zikaron_glue::landing::land_bytes(std::path::Path::new(&p), &json::canon_bytes(&input)) {
-            return out::denied(Reason::Ledger, vec![(Key::Detail, said_detail(t.code(), t.said())), (Key::Path, s(t.subject()))]);
+            return landing_refused(&kitout::Trouble::from(t));
         }
     }
     if let Some((root, items, fragment)) = &pile {
@@ -1636,7 +1643,7 @@ pub(crate) fn kit_export(a: &Args) -> Answer {
                 Ok((l, _)) => Ok(l),
                 Err(Sealing::Lay(t)) => Err(kit_out_refused(&t)),
                 Err(Sealing::Land(t)) => Err(kit_out_refused(&kitout::Trouble::from(t))),
-                Err(Sealing::Refused(r)) => Err(out::denied(Reason::Ledger, vec![(Key::Detail, said_detail("E_IO", Some(r.tail()))), (Key::Path, s(&out_dir))])),
+                Err(Sealing::Refused(r)) => Err(landing_refused(&kitout::Trouble::Io(out_dir.clone(), r.tail().to_string()))),
             }
         }
     };
@@ -1654,7 +1661,7 @@ pub(crate) fn kit_export(a: &Args) -> Answer {
                 ]),
                 None => written,
             };
-            listed_plain(written, home.as_ref(), sealed, zikaron_seal::exports::Kind::Kit, out_path)
+            indexed_plain(written, home.as_ref(), sealed, out_path, &l.kit_id, &root)
         }
         Err(answer) => answer,
     }
@@ -1669,6 +1676,18 @@ pub(crate) fn listed_plain(written: Answer, home: Option<&crate::sealed::Reading
         _ => written,
     }
 }
+
+fn indexed_plain(written: Answer, home: Option<&crate::sealed::Reading>, sealed: bool, path: &std::path::Path, kit_id: &str, root: &str) -> Answer {
+    match home {
+        Some(r) if !sealed => match r.index_kit(path, kit_id, root.to_string(), now_secs()) {
+            Ok(()) => written,
+            Err(t) => listed_plain(written, home, sealed, zikaron_seal::exports::Kind::Kit, path).told_after(format!("{}: {}", out::say(NOT_INDEXED.0, NOT_INDEXED.1), t.tail)),
+        },
+        _ => written,
+    }
+}
+
+const NOT_INDEXED: (&str, &str) = ("明文包已写,但没有登进本机的包目录表,窗口与读包目录表的程序看不到它", "The plain package was written but not added to this machine's kits index; the window and programs reading the index will not see it");
 
 const NOT_LISTED: (&str, &str) = ("明文包已写,但没有登进本机的导出清单,清理看不到它", "The plain package was written but not listed for clean-up");
 
@@ -1692,12 +1711,24 @@ pub(crate) fn kit_out_refused(t: &kitout::Trouble) -> Answer {
                     (Key::State, s(v)),
                 ],
             ),
-            (None, Some(p)) => match t.said() {
-                Some(w) => out::denied(Reason::Ledger, vec![(Key::Detail, said_detail(t.code(), Some(w))), (Key::Path, s(p))]),
-                None => out::denied(Reason::Ledger, vec![(Key::Path, s(p))]),
-            },
-            _ => out::denied(Reason::Ledger, vec![(Key::Detail, s(&t.subject()))]),
+            _ => landing_refused(t),
     }
+}
+
+pub(crate) fn landing_refused(t: &kitout::Trouble) -> Answer {
+    let reason = crate::codes_own::landing_reason(t.code());
+    let at = t.subject();
+    let mut members = vec![(Key::Path, s(&at))];
+    if let Some(w) = t.said() {
+        members.insert(0, (Key::Detail, said_detail(t.code(), Some(w))));
+    }
+    let (zh, en) = match t {
+        kitout::Trouble::Occupied(_) => (format!("{at} 已存在,未覆盖。请换一个位置,或先移走它。"), format!("{at} already exists and was not overwritten. Choose another place, or move it away first.")),
+        kitout::Trouble::BadPath(_) => (format!("{at} 不能用作包内的文件名。请改名后重试。"), format!("{at} cannot be used as a file name inside the package. Rename it and try again.")),
+        kitout::Trouble::Duplicate(_) => (format!("包内有 2 个文件同名:{at}。请把其中一份改名后重试。"), format!("2 files inside the package have the same name: {at}. Rename one of them and try again.")),
+        _ => (format!("无法写入 {at}。请换一个可写入的位置重试。"), format!("Cannot write to {at}. Choose a place you can write to and try again.")),
+    };
+    out::denied(reason, members).telling(out::pick(zh, en))
 }
 
 pub const KIT_OWN_NAME: &str = "OWN_NAME";

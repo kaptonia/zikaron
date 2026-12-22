@@ -182,7 +182,7 @@ impl Win {
             },
             |ui, _me| {
                 go = key::key(ui, t(Key::GateAsideGo), Role::Danger, true).clicked();
-                cancel = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                cancel = foot_cancel(ui, true);
             },
         );
         if cancel || out.esc {

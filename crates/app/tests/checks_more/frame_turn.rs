@@ -267,3 +267,150 @@ fn an_empty_slot_asks_for_the_table_and_says_reading() {
     assert!(!shell.sendable_reading(), "nothing waits");
     let _ = std::fs::remove_dir_all(&at);
 }
+
+fn home_bytes(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(at: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        let Ok(listing) = std::fs::read_dir(at) else { return };
+        for e in listing.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if !p.extension().is_some_and(|x| x == "lock") {
+                out.push((p.clone(), std::fs::read(&p).unwrap_or_default()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out);
+    out.sort();
+    out
+}
+
+fn window() -> app::shell::Shell {
+    let ctx = zikaron_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    shell.reread_vault();
+    shell
+}
+
+fn written_alone(root: &Path) {
+    let mut shell = author(root);
+    assert!(matches!(apply_settled(&mut shell, Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: "27618394".into() }), Applied::CliAloneSet(_)));
+    let _ = shell.drain();
+}
+
+fn a_reader(shell: &app::shell::Shell, before: &[(PathBuf, Vec<u8>)], root: &Path) {
+    assert_eq!(shell.lock.as_ref().map(|l| l.mode()), Some(app::lock::Mode::Reader), "the second window reads");
+    assert!(matches!(shell.banner(), app::shell::Banner::ReadOnly(_)), "the top of the page says it reads: {:?}", shell.banner());
+    assert_eq!(shell.may_write_entries().err().and_then(|f| f.which()), Some(app::fault::Known::ReadOnly), "a write is refused as read-only");
+    assert!(shell.door.is_none(), "a reader opens no door");
+    assert_eq!(home_bytes(root), before, "not a byte of the ledger or the queue moved");
+}
+
+#[test]
+fn writing_alone_a_second_window_on_a_home_whose_first_let_its_turn_go_reads() {
+    if super::alone_in(module_path!(), "writing_alone_a_second_window_on_a_home_whose_first_let_its_turn_go_reads") {
+        return;
+    }
+    let at = base("second");
+    let root = at.join("home");
+    let mut first = author(&root);
+    assert!(matches!(apply_settled(&mut first, Action::SetCliAlone { lasts: app::machine::Lasts::Never, pin: "27618394".into() }), Applied::CliAloneSet(_)));
+    let _ = first.drain();
+    assert!(first.lock.as_ref().is_some_and(|l| !l.held()), "the first window let its turn go");
+    let before = home_bytes(&root);
+    let mut second = window();
+    let opened = apply(&mut second, Action::OpenHome { root: root.display().to_string() });
+    assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::Reader, .. }), "{opened:?}");
+    let _ = second.drain();
+    a_reader(&second, &before, &root);
+    drop(second);
+    drop(first);
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn writing_alone_with_the_command_line_on_its_turn_the_first_window_writes_and_the_next_reads() {
+    if super::alone_in(module_path!(), "writing_alone_with_the_command_line_on_its_turn_the_first_window_writes_and_the_next_reads") {
+        return;
+    }
+    let at = base("cliturn");
+    let root = at.join("home");
+    written_alone(&root);
+    let machine = app::home::machine_dir().expect("the machine directory");
+    let cli = zikaron_seal::writer::take(&root, &machine).expect("the command line's turn");
+    assert!(matches!(cli.took, zikaron_seal::writer::Took::Writer));
+    let home = app::home::Home::open(&root).expect("the home");
+    let first = app::lock::take_as(&home, true).expect("the first window");
+    let second = app::lock::take_as(&home, true).expect("the second window");
+    assert_eq!((first.mode(), second.mode()), (app::lock::Mode::Writer, app::lock::Mode::Reader), "the first writes between the command line's turns; the second reads");
+    assert!(!first.held(), "the first holds no turn while the command line writes");
+    drop(second);
+    drop(first);
+    assert_eq!(app::lock::take_as(&home, true).expect("the window after").mode(), app::lock::Mode::Writer, "once the first left the home, the next writes");
+    drop(cli);
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+const HOLD: &str = "ZK_FRAMETURN_WINDOW_HOLD";
+
+#[test]
+fn a_window_held_by_this_process_until_told() {
+    let Ok(said) = std::env::var(HOLD) else { return };
+    let (root, machine) = said.split_once('\n').expect("a home and a machine directory");
+    app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(PathBuf::from(machine)), user_home: None });
+    let home = app::home::Home::open(root).expect("the home");
+    let mut lock = app::lock::take_as(&home, true).expect("the window");
+    assert_eq!(lock.mode(), app::lock::Mode::Writer, "the window in the other process writes");
+    lock.release();
+    println!("held");
+    use std::io::{Read, Write};
+    let _ = std::io::stdout().flush();
+    let mut rest = String::new();
+    let _ = std::io::stdin().read_to_string(&mut rest);
+    drop(lock);
+}
+
+#[test]
+fn writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn() {
+    if super::alone_in(module_path!(), "writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn") {
+        return;
+    }
+    use std::io::BufRead;
+    let at = base("process");
+    let root = at.join("home");
+    written_alone(&root);
+    let machine = app::home::machine_dir().expect("the machine directory");
+    let full = format!("{}::a_window_held_by_this_process_until_told", module_path!().split_once("::").map(|(_, m)| m).unwrap_or(module_path!()));
+    let mut other = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([full.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(HOLD, format!("{}\n{}", root.display(), machine.display()))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the other process");
+    let mut said = std::io::BufReader::new(other.stdout.take().expect("its output"));
+    let mut line = String::new();
+    while said.read_line(&mut line).expect("reads") > 0 && !line.trim_end().ends_with("held") {
+        line.clear();
+    }
+    assert!(line.trim_end().ends_with("held"), "the other process holds its window: {line}");
+    let before = home_bytes(&root);
+    let mut second = window();
+    let opened = apply(&mut second, Action::OpenHome { root: root.display().to_string() });
+    assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::Reader, .. }), "{opened:?}");
+    let _ = second.drain();
+    a_reader(&second, &before, &root);
+    drop(second);
+    let cli = zikaron_seal::writer::take(&root, &machine).expect("the command line's turn");
+    assert!(matches!(cli.took, zikaron_seal::writer::Took::Writer), "a window open and idle leaves the command line its turn");
+    drop(cli);
+    drop(other.stdin.take());
+    let _ = std::io::copy(&mut said, &mut std::io::sink());
+    assert!(other.wait().expect("the other process ends").success(), "the other process held and let go");
+    let mut next = window();
+    let opened = apply(&mut next, Action::OpenHome { root: root.display().to_string() });
+    assert!(matches!(opened, Applied::Homed { mode: app::lock::Mode::Writer, .. }), "once the other window is gone, this one writes: {opened:?}");
+    drop(next);
+    let _ = std::fs::remove_dir_all(&at);
+}

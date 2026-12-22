@@ -38,7 +38,8 @@ fn number(v: Option<&Value>) -> Option<u64> {
 }
 
 pub(super) fn venue() -> Node {
-    let start = zikaron_anchor::book::from_block(CHAIN).expect("the book's deployment block") + 64;
+    let deployed = [zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == CHAIN).map(|r| r.from_block), zikaron_anchor::revoke::row(CHAIN).map(|r| r.from_block), zikaron_anchor::book::from_block(CHAIN)];
+    let start = deployed.into_iter().flatten().max().expect("the contracts' deployment blocks") + 64;
     let st = Arc::new(Mutex::new(Chain { head: start, ..Default::default() }));
     node(move |method, body| answer(&st, method, body))
 }

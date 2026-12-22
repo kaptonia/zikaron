@@ -172,6 +172,9 @@ fn the_handshake_answers_one_of_two_versions() {
         assert_eq!(r.member("protocolVersion").and_then(Value::as_str), Some(answered));
         assert_eq!(zikaron::json::canon_bytes(r.member("capabilities").unwrap()), br#"{"tools":{"listChanged":false}}"#.to_vec());
         assert_eq!(r.member("serverInfo").and_then(|x| x.member("name")).and_then(Value::as_str), Some("zikaron"));
+        let small = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-os/small-version")).expect("the small number's one place");
+        let want = if small.trim() == "0" { env!("CARGO_PKG_VERSION").to_string() } else { format!("{}.{}", env!("CARGO_PKG_VERSION"), small.trim()) };
+        assert_eq!(r.member("serverInfo").and_then(|x| x.member("version")).and_then(Value::as_str), Some(want.as_str()), "the program's version, its small number and all");
         s.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
         let pong = s.ask(r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#);
         assert_eq!(pong.member("id").and_then(Value::as_str), Some("p"), "the next line answers the ping: {pong:?}");

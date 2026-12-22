@@ -10,6 +10,7 @@ pub mod fingerprint;
 pub mod gate;
 pub mod issue;
 pub mod keep;
+pub mod kitsindex;
 pub mod node;
 pub mod notices;
 pub mod one;

@@ -138,6 +138,181 @@ pub const BROADCAST: &str = "eth_sendRawTransaction";
 
 pub const GET_LOGS: &str = "eth_getLogs";
 
+pub enum Ended<'a> {
+    Answered { logs: Option<usize>, bytes: usize },
+    Rejected(&'a str),
+    Deadline,
+    Closed,
+    Status(u16),
+    Broke(&'static str),
+    Unserved,
+    Contradiction,
+}
+
+pub fn ended_of_fail(f: &zikaron_net::Fail) -> Ended<'static> {
+    match f {
+        zikaron_net::Fail::Late(_) => Ended::Deadline,
+        zikaron_net::Fail::Closed => Ended::Closed,
+        zikaron_net::Fail::Name(_) => Ended::Broke("name"),
+        zikaron_net::Fail::Connect(_) => Ended::Broke("connect"),
+        zikaron_net::Fail::Handshake(_) => Ended::Broke("handshake"),
+        zikaron_net::Fail::Certificate(_) => Ended::Broke("certificate"),
+        zikaron_net::Fail::Stream(_) => Ended::Broke("stream"),
+        zikaron_net::Fail::Overlong(_) => Ended::Broke("oversize"),
+        zikaron_net::Fail::Proxy(_) => Ended::Broke("proxy"),
+        zikaron_net::Fail::ProxyCredentials { .. } => Ended::Broke("proxy-credentials"),
+    }
+}
+
+pub fn ended_of(t: &Trouble) -> Ended<'_> {
+    match t {
+        Trouble::Node(words) => Ended::Rejected(words),
+        Trouble::NotServed(_) => Ended::Unserved,
+        Trouble::Contradiction(_) => Ended::Contradiction,
+        Trouble::Transport(b) => match b {
+            Broke::Late { .. } => Ended::Deadline,
+            Broke::Closed { .. } => Ended::Closed,
+            Broke::Status { code, .. } => Ended::Status(*code),
+            Broke::Unserved { .. } => Ended::Unserved,
+            Broke::Overlong { .. } => Ended::Broke("oversize"),
+            Broke::NotJson => Ended::Broke("not-json"),
+            Broke::Shapeless { .. } => Ended::Broke("not-an-answer"),
+            Broke::Proxy { .. } => Ended::Broke("proxy"),
+            Broke::ProxyCredentials { .. } => Ended::Broke("proxy-credentials"),
+            _ => Ended::Broke("other"),
+        },
+    }
+}
+
+pub const WORDS_MAX: usize = 240;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    Node,
+    Index,
+    Rest,
+}
+
+impl Lane {
+    pub fn word(self) -> &'static str {
+        match self {
+            Lane::Node => "node",
+            Lane::Index => "index",
+            Lane::Rest => "rest",
+        }
+    }
+}
+
+thread_local! {
+    static ON_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn on_index<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ON_INDEX.with(|c| c.set(self.0));
+        }
+    }
+    let _back = Back(ON_INDEX.with(|c| c.replace(true)));
+    f()
+}
+
+fn lane_of(place: &str) -> Lane {
+    if ON_INDEX.with(std::cell::Cell::get) {
+        Lane::Index
+    } else if place.starts_with(crate::rest::PLACE_SCHEME) {
+        Lane::Rest
+    } else {
+        Lane::Node
+    }
+}
+
+pub struct Asked<'a> {
+    pub place: &'a str,
+    pub lane: Lane,
+    pub method: &'a str,
+    pub methods: &'a [&'a str],
+    pub from: &'a Value,
+    pub to: &'a Value,
+    pub at: std::time::SystemTime,
+    pub took: std::time::Duration,
+    pub ended: Ended<'a>,
+}
+
+type Watch = Box<dyn Fn(&Asked<'_>) + Send + Sync>;
+
+static WATCH: std::sync::OnceLock<Watch> = std::sync::OnceLock::new();
+
+pub fn watch_asks(f: impl Fn(&Asked<'_>) + Send + Sync + 'static) -> bool {
+    WATCH.set(Box::new(f)).is_ok()
+}
+
+pub fn watching() -> bool {
+    WATCH.get().is_some()
+}
+
+pub struct Asking {
+    at: std::time::SystemTime,
+    began: std::time::Instant,
+}
+
+pub fn asking() -> Option<Asking> {
+    watching().then(|| Asking { at: std::time::SystemTime::now(), began: std::time::Instant::now() })
+}
+
+fn words_of(raw: &str, node: &str) -> String {
+    let mut text = raw.to_string();
+    for at in [node.to_string(), zikaron_net::sayable(node)] {
+        if !at.is_empty() {
+            text = text.replace(&at, "");
+        }
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = if c.is_control() { '.' } else { c };
+        if out.len() + c.len_utf8() > WORDS_MAX {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn block_value(text: &str) -> Value {
+    let t = text.trim();
+    let read = match t.strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16).ok(),
+        None => t.parse().ok(),
+    };
+    read.map_or_else(|| Value::Str(t.to_string()), Value::Int)
+}
+
+pub fn blocks_of(method: &str, params: &Value) -> (Value, Value) {
+    let filter = match params {
+        Value::Arr(ps) if method == GET_LOGS => ps.first(),
+        _ => None,
+    };
+    let at = |k: &str| match filter.and_then(|f| f.member(k)) {
+        Some(Value::Str(h)) => block_value(h),
+        _ => Value::Null,
+    };
+    (at("fromBlock"), at("toBlock"))
+}
+
+pub fn asked(a: Asking, node: &str, place: &str, method: &str, methods: &[&str], (from, to): (Value, Value), ended: Ended<'_>) {
+    let Some(watch) = WATCH.get() else { return };
+    let words;
+    let ended = match ended {
+        Ended::Rejected(raw) => {
+            words = words_of(raw, node);
+            Ended::Rejected(&words)
+        }
+        other => other,
+    };
+    watch(&Asked { place, lane: lane_of(place), method, methods, from: &from, to: &to, at: a.at, took: a.began.elapsed(), ended });
+}
+
 fn node_word(v: &W, id: u64) -> Option<Result<W, Trouble>> {
     if !matches!(v.body, Body::Obj(_)) {
         return None;
@@ -166,6 +341,7 @@ pub fn read_answer(url: &str, id: u64, got: &zikaron_net::Answer) -> Result<W, T
 
 pub fn ask_node(
     url: &str,
+    place: Option<&str>,
     target: &zikaron_net::Target,
     limits: &Limits,
     id: u64,
@@ -180,8 +356,25 @@ pub fn ask_node(
         ("params".into(), params.clone()),
     ]));
     let how = if method == BROADCAST { zikaron_net::Ask::Once } else { zikaron_net::Ask::Read };
-    let got = zikaron_net::post_json(target, &body, limits, how).map_err(said)?;
-    read_answer(url, id, &got)
+    let asking = asking();
+    let got = match zikaron_net::post_json(target, &body, limits, how) {
+        Ok(g) => g,
+        Err(f) => {
+            if let Some(a) = asking {
+                asked(a, url, &place.map_or_else(|| zikaron_net::place_key(url), str::to_string), method, &[], blocks_of(method, params), ended_of_fail(&f));
+            }
+            return Err(said(f));
+        }
+    };
+    let read = read_answer(url, id, &got);
+    if let Some(a) = asking {
+        let ended = match &read {
+            Ok(w) => Ended::Answered { logs: w.as_arr().map(<[W]>::len), bytes: got.body.len() },
+            Err(t) => ended_of(t),
+        };
+        asked(a, url, &place.map_or_else(|| zikaron_net::place_key(url), str::to_string), method, &[], blocks_of(method, params), ended);
+    }
+    read
 }
 
 pub type Batched = Vec<Option<Result<W, Trouble>>>;
@@ -208,7 +401,32 @@ pub fn ask_batch(
             ])
         })
         .collect();
-    let got = zikaron_net::post_json(target, &canon_bytes(&Value::Arr(body)), limits, zikaron_net::Ask::Read).map_err(said)?;
+    let asking = asking();
+    let note = |a: Asking, ended: Ended<'_>| {
+        let methods: Vec<&str> = asks.iter().map(|(m, _)| *m).collect();
+        asked(a, url, &zikaron_net::place_key(url), "batch", &methods, (Value::Null, Value::Null), ended);
+    };
+    let got = match zikaron_net::post_json(target, &canon_bytes(&Value::Arr(body)), limits, zikaron_net::Ask::Read) {
+        Ok(g) => g,
+        Err(f) => {
+            if let Some(a) = asking {
+                note(a, ended_of_fail(&f));
+            }
+            return Err(said(f));
+        }
+    };
+    let read = batch_read(url, first_id, asks.len(), &got);
+    if let Some(a) = asking {
+        let ended = match &read {
+            Ok(_) => Ended::Answered { logs: None, bytes: got.body.len() },
+            Err(t) => ended_of(t),
+        };
+        note(a, ended);
+    }
+    read
+}
+
+fn batch_read(url: &str, first_id: u64, n: usize, got: &zikaron_net::Answer) -> Result<Batched, Trouble> {
     let parsed = wire::parse(&got.body);
     if let Some(e) = parsed.as_ref().filter(|v| matches!(v.body, Body::Obj(_))).and_then(|v| v.member("error")).filter(|e| !e.is_null()) {
         return Err(Trouble::Node(wire::write(e)));
@@ -221,7 +439,7 @@ pub fn ask_batch(
         Some(_) => return Err(shapeless(url)),
         None => return Err(Trouble::Transport(Broke::NotJson)),
     };
-    Ok((0..asks.len()).map(|i| rows.iter().find_map(|r| node_word(r, first_id + i as u64).filter(|_| r.member("id").and_then(|x| x.as_u64()) == Some(first_id + i as u64)))).collect())
+    Ok((0..n).map(|i| rows.iter().find_map(|r| node_word(r, first_id + i as u64).filter(|_| r.member("id").and_then(|x| x.as_u64()) == Some(first_id + i as u64)))).collect())
 }
 
 pub fn within(limits: Limits, within: std::time::Duration) -> Limits {
@@ -415,7 +633,7 @@ impl Http {
         let id = self.next_id;
         self.next_id += 1;
         let url = self.url.clone();
-        ask_node(&self.url, &self.target, &limits, id, method, params, &|f| transport_said(&url, &f))
+        ask_node(&self.url, None, &self.target, &limits, id, method, params, &|f| transport_said(&url, &f))
     }
 }
 

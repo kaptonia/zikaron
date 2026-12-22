@@ -356,3 +356,119 @@ fn a_form_cards_last_fold_stands_off_its_keys_as_its_fields_stand_off_each_other
     }
     assert_eq!(seen, 4);
 }
+
+const LEAVES: [app::lang::Key; 8] = [app::lang::Key::CfBack, app::lang::Key::ToastClose, app::lang::Key::OldDataBack, app::lang::Key::WizPrev, app::lang::Key::IdDoClose, app::lang::Key::WizLater, app::lang::Key::RotCancel, app::lang::Key::WizExitGo];
+
+#[test]
+fn the_keys_that_leave_a_sheet_stand_at_its_left_foot_and_the_others_at_its_right() {
+    if super::alone_in(module_path!(), "the_keys_that_leave_a_sheet_stand_at_its_left_foot_and_the_others_at_its_right") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "leave");
+    let side = zikaron_ui::tokens::SHEET_SIDE;
+    let mut wrong: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut said: Vec<String> = Vec::new();
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        let leaves = LEAVES.map(|k| app::lang::t(k).to_string());
+        for sc in app::window::scenes(app::roles::Role::Author).into_iter().filter(|sc| matches!(sc, app::window::Scene::Sheet(..))) {
+            let (back, g) = app::window::probe_geometry(&ctx, s, sc, W, H);
+            s = back;
+            let Some(sheet) = g.sheets.last() else { continue };
+            let card = sheet.card;
+            let foot = egui::Rect::from_min_max(egui::pos2(card.left(), card.bottom() - 22.0 - zikaron_ui::tokens::KEY_H), card.max);
+            let keys: Vec<egui::Rect> = g.widgets.iter().filter(|w| foot.contains(w.rect.center()) && w.rect.height() <= zikaron_ui::tokens::KEY_H + 1.0 && w.click && w.order == "Foreground").map(|w| w.rect).collect();
+            let words: Vec<(&String, egui::Rect)> = g.texts.iter().filter(|(t, r)| leaves.contains(t) && foot.contains(r.center())).map(|(t, r)| (t, *r)).collect();
+            let (left, right): (Vec<egui::Rect>, Vec<egui::Rect>) = keys.into_iter().partition(|k| words.iter().any(|(_, w)| k.contains(w.center())));
+            let (Some(from), Some(to)) = (left.iter().map(|k| k.left()).reduce(f32::min), left.iter().map(|k| k.right()).reduce(f32::max)) else { continue };
+            if !seen.contains(&sheet.id) {
+                seen.push(sheet.id.clone());
+            }
+            said.extend(words.iter().map(|(t, _)| t.to_string()));
+            if (from - card.left() - side).abs() > 1.0 {
+                wrong.push(format!("{lang:?} {}: the leaving keys begin at {from} in a sheet from {}", sheet.id, card.left()));
+            }
+            if right.iter().any(|k| k.left() < to + zikaron_ui::sheet::LEAVE_APART - 0.5) {
+                wrong.push(format!("{lang:?} {}: another key beside or left of them: {right:?} against {left:?}", sheet.id));
+            }
+            let all: Vec<egui::Rect> = left.iter().chain(&right).copied().collect();
+            for (i, a) in all.iter().enumerate() {
+                if all[i + 1..].iter().any(|b| a.shrink(0.5).intersects(b.shrink(0.5))) {
+                    wrong.push(format!("{lang:?} {}: two keys on one another: {all:?}", sheet.id));
+                }
+            }
+            let last = g.texts.iter().filter(|(_, r)| foot.contains(r.center()) && r.left() > to).map(|(_, r)| r.right()).reduce(f32::max);
+            if let (false, Some(last)) = (right.is_empty(), last) {
+                if card.right() - side - last > zikaron_ui::tokens::KEY_PAD_X + 24.0 {
+                    wrong.push(format!("{lang:?} {}: the last key's words end at {last} in a sheet to {}", sheet.id, card.right()));
+                }
+            }
+        }
+        for (k, t) in LEAVES.iter().zip(&leaves) {
+            assert!(said.contains(t), "{lang:?}: a sheet with {k:?} read");
+        }
+    }
+    app::lang::set(app::lang::Lang::Zh);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(seen.len() >= 35, "sheets with a leaving key read: {seen:?}");
+}
+
+#[test]
+fn the_keys_that_leave_a_sheet_are_laid_in_one_place() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    let names = ["Key::CfBack", "Key::ToastClose", "Key::OldDataBack", "Key::WizPrev", "Key::IdDoClose", "Key::WizLater)", "Key::RotCancel)", "Key::WizExitGo"];
+    let mut own = Vec::new();
+    for e in std::fs::read_dir(&dir).expect("the window's files").flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name == "probes.rs" || name == "drive.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        for l in text.lines().filter(|l| names.iter().any(|n| l.contains(n)) && !l.contains("foot_leave(")) {
+            own.push(format!("{name}: {}", l.trim()));
+        }
+    }
+    own.sort();
+    let pages = ["about.rs: Act::Close =>", "gate.rs: if !locked_out", "grants.rs: cancel = ", "kit.rs: cancel = ", "mod.rs: self.toasts.set_labels(", "update.rs: key: Some(", "watch.rs: let back = states::banner(", "wizard.rs: } else if back.is_some()"];
+    assert_eq!(own.len(), pages.len(), "a sheet's leaving keys go through foot_leave; what is not on a sheet is these: {own:#?}");
+    for (l, p) in own.iter().zip(pages) {
+        assert!(l.starts_with(p), "{l} against {p}");
+    }
+}
+
+#[test]
+fn no_window_file_draws_a_notices_ground_of_its_own() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window");
+    for e in std::fs::read_dir(&dir).expect("the window's files").flatten() {
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        assert!(!text.contains("Frame::new().fill("), "{}: a notice takes its ground from states::told, which draws none inside a card or a sheet", e.path().display());
+    }
+}
+
+#[test]
+fn the_ledger_to_fetch_is_chosen_on_a_row_with_its_key_at_the_end_and_no_box_in_the_card() {
+    if super::alone_in(module_path!(), "the_ledger_to_fetch_is_chosen_on_a_row_with_its_key_at_the_end_and_no_box_in_the_card") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "fetch");
+    let place = app::nav::Place::Settings(app::nav::Section::Data);
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        let (none, pick) = (app::lang::t(app::lang::Key::PickNone).to_string(), app::lang::t(app::lang::Key::PickFile).to_string());
+        for width in [W, 760.0] {
+            s.unfetched = Some(app::restorex::State::Unfetched);
+            let (back, g) = app::window::probe_geometry(&ctx, s, app::window::Scene::Page(place), width, H);
+            s = back;
+            let at = |w: &str| g.texts.iter().find(|(t, _)| t == w).map(|(_, r)| *r).unwrap_or_else(|| panic!("{lang:?} {width}: {w} drawn: {:?}", g.texts.iter().map(|(t, _)| t).collect::<Vec<_>>()));
+            let (n, k) = (at(&none), at(&pick));
+            assert!((n.center().y - k.center().y).abs() <= 2.0, "{lang:?} {width}: one row: {n:?} {k:?}");
+            assert!(n.right() + 40.0 < k.left(), "{lang:?} {width}: the name at the left, the key at the end: {n:?} {k:?}");
+            let typed = g.widgets.iter().filter(|w| w.click && w.drag && w.rect.y_range().contains(n.center().y) && w.rect.x_range().contains(n.center().x) && (zikaron_ui::tokens::INPUT_H - 1.0..60.0).contains(&w.rect.height())).count();
+            assert_eq!(typed, 0, "{lang:?} {width}: no cell to type in on the row");
+        }
+    }
+    app::lang::set(app::lang::Lang::Zh);
+}

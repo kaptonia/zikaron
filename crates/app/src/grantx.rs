@@ -113,7 +113,8 @@ pub struct Row {
     pub revoked: bool,
     pub unnoticed: bool,
     pub member: bool,
-    pub superseded: bool,
+    pub supersedes: Option<String>,
+    pub superseded_by: Option<String>,
     pub undecided: Option<Undecided>,
 }
 
@@ -161,9 +162,21 @@ impl Row {
 }
 
 impl Row {
+    pub fn superseded(&self) -> bool {
+        self.superseded_by.is_some()
+    }
+
     pub fn migratable(&self, now: Option<u64>) -> bool {
         let ended = matches!((self.window, now), (Some((_, to)), Some(n)) if n > to);
-        !self.member && !self.superseded && !self.revoked && !self.unnoticed && !ended
+        !self.member && !self.superseded() && !self.revoked && !self.unnoticed && !ended
+    }
+}
+
+pub fn linked(links: &[crate::sendx::Link], id: &str) -> (Option<String>, Option<String>) {
+    match crate::sendx::link_of(links, id) {
+        Some(l) if l.grant.eq_ignore_ascii_case(id.trim()) => (l.old.clone(), None),
+        Some(l) => (None, Some(l.grant.clone())),
+        None => (None, None),
     }
 }
 
@@ -249,13 +262,14 @@ pub fn table(home: &Home) -> Result<Vec<Row>, Fault> {
             entries.push(e);
         }
     }
-    let superseded: Vec<String> = entries.iter().filter(|e| e.kind == EntryType::Grant && e.body.member(zikaron_kit::v2::tokens::Key::Revocation.as_str()).is_some()).filter_map(|e| text(&e.body, "supersedes").map(str::to_ascii_lowercase)).collect();
+    let links = crate::sendx::links(&survey.items);
     let mut rows: Vec<Row> = entries
         .iter()
         .filter(|e| e.kind == EntryType::Grant)
         .map(|e| {
             let id = zikaron::hexfmt::encode(&e.id);
             let from = crate::termsx::exclusive_of(&records, &id);
+            let (supersedes, superseded_by) = linked(&links, &id);
             Row {
                 grantee: text(&e.body, "grantee").unwrap_or("").to_string(),
                 work: text(&e.body, "work").unwrap_or("").to_string(),
@@ -268,7 +282,8 @@ pub fn table(home: &Home) -> Result<Vec<Row>, Fault> {
                 revoked: revoked.iter().any(|r| *r == id),
                 unnoticed: !revoked.iter().any(|r| *r == id) && !crate::sendx::unsettled(&survey.items, std::slice::from_ref(&id)).is_empty(),
                 member: e.body.member(zikaron_kit::v2::tokens::Key::Revocation.as_str()).is_some(),
-                superseded: superseded.contains(&id),
+                supersedes,
+                superseded_by,
                 undecided: None,
                 law: e.law,
                 seq: e.seq,

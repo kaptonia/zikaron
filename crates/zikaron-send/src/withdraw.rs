@@ -188,18 +188,41 @@ pub struct Pair {
     pub old: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub grant: String,
+    pub old: Option<String>,
+    pub member: crate::issue::Member,
+    at: usize,
+}
+
+pub fn links(pile: &[Vec<u8>]) -> Vec<Link> {
+    pile.iter()
+        .enumerate()
+        .filter_map(|(at, b)| {
+            let e = zikaron_glue::book::check(b).ok()?;
+            if e.kind != zikaron_glue::book::Kind::Grant {
+                return None;
+            }
+            e.body.member("revocation")?;
+            let member = crate::issue::member_of(b)?;
+            let old = e.body.member("supersedes").and_then(Value::as_str).map(str::to_ascii_lowercase);
+            Some(Link { grant: zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b)), old, member, at })
+        })
+        .collect()
+}
+
+pub fn link_of<'a>(links: &'a [Link], grant: &str) -> Option<&'a Link> {
+    let want = grant.trim().to_ascii_lowercase();
+    links.iter().find(|l| l.grant == want).or_else(|| links.iter().find(|l| l.old.as_deref() == Some(want.as_str())))
+}
+
 pub fn pair(pile: &[Vec<u8>], grant: &str) -> Option<Pair> {
     let want = grant.trim().to_ascii_lowercase();
-    let id = |b: &[u8]| zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b));
-    let sup = |b: &[u8]| zikaron_glue::book::check(b).ok().and_then(|e| e.body.member("supersedes").and_then(Value::as_str).map(str::to_ascii_lowercase));
-    let g = pile.iter().find(|b| id(b) == want)?;
-    if let Some(member) = crate::issue::member_of(g) {
-        return Some(Pair { member, grant: g.clone(), old: sup(g) });
-    }
-    pile.iter().find_map(|b| {
-        let member = crate::issue::member_of(b)?;
-        (sup(b).as_deref() == Some(want.as_str())).then(|| Pair { member, grant: b.clone(), old: Some(want.clone()) })
-    })
+    pile.iter().find(|b| zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b)) == want)?;
+    let all = links(pile);
+    let l = link_of(&all, &want)?;
+    Some(Pair { member: l.member, grant: pile[l.at].clone(), old: if l.grant == want { l.old.clone() } else { Some(want) } })
 }
 
 pub fn written(pile: &[Vec<u8>], grant: &str) -> Option<String> {

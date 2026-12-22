@@ -1564,7 +1564,8 @@ fn the_double_sale_gate_needs_all_three() {
         revoked: false,
         unnoticed: false,
         member: false,
-        superseded: false,
+        supersedes: None,
+        superseded_by: None,
         undecided: None,
     };
     let work = format!("0x{}", "33".repeat(32));
@@ -1623,7 +1624,8 @@ fn a_withdrawal_names_a_grant_this_ledger_published() {
         revoked: true,
         unnoticed: false,
         member: false,
-        superseded: false,
+        supersedes: None,
+        superseded_by: None,
         undecided: None,
     };
     assert_eq!(row.badge(Some(15)), app::grantx::Badge::Revoked, "撤了压过在窗");
@@ -3098,6 +3100,16 @@ fn the_post_landing_test_hook_is_set_only_by_test_code() {
 }
 
 #[test]
+fn the_read_of_the_places_that_fixes_none_is_left_to_the_bench() {
+    for (path, text) in shipped_crate_files() {
+        let code = code_only(&text);
+        let name = path.display().to_string();
+        let calls = if path.ends_with("app/src/places.rs") { code.matches("peek(").count() - code.matches("fn peek(").count() } else { code.matches("places::peek(").count() };
+        assert_eq!(calls, 0, "{name} reads the places without fixing them; victim: a reader of the product that finds no place where the product would take its own");
+    }
+}
+
+#[test]
 fn what_the_node_said_is_dispatched_in_one_place() {
     let batch = code_only(&read_crate_file("zikaron-send", "batch.rs").expect("读不出发送器 batch.rs"));
     assert!(!batch.contains("SendFailed"), "发锚那一路不许再把节点的话压成 SEND_FAILED");
@@ -3310,6 +3322,19 @@ fn the_queue_file_keeps_each_step_and_refuses_old_files() {
 
 #[test]
 fn each_landing_failure_says_its_own_sentence() {
+    use zikaron_glue::pack::Trouble as T;
+    let troubles = [T::Io("p".into(), "w".into()), T::Occupied("p".into()), T::BadPath("p".into()), T::Duplicate("p".into()), T::Refused("E_KIT_X".into(), None)];
+    for t in &troubles {
+        let f = app::fault::Fault::of_landing(t.clone());
+        assert!(f.said().starts_with("LANDING"), "{t:?}: the desktop's own code stays LANDING");
+        let (landing, next) = match app::door::refused(&f) {
+            zikaron_glue::door::Reply::Refused { landing, next, .. } => (landing, next),
+            other => panic!("{t:?}: {other:?}"),
+        };
+        let named = landing.as_deref().map(|l| zikaron_cli::codes_own::landing_reason(l).as_str());
+        assert_eq!(named, Some(t.code()), "{t:?}: named on the door by the landing's own code");
+        assert!(next.is_some_and(|(zh, en)| zh.starts_with('请') && !en.is_empty()), "{t:?}: the second sentence goes with it");
+    }
     let codes = ["E_IO", "E_OCCUPIED", "E_BAD_PATH", "E_DUPLICATE_PATH", "E_KIT"];
     let mut humans: Vec<String> = Vec::new();
     let mut nexts: Vec<String> = Vec::new();
@@ -4422,7 +4447,12 @@ fn the_file_dialog_does_not_hold_the_frame_and_answers_the_place_that_asked() {
     let mut asks = 0;
     for (name, text) in shipped() {
         let code = code_only(&text);
-        assert!(!code.contains("runModal"), "{name}: a modal dialog holds the frame");
+        let modal = if name == "platform.rs" { 1 } else { 0 };
+        assert_eq!(code.matches("runModal").count(), modal, "{name}: a modal dialog holds the frame");
+        if modal == 1 {
+            let alert = &code[code.find("unsafe fn alert(").expect("the no-window alert")..];
+            assert!(alert.contains("runModal") && code.matches("alert(crate::app_name::APP_NAME").count() == 1, "the one modal is the alert said when no window opens");
+        }
         let allowed = if name == "window.rs" { 1 } else { 0 };
         if name != "platform.rs" {
             assert_eq!(code.matches("platform::ask_path").count(), allowed, "{name} opens the dialog itself");
@@ -4706,6 +4736,10 @@ mod r34n10;
 mod update_turn;
 #[path = "checks_more/lang_turn.rs"]
 mod lang_turn;
+#[path = "checks_more/grant_links.rs"]
+mod grant_links;
+#[path = "checks_more/log_floor.rs"]
+mod log_floor;
 
 #[test]
 fn a_broken_way_is_said_in_the_desktops_words_with_machine_evidence() {

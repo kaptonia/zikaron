@@ -2,6 +2,78 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.4.1
+
+An interim release on top of 0.2.4: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page, and a full release's update check does not offer it unless "Receive interim releases" is on under "Settings › About". That switch starts with this version, so from 0.2.4 download it from the release page.
+
+This version comes with three chains, Ethereum Mainnet, OP Mainnet and Base; reads the logs of the chains it knows from a log index node by default; shows in the grant list which grant replaces which; and on the command line names refusals more exactly, with a line saying what to do.
+
+### Known issue
+
+- After restoring from an older whole-machine backup, **press "Sync" at the bottom of the sidebar first**, and write new entries only once the ledger has been checked against the chain. An entry written before that may fork from one already on chain and is stopped when it is sent. The next interim release fixes this.
+
+### Upgrading from 0.2.4
+
+- **Install over it; existing data is used as it is**, with no step by hand. The formats of ledgers and record kits have not changed.
+- **A data folder you already have gets the preset log index nodes the first time this version opens it**: every chain the app has a log index node for (Ethereum Mainnet, OP Mainnet, Base, Sepolia, OP Sepolia, Base Sepolia) with at least one public node gets one, including a chain read only through public nodes of your own, and one that read "Not in use" is used from then on. The logs of these chains are asked of it first. To do without it, remove it under "Settings › Network"; it is not added back. Chains whose nodes are all on this machine or a private network, and chains with a registry of your own, get none.
+- A test-mode data folder, when it opens, gets Base Sepolia as a watched chain once its contracts pass the check. A mainnet data folder does not get Base by itself; add it with "Add network" under "Settings › Network".
+- 0.2.4 still reads data this version has written, with the ledger, the keys and the settings all there; do not have both versions open on one data folder at once. Back on 0.2.4, a chain whose nodes are all your own no longer uses its log index node and reads "Not in use" again.
+- Four answers that scripts read have changed:
+  - A file or package that cannot be written is refused by its cause instead of `E_LEDGER`: `E_IO` (it could not be written), `E_OCCUPIED` (something is already there; nothing overwritten), `E_BAD_PATH` (a file name that cannot be used inside the package), `E_DUPLICATE_PATH` (two files inside the package with one name). The exit code is still 1.
+  - An item that is not in the list is refused as `E_NOT_IN_LIST` (exit 1), before `E_SETTINGS_SHAPE` or `E_SUBJECT_MISSING`: `log-index-remove`, `rest-remove`, `kit-drop` and `kit-export --leave-out`.
+  - `kit-verify` given a `--work` or `--file` with no matching record in the package now answers `E_RECORDS`, exit 1; before, the exit code was 0 or 3 and only `workFound` or `fileFound` said so.
+  - `anchor --ledger`, when the ledger holds entries the queue does not know and the chain's records do not read, answers `E_SEND_REFUSED`, exit 4, with that read's reason as `token`; before, it answered that the queue was empty, exit 1.
+
+### Preset networks
+
+- **The three main networks are laid together**: choosing the first row, "Ethereum mainnet/OP Mainnet/Base", when a data folder is made writes to Ethereum Mainnet and watches OP Mainnet and Base. Test mode writes to Sepolia and watches OP Sepolia and Base Sepolia.
+- The app now comes with Base (8453) and Base Sepolia (84532); "Add network" and the command line's `chain-add --preset` have Base.
+- A test-mode data folder can watch chains of your own and remove them; the networks the app comes with are still refused there.
+- A data folder that has a ledger but no writing chain yet, such as an imported identity's, can choose a network directly, and a watched chain can become the writing chain before the ledger has been checked against the chain.
+- Choosing another network takes away only the chains laid with the former one and left as they were; chains you added stay.
+
+### Log index nodes
+
+- **In sight and clearable when adding a network**: "Add network" and the custom page of the first run have a cell "Log index nodes". It is filled in when the chain ID and registry typed are a chain the app comes with, and left empty when the nodes are all on this machine or a private network. One you clear is not filled in again. On the command line, `chain-add` answers `logIndexes`, naming the one in use.
+- Logs are asked of the log index node first, once for the whole range. Each log it gives counts only once a node's receipt for that transaction holds it; a node whose receipt does not reads the range itself. When it does not read, the nodes are asked as before. What has been checked is not checked again.
+- Logs of the preset contracts are read from their deployment block, even when the start block given is earlier.
+- Every command-line verb that reads the chain through `--endpoint` takes `--log-index`, and so does `mcp`.
+
+### Interim releases and updates
+
+- "Settings › About" has **"Receive interim releases"**: with it on, the update check looks at full and interim releases and takes the highest. It is off by default on a full release and on by default on an interim one. An interim release is checked against its checksum only, says "Not on chain; only its checksum was checked", and is never downloaded by itself. Turning the switch off deletes an interim installer already downloaded.
+- An interim release has a four-part version number, such as 0.2.4.1.
+
+### Grants and record kits
+
+- **Grants show what replaces what**: the list and the details say "Replaces #N" or "Replaced by #N", and a press opens the other one; before revoking, the sheet says the other one is revoked with it.
+- A grant signed in the window can have a custom length past 999 days, up to the same limit as the command line.
+- For a grant taken in by its code that the issuer's ledger copy does not hold yet, the time on chain is read from the chain and no longer shows as not read.
+- A plain record kit exported on the command line with a credential is listed under "Record packages exported on this machine" too, and "Clear plain exports" lists one package once.
+- Deleting a local copy deletes the on-chain proofs folder beside it; a folder holding other files is kept, and the answer says so.
+
+### Command line
+
+- A refusal says what to do on a line of its own, through the desktop as well.
+- When a "Recorded for" field is given a character it does not take, the field and the character are named.
+- With the environment variable `ZIKARON_ASKS_OUT` set to a file path, each question asked of a node adds a line to that file, to see where a chain read spends its time. Neither a node's address nor a key is written to it.
+
+### Interface
+
+- The keys that leave a sheet ("Cancel", "Close", "Return", "Back", "Later", "Exit" and the like) are at its lower left, apart from the main key at the right.
+- In menus and pickers the whole row under the pointer lights up, clear of the dividers and the edges.
+- Notices inside sheets and cards no longer have a frame of their own.
+- When fetching a ledger, the backup file is one row: its name at the left, "Choose a file" at the right.
+
+### Fixes
+
+- A second window on the same data folder opens read-only; before, with the command line allowed to write alone, both could write.
+- When the balance looks short before sending, the node is first given time to catch up with the latest block, so funds that have just arrived are no longer missed.
+- A node that does not have the block asked for yet is waited for instead of counting as a failed read.
+- A node address with `?` straight after the host, such as one with a key in its query, now connects, and errors do not show the key.
+- When `ZIKARON_DATA` is not usable and the window cannot open, macOS and Windows show an alert saying why.
+- A row that opens something also opens when the value on it is pressed.
+
 ## 0.2.4
 
 This version deposits ETH from Ethereum Mainnet to OP and Arbitrum through the official bridges; a server with no window can have the command line alone, build an encrypted key store and work from a passcode file; logs can be read from nodes that serve logs only, and logs no longer count as single-source; the command line and MCP check a single record file or a ledger folder directly; Windows has one installer whose wizard follows the system language, Chinese or English.

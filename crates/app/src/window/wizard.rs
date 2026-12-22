@@ -223,7 +223,7 @@ impl Win {
                 },
                 |ui, _me| {
                     keep = page::Page::new().primary(ui, t(Key::WizExitKeep)).1.clicked();
-                    leave = key::key(ui, t(Key::WizExitGo), Role::Secondary, true).clicked();
+                    leave = foot_leave(ui, t(Key::WizExitGo), true);
                 },
             );
             if keep || (out.esc && !asked_now) {

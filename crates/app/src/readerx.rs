@@ -531,6 +531,7 @@ pub fn read_scanned_with(
             _ => None,
         })
         .collect();
+    let links = crate::sendx::links(bytes);
     let mut undecided: Vec<(String, crate::grantx::Undecided)> = Vec::new();
     for b in bytes.iter().filter(|b| zikaron_glue::notices::carries(b)) {
         let id = zikaron::cryptox::sha256(b);
@@ -584,6 +585,7 @@ pub fn read_scanned_with(
                     _ => String::new(),
                 }
             };
+            let (supersedes, superseded_by) = crate::grantx::linked(&links, &id);
             grants.push(crate::grantx::Row {
                 grantee: g("grantee"),
                 work: g("work"),
@@ -596,7 +598,8 @@ pub fn read_scanned_with(
                 revoked: revoked.iter().any(|r| r.eq_ignore_ascii_case(&id)),
                 unnoticed: false,
                 member: e.body.member(zikaron_kit::v2::tokens::Key::Revocation.as_str()).is_some(),
-                superseded: false,
+                supersedes,
+                superseded_by,
                 undecided: if revoked.iter().any(|r| r.eq_ignore_ascii_case(&id)) { None } else { undecided.iter().find(|(u, _)| u.eq_ignore_ascii_case(&id)).map(|(_, w)| w.clone()) },
                 law: e.law,
                 seq: e.seq,

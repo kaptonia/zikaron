@@ -3,12 +3,14 @@ use zikaron::json::Value;
 
 pub const CODE_HASH: &str = "0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca";
 
-pub const ROWS: [(u64, &str, u64); 5] = [
+pub const ROWS: [(u64, &str, u64); 7] = [
     (11_155_111, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 11_998_635),
     (1, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 26_387_027),
     (42_161, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 523_089_291),
     (10, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 159_372_716),
     (11_155_420, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 52_436_766),
+    (8_453, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 70_877_371),
+    (84_532, "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c", 74_004_544),
 ];
 
 pub fn row(chain: u64) -> Option<String> {

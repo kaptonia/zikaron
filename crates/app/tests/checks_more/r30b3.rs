@@ -18,7 +18,7 @@ fn boot() -> app::shell::Shell {
     app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx))
 }
 
-fn author(at: &Path, note: &str) -> (app::shell::Shell, String, String, PathBuf) {
+pub(super) fn author(at: &Path, note: &str) -> (app::shell::Shell, String, String, PathBuf) {
     vault_open();
     let mut shell = boot();
     seated(&mut shell, &at.join("author"));
@@ -35,7 +35,7 @@ fn author(at: &Path, note: &str) -> (app::shell::Shell, String, String, PathBuf)
     (shell, grant, record, w)
 }
 
-fn earlier_grant(shell: &mut app::shell::Shell, grantee: &str, work: &str, terms: &str, upstream: Option<&str>) -> String {
+pub(super) fn earlier_grant(shell: &mut app::shell::Shell, grantee: &str, work: &str, terms: &str, upstream: Option<&str>) -> String {
     use zikaron::json::Value;
     let home = shell.home.as_ref().expect("the author's home");
     let (seq, prev) = app::ledgerx::head(home).expect("a head").expect("a ledger with a head");
@@ -803,5 +803,40 @@ fn a_hop_read_from_a_pile_of_two_ledgers_is_read_under_its_own_root() {
     let frag = app::auditx::empty_fragment();
     assert!(app::auditx::first_anchored(&carried, &frag).is_none(), "a pile of two ledgers has no one root to read under");
     assert!(app::auditx::first_anchored_under(&root_two, &carried, &frag).is_some(), "read under the hop's own root, as its checks are");
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn a_grant_the_issuers_copy_does_not_hold_yet_reads_its_first_anchor_from_the_chain() {
+    if super::alone_in(module_path!(), "a_grant_the_issuers_copy_does_not_hold_yet_reads_its_first_anchor_from_the_chain") {
+        return;
+    }
+    use zikaron::json::Value;
+    let at = base("first-at-from-chain");
+    let (a, grant, _, _) = author(&at, "授权的那一件");
+    let whole = a.home.as_ref().expect("home").ledger().expect("a ledger").pile().expect("its entries").items;
+    let bytes = whole.iter().find(|b| zikaron_glue::book::check(b).is_ok_and(|e| e.id_hex().eq_ignore_ascii_case(&grant))).cloned().expect("the grant");
+    let e = zikaron_glue::book::check(&bytes).expect("a grant");
+    let older: Vec<Vec<u8>> = whole.iter().filter(|b| zikaron_glue::book::check(b).is_ok_and(|x| x.seq < e.seq)).cloned().collect();
+    assert!(!older.is_empty() && !older.iter().any(|b| *b == bytes), "a copy from before the grant");
+    let ids: Vec<String> = whole.iter().map(|b| zikaron_glue::book::check(b).expect("an entry").id_hex()).collect();
+    let anchors: Vec<Value> = ids.iter().enumerate().map(|(i, id)| anchor_of(id, &e.author, 10 + i as u64)).collect();
+    let window = Value::Obj(vec![
+        ("chainId".into(), Value::Int(31337)),
+        ("fromBlock".into(), Value::Int(0)),
+        ("registries".into(), Value::Arr(vec![Value::Str(format!("0x{}", "11".repeat(20)))])),
+        ("senders".into(), Value::Arr(vec![Value::Str(e.author.to_ascii_lowercase())])),
+        ("toBlock".into(), Value::Int(100)),
+    ]);
+    let fragment = Value::Obj(vec![("anchors".into(), Value::Arr(anchors)), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(vec![window]))]))]);
+    let held = app::vaultx::Held { id: e.id_hex(), bytes: bytes.clone(), author: e.author.clone(), grantee: String::new(), work: String::new(), terms: String::new(), window: None, upstream: None, seq: e.seq };
+    let on_chain = 1_000 + 10 + ids.iter().position(|i| i.eq_ignore_ascii_case(&grant)).expect("its anchor") as u64;
+    let behind = app::vaultx::review(&held, &older, &fragment, Some(2_000), ids.len());
+    assert_eq!(behind.anchored_at, Some(on_chain), "the copy lacks the grant: its first anchor read from the chain; victim: a grantee told the chain could not be read");
+    let full = app::vaultx::review(&held, &whole, &fragment, Some(2_000), ids.len());
+    assert_eq!(full.anchored_at, Some(on_chain), "a copy that holds it reads it from the copy, the same moment");
+    assert_eq!(app::auditx::anchored_at(None, None, &fragment, &held.id, &held.author), Some(on_chain), "the check page with no ledger reads the same moment");
+    let past = Value::Obj(vec![("anchors".into(), Value::Arr(vec![Value::Obj(vec![("blockTimestamp".into(), Value::Int(zikaron::json::MAX_INT + 1)), ("hash".into(), Value::Str(held.id.clone())), ("sender".into(), Value::Str(held.author.clone()))])]))]);
+    assert_eq!(app::auditx::anchored_at(Some(&older), None, &past, &held.id, &held.author), None, "a time past the law's integer bound is no time, as the copy's reading says");
     let _ = std::fs::remove_dir_all(&at);
 }

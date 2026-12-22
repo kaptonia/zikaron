@@ -268,8 +268,8 @@ fn a_lit_blocks_edge_lies_under_the_line_it_meets() {
     }
     let sep = sep.expect("the separator is drawn");
     let x = anchor.left() + 60.0;
-    assert_eq!(lit_meets_lines(&ctx, egui::pos2(x, sep - 20.0), show), 1, "the menu row above the separator");
-    assert_eq!(lit_meets_lines(&ctx, egui::pos2(x, sep + 20.0), show), 1, "the menu row under the separator");
+    assert_eq!(lit_meets_lines(&ctx, egui::pos2(x, sep - 20.0), show), 0, "the menu row above the separator keeps clear of it");
+    assert_eq!(lit_meets_lines(&ctx, egui::pos2(x, sep + 20.0), show), 0, "the menu row under the separator keeps clear of it");
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn a_menu_rows_lit_block_is_where_it_takes_the_pointer() {
             sep = y;
         }
     }
-    let at = egui::pos2(anchor.left() + 60.0, sep - 3.0);
+    let at = egui::pos2(anchor.left() + 60.0, sep - zikaron_ui::band::GAP - 2.0);
     let mut lit = Vec::new();
     for _ in 0..10 {
         let out = frame(&ctx, vec![egui::Event::PointerMoved(at)], show);

@@ -463,24 +463,24 @@ impl Win {
                         if primary(ui, t(Key::RotStart), chain_trouble(&r.chain).is_none()) {
                             make = true;
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                     }
                     Part::Words => {
                         if primary(ui, t(Key::IdDoCopied), r.seen) {
                             next = Some(Part::Check);
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                     }
                     Part::Check => {
                         if primary(ui, t(Key::IdDoConfirm), r.answers.iter().all(|a| a.chars() > 0)) {
                             let answers: Vec<(usize, crate::secret::Secret)> = fresh.as_ref().map(|(_, picks)| picks.iter().copied().zip(r.answers.iter().cloned()).collect()).unwrap_or_default();
                             go = Some(Action::FaceRerootMake { answers, label: r.name.trim().to_string(), chain: r.chain.trim().parse().unwrap_or(0) });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                        close = foot_cancel(ui, !busy);
                     }
                     Part::Steps => {
                         let Some(f) = f.as_ref() else {
-                            close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                            close = foot_cancel(ui, true);
                             return;
                         };
                         match &f.go {
@@ -527,7 +527,7 @@ impl Win {
                         if resp.clicked() && on && !busy {
                             go = Some(if send { Action::SendBatch { count: r.estimate.unwrap_or(1) } } else { Action::FaceRerootFee { go: true } });
                         }
-                        if key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked() {
+                        if foot_cancel(ui, !busy) {
                             next = Some(Part::Steps);
                         }
                     }

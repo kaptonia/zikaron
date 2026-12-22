@@ -31,6 +31,7 @@ struct Inner {
     indexed: Mutex<BTreeMap<(u64, String, u64), Indexed>>,
     indexed_out: std::sync::Condvar,
     index_missed: Mutex<Vec<crate::scan::IndexMiss>>,
+    unvouched: Mutex<Vec<(u64, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
     behind: bool,
@@ -185,7 +186,8 @@ pub fn open(keeper: Option<Arc<dyn Keep>>) -> Opened {
 }
 
 pub fn open_behind(keeper: Option<Arc<dyn Keep>>) -> Opened {
-    let a = Action::new(Inner { keeper: Mutex::new(keeper), behind: true, ..Inner::default() });
+    let indexes = current().and_then(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    let a = Action::new(Inner { keeper: Mutex::new(keeper), behind: true, log_indexes: Mutex::new(indexes), ..Inner::default() });
     let before = NOW.with(|n| n.borrow_mut().replace(a));
     Opened { before }
 }
@@ -310,6 +312,12 @@ pub fn within<R>(action: Option<Action>, work: impl FnOnce() -> R) -> R {
     work()
 }
 
+static BY_DEFAULT: Mutex<Option<LogIndexes>> = Mutex::new(None);
+
+pub fn read_logs_by_default(x: LogIndexes) {
+    *BY_DEFAULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
+}
+
 pub fn read_logs_at(x: LogIndexes) {
     if let Some(a) = current() {
         *a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
@@ -320,9 +328,13 @@ pub fn reads_logs_set() -> bool {
     current().is_some_and(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).is_some())
 }
 
+fn log_indexes_held() -> Option<LogIndexes> {
+    let named = current().and_then(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    named.or_else(|| BY_DEFAULT.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
 pub fn log_indexes_of(chain: u64, table: &str) -> Vec<String> {
-    let Some(a) = current() else { return Vec::new() };
-    let held = a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner());
+    let held = log_indexes_held();
     let preset = crate::deploy::preset_in(chain, table);
     held.as_ref()
         .map(|x| x.nodes.iter().filter(|(c, u)| *c == chain && (preset || !x.seeded.iter().any(|(sc, su)| sc == c && su == u))).map(|(_, u)| u.clone()).collect())
@@ -330,11 +342,30 @@ pub fn log_indexes_of(chain: u64, table: &str) -> Vec<String> {
 }
 
 pub(crate) fn log_index_opener() -> Option<OpenNode> {
-    current().and_then(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|x| x.open.clone()))
+    log_indexes_held().map(|x| x.open)
 }
 
 pub fn log_index_serves(chain: u64, table: &str) -> bool {
     !log_indexes_of(chain, table).is_empty() && index_misses(chain).is_empty()
+}
+
+pub fn log_index_serves_for(chain: u64, table: &str, filter: &str) -> bool {
+    !log_indexes_of(chain, table).is_empty() && !index_doubted(chain, filter)
+}
+
+pub(crate) fn index_unvouched(chain: u64, filter: &str) {
+    if let Some(a) = current() {
+        let mut held = a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.iter().any(|(c, f)| *c == chain && f == filter) {
+            held.push((chain, filter.to_string()));
+        }
+    }
+}
+
+pub(crate) fn index_doubted(chain: u64, filter: &str) -> bool {
+    let Some(a) = current() else { return false };
+    let unread = a.0.indexed.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|((c, f, _), x)| *c == chain && f == filter && matches!(x, Indexed::Unread));
+    unread || a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, f)| *c == chain && f == filter)
 }
 
 pub(crate) fn index_missed(m: crate::scan::IndexMiss) {
@@ -467,6 +498,25 @@ fn numbered(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::Str(x)) if x.len() > 2 && x.starts_with("0x") && x[2..].bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+pub(crate) fn block_slots<'a>(method: &str, params: &'a Value) -> Vec<Option<&'a Value>> {
+    let ps: &[Value] = match params {
+        Value::Arr(xs) => xs,
+        _ => &[],
+    };
+    match method {
+        crate::rpc::GET_LOGS => ps.first().map(|f| vec![f.member("fromBlock"), f.member("toBlock")]).unwrap_or_else(|| vec![None]),
+        "eth_getBlockByNumber" => vec![ps.first()],
+        "eth_getCode" | "eth_getBalance" | "eth_call" | "eth_getStorageAt" | "eth_getProof" => vec![ps.last()],
+        "eth_feeHistory" | "eth_estimateGas" => vec![ps.get(1)],
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn names_a_block(method: &str, params: &Value) -> bool {
+    let slots = block_slots(method, params);
+    !slots.is_empty() && slots.into_iter().all(numbered)
+}
+
 fn stands(method: &str, params: &Value, answer: &W) -> Stands {
     if answer.is_null() {
         return Stands::Not;
@@ -480,12 +530,9 @@ fn stands(method: &str, params: &Value, answer: &W) -> Stands {
     match method {
         "eth_chainId" => Stands::Pinned,
         "eth_blockNumber" => Stands::Moving,
-        "eth_getLogs" => pinned(answer.as_arr().is_some() && ps.first().is_some_and(|f| numbered(f.member("fromBlock")) && numbered(f.member("toBlock")))),
-        "eth_getBlockByNumber" => pinned(numbered(ps.first())),
+        "eth_getLogs" => pinned(answer.as_arr().is_some() && names_a_block(method, params)),
+        "eth_getBlockByNumber" | "eth_getCode" | "eth_getBalance" | "eth_call" | "eth_getStorageAt" | "eth_getProof" | "eth_feeHistory" | "eth_estimateGas" => pinned(names_a_block(method, params)),
         "eth_getBlockByHash" => Stands::Pinned,
-        "eth_getCode" | "eth_getBalance" | "eth_call" | "eth_getStorageAt" | "eth_getProof" => pinned(numbered(ps.last())),
-        "eth_feeHistory" => pinned(numbered(ps.get(1))),
-        "eth_estimateGas" => pinned(numbered(ps.get(1))),
         "eth_getTransactionByHash" => pinned(mined("blockHash")),
         "eth_getRawTransactionByHash" => pinned(raw_is(ps.first(), answer)),
         "eth_getTransactionReceipt" => pinned(mined("blockHash") && mined("blockNumber") && mined("status")),
@@ -658,6 +705,12 @@ pub fn after_a_beat<R>(pause: std::time::Duration, ask: impl FnOnce() -> R) -> R
     }
     new_head();
     ask()
+}
+
+pub fn step_aside(pause: std::time::Duration) {
+    if !pause.is_zero() {
+        std::thread::sleep(pause);
+    }
 }
 
 pub fn landed(at: &str, block: u64) {
@@ -1027,7 +1080,7 @@ mod tests {
         }
         let mut asking: Vec<&str> = bodies.iter().filter(|(_, b)| b.contains("\"eth_getLogs\"")).map(|(n, _)| n.as_str()).collect();
         asking.sort_unstable();
-        assert_eq!(asking, ["asked", "index_read", "pieces", "refused_log", "whole_ask"], "logs are asked of a node in these alone");
+        assert_eq!(asking, ["asked", "cut_logs", "index_read", "refused_log", "whole_ask"], "logs are asked of a node in these alone");
     }
 
     #[test]
@@ -1286,5 +1339,126 @@ mod tests {
         assert!(sent.is_err(), "the node echoed another transaction");
         assert_eq!((head(&mut ep), head(&mut ep)), (Some(0x11), Some(0x12)), "a buyer whose payment came back wrong: each read after it asks the head, never the block before the send");
         assert_eq!(heads.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors() {
+        const DOORS: [&str; 2] = ["after_a_beat", "step_aside"];
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        let mut stack: Vec<std::path::PathBuf> = ["zikaron-anchor", "zikaron-send"].iter().map(|c| crates.join(c).join("src")).collect();
+        while let Some(at) = stack.pop() {
+            for e in std::fs::read_dir(&at).expect("a source folder").filter_map(Result::ok) {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
+        let mut tests: std::collections::BTreeSet<std::path::PathBuf> = std::collections::BTreeSet::new();
+        let mut code: Vec<(std::path::PathBuf, String)> = Vec::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).expect("a source file");
+            let lines: Vec<&str> = text.lines().collect();
+            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let dir = f.parent().expect("a folder");
+            let under = if stem == "lib" || stem == "mod" || stem == "main" || f.parent().is_some_and(|d| d.ends_with("bin")) { dir.to_path_buf() } else { dir.join(stem) };
+            let mut kept = String::new();
+            let mut i = 0;
+            while i < lines.len() {
+                if lines[i].trim_end() == "#[cfg(test)]" {
+                    let next = lines.get(i + 1).copied().unwrap_or("");
+                    if let Some(m) = next.strip_prefix("mod ").and_then(|r| r.trim_end().strip_suffix(';')) {
+                        tests.insert(under.join(format!("{m}.rs")));
+                        tests.insert(under.join(m).join("mod.rs"));
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    let open = lines.get(i).is_some_and(|l| l.trim_end().ends_with('{'));
+                    while i < lines.len() {
+                        let l = lines[i].trim_end();
+                        i += 1;
+                        if (open && l == "}") || (!open && l.ends_with(';')) {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                kept.push_str(lines[i].split("//").next().unwrap_or(""));
+                kept.push('\n');
+                i += 1;
+            }
+            code.push((f.clone(), kept));
+        }
+        let mut found: Vec<(String, String, usize)> = Vec::new();
+        for (f, text) in code.iter().filter(|(f, _)| !tests.contains(f)) {
+            let mut name = String::new();
+            let mut here: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            for line in text.lines() {
+                let t = line.trim_start();
+                if let Some(rest) = ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "].iter().find_map(|p| t.strip_prefix(p)) {
+                    name = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                }
+                let n = line.matches("sleep(").count();
+                if n > 0 {
+                    *here.entry(name.clone()).or_default() += n;
+                }
+            }
+            found.extend(here.into_iter().map(|(n, k)| (f.display().to_string(), n, k)));
+        }
+        assert!(tests.iter().any(|t| t.ends_with("scan/vouch_tests.rs")), "the test files are told apart: {tests:?}");
+        let at_doors: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| f.ends_with("zikaron-anchor/src/action.rs") && DOORS.contains(&n.as_str())).collect();
+        let elsewhere: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| !(f.ends_with("zikaron-anchor/src/action.rs") && DOORS.contains(&n.as_str()))).collect();
+        assert!(elsewhere.is_empty(), "a wait outside the two doors; wait for the world through `after_a_beat`, make way through `step_aside`; victim: a wait that keeps a moving answer it should ask again, or drops one it should keep: {elsewhere:?}");
+        assert_eq!(at_doors.iter().map(|(_, n, k)| (n.as_str(), *k)).collect::<std::collections::BTreeSet<_>>(), DOORS.iter().map(|d| (*d, 1)).collect(), "each door sleeps in one place");
+    }
+
+    #[test]
+    fn a_wait_that_makes_way_for_a_limited_node_keeps_the_head_the_action_already_heard() {
+        struct Limited(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+        impl crate::rpc::Endpoint for Limited {
+            fn call(&mut self, method: &str, _: &Value) -> Result<W, crate::rpc::Trouble> {
+                let n = {
+                    let mut asked = self.0.lock().unwrap();
+                    asked.push(method.to_string());
+                    asked.iter().filter(|m| *m == method).count()
+                };
+                match method {
+                    "eth_blockNumber" => Ok(W::of(crate::wire::Body::Str(format!("0x{:x}", 0x10 + n)))),
+                    "eth_getBalance" if n == 1 => Err(crate::rpc::Trouble::Node(r#"{"code":-32000,"message":"rate limit exceeded"}"#.into())),
+                    _ => Ok(W::of(crate::wire::Body::Str("0x1".into()))),
+                }
+            }
+            fn name(&self) -> String {
+                "limited".into()
+            }
+            fn place(&self) -> String {
+                "limited".into()
+            }
+        }
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let none = Value::Arr(Vec::new());
+        let _action = open(None);
+        let mut ep = crate::endpoints::remembering("limited", Box::new(Limited(asked.clone())));
+        let head = |ep: &mut Box<dyn crate::rpc::Endpoint + Send>| ep.call("eth_blockNumber", &none).ok().as_ref().and_then(height);
+        let first = head(&mut ep);
+        let balance = Value::Arr(vec![Value::Str(format!("0x{}", "22".repeat(20))), Value::Str("0x10".into())]);
+        assert!(crate::patience::ask(ep.as_mut(), "eth_getBalance", &balance).is_ok(), "read after making way once");
+        assert_eq!(asked.lock().unwrap().iter().filter(|m| *m == "eth_getBalance").count(), 2, "the limited read was asked again");
+        assert_eq!((first, head(&mut ep)), (Some(0x11), Some(0x11)), "making way for a limit keeps the head the action heard; victim: an action whose one head turns into two over a rate limit");
+        assert_eq!(asked.lock().unwrap().iter().filter(|m| *m == "eth_blockNumber").count(), 1, "the head asked once in the action");
+    }
+
+    #[test]
+    fn a_read_left_behind_still_asks_the_log_index_its_action_was_given() {
+        let _action = open(None);
+        read_logs_at(LogIndexes { nodes: vec![(1, "https://logs.behind.test/index".to_string())], seeded: Vec::new(), open: std::sync::Arc::new(|_| None) });
+        assert_eq!(log_indexes_of(1, ""), ["https://logs.behind.test/index"]);
+        let _behind = open_behind(None);
+        assert_eq!(log_indexes_of(1, ""), ["https://logs.behind.test/index"], "the work left behind reads through the same log index");
     }
 }

@@ -16,7 +16,9 @@
         inherit system;
         overlays = [ rust-overlay.overlays.default ];
       }));
-      version = (builtins.fromTOML (builtins.readFile ./crates/app/Cargo.toml)).package.version;
+      three = (builtins.fromTOML (builtins.readFile ./crates/app/Cargo.toml)).package.version;
+      small = nixpkgs.lib.fileContents ./crates/zikaron-os/small-version;
+      version = three + (if small == "0" then "" else ".${small}");
     in {
       packages = forAll (pkgs:
         let

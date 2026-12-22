@@ -353,7 +353,7 @@ fn installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_open
         } else {
             std::fs::remove_file(&path).expect("gone");
         }
-        s.update.phase = app::update::Phase::Ready(app::update::Ready { version: (0, 2, 3), path: path.clone(), digest, block: 12 });
+        s.update.phase = app::update::Phase::Ready(app::update::Ready { version: (0, 2, 3, 0), path: path.clone(), digest, block: 12 });
         let ctx = zikaron_ui::egui::Context::default();
         let _ = zikaron_ui::skin::dress(&ctx);
         let (back, said) = app::window::probe_update_open(&ctx, s, 900.0, 700.0);

@@ -24,6 +24,8 @@ mod key {
     pub const ROLE: &str = "role";
     pub const ID: &str = "id";
     pub const KEPT: &str = "kept";
+    pub const KIND: &str = "kind";
+    pub const WHY: &str = "why";
     pub const ADDRESS: &str = "address";
     pub const LABEL: &str = "label";
     pub const PATH: &str = "path";
@@ -310,11 +312,11 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
             let c = chain_cells(args)?;
             let at = |i: usize| c.get(i).cloned().unwrap_or_default();
             let k = crate::chainpages::CONTRACTS;
-            let (name, chain, from_block, nodes, rest, registry, revocations, book) = (at(crate::chainpages::NAME), at(crate::chainpages::CHAIN), at(crate::chainpages::FROM), at(crate::chainpages::NODES), at(crate::chainpages::REST), at(k), at(k + 1), at(k + 2));
+            let (name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book) = (at(crate::chainpages::NAME), at(crate::chainpages::CHAIN), at(crate::chainpages::FROM), at(crate::chainpages::NODES), at(crate::chainpages::REST), at(crate::chainpages::INDEXES), at(k), at(k + 1), at(k + 2));
             if verb == "chain-test" {
-                Action::CheckChain { name, chain, from_block, nodes, rest, registry, revocations, book }
+                Action::CheckChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book }
             } else {
-                Action::AddChain { name, chain, from_block, nodes, rest, registry, revocations, book }
+                Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book }
             }
         }
         "chain-remove" => Action::RemoveChain { chain: need("chain")?.to_string() },
@@ -381,7 +383,7 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
                 _ => return Err(("file", Reason::Args, Said::OneOf)),
             };
             let cell = |f: &'static str| one(f).unwrap_or_default();
-            let for_ = crate::anchorx::For::from_fields(cell("for-app"), cell("for-identity"), cell("for-ref"), cell("for-seat")).map_err(|f| for_misuse(&f))?;
+            let for_ = crate::anchorx::For::from_fields(cell("for-app"), cell("for-identity"), cell("for-ref"), cell("for-seat")).map_err(|f| for_misuse(&f, |flag| cell(flag).to_string()))?;
             Action::RecordWork { note_md: one("note").unwrap_or_default().to_string(), files, for_ }
         }
         "grant" => {
@@ -485,7 +487,7 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
     })
 }
 
-fn for_misuse(f: &Fault) -> Misuse {
+fn for_misuse(f: &Fault, value: impl Fn(&'static str) -> String) -> Misuse {
     let cell = |c: &str| match c {
         "app" => "for-app",
         "ref" => "for-ref",
@@ -493,7 +495,10 @@ fn for_misuse(f: &Fault) -> Misuse {
         _ => "for-identity",
     };
     match f.which() {
-        Some(Known::ForCell) => (cell(f.place().unwrap_or_default()), Reason::Args, Said::ForToken),
+        Some(Known::ForCell) => {
+            let flag = cell(f.place().unwrap_or_default());
+            (flag, Reason::Args, Said::ForChar(zikaron::v2::entry::token_breaks(&value(flag)).unwrap_or(' ')))
+        }
         Some(Known::FieldMissing) => (cell(f.place().unwrap_or_default()), Reason::Args, Said::Missing),
         _ => ("for-identity", Reason::Args, Said::Not20),
     }
@@ -558,6 +563,7 @@ fn chain_cells(args: &[(String, String)]) -> Result<Vec<String>, Misuse> {
     for (i, f) in ["registry", "revocations", "book-address"].into_iter().enumerate() {
         put(crate::chainpages::CONTRACTS + i, one(f).map(str::to_string));
     }
+    cells[crate::chainpages::INDEXES] = crate::own::index_prefilled(&cells);
     Ok(cells)
 }
 
@@ -828,7 +834,13 @@ pub fn reply(shell: &Shell, verb: Option<&str>, args: &[(String, String)], got: 
         Applied::PublishSet { url, relinked } => done(vec![(key::URL, url.as_deref().map(word).unwrap_or(Value::Null)), (key::RELINKED, Value::Int(*relinked as u64))]),
         Applied::KitsListed(_) => done(vec![(key::KITS, kits(&shell.kits_here().unwrap_or_default()))]),
         Applied::KitLinked { path, link } => done(vec![(key::PATH, word(path)), (key::LINK, link.as_deref().map(word).unwrap_or(Value::Null))]),
-        Applied::KitDropped { id, dir_removed } => done(vec![(key::PATH, word(args_one(args, "copy").unwrap_or_default())), (key::ID, word(id)), (key::REMOVED, Value::Bool(*dir_removed))]),
+        Applied::KitDropped { id, dir_removed, kept } => {
+            let mut ms = vec![(key::PATH, word(args_one(args, "copy").unwrap_or_default())), (key::ID, word(id)), (key::REMOVED, Value::Bool(*dir_removed))];
+            if !kept.is_empty() {
+                ms.push((key::KEPT, Value::Arr(kept.iter().map(|(p, why)| obj(vec![(key::KIND, word(zikaron_seal::exports::Kind::Proofs.word())), (key::PATH, word(p)), (key::WHY, word(why))])).collect())));
+            }
+            done(ms)
+        },
         Applied::Registered { path } => done(vec![(key::PATH, word(path))]),
         Applied::Since { head, grew } => done(vec![
             (key::PATH, word(shell.settings.repo.as_ref().map(|r| r.path.as_str()).unwrap_or_default())),
@@ -1004,6 +1016,8 @@ fn judged(shell: &Shell, record: &zikaron_seal::ground::Chain, v: &crate::own::V
         }
         let called = crate::readnets::called(record.chain_id, record.name.as_deref());
         m.push((key::NAME, called.name.map(Value::Str).unwrap_or(Value::Null)));
+        let kept = shell.settings.chain(record.chain_id).map(|c| c.log_indexes.as_slice()).unwrap_or_default();
+        m.push((key::LOG_INDEXES, Value::Arr(kept.iter().map(|u| word(&zikaron_net::sayable(u))).collect())));
     }
     done(m)
 }
@@ -1341,6 +1355,15 @@ mod tests {
         assert_eq!(registry, crate::own::Contract::Registry.table(op.chain_id).map(|x| x.hex()).unwrap_or_default());
         let (_, nodes, _, _, _) = cells(&[("preset", op.name), ("endpoint", "http://127.0.0.1:1")]);
         assert_eq!(nodes, "http://127.0.0.1:1", "a node given takes the preset's place");
+        let index = |xs: &[(&str, &str)]| match action_of("chain-add", &a(xs)) {
+            Ok(Action::AddChain { log_indexes, .. }) => log_indexes,
+            other => panic!("{other:?}"),
+        };
+        let given = op.log_indexes.join(" ");
+        assert_eq!(index(&[("preset", op.name)]), given, "a preset brings its log index");
+        assert_eq!(index(&[("preset", op.name), ("endpoint", "http://127.0.0.1:1")]), "", "none beside a node on this machine alone");
+        assert_eq!(index(&[("chain", &op.chain_id.to_string()), ("endpoint", "https://own.example")]), given, "a known chain on the owner's own public node takes it");
+        assert_eq!(index(&[("chain", "42"), ("endpoint", "https://own.example")]), "", "a chain off the table takes none");
         let (_, nodes, rest, _, _) = cells(&[("chain", "42"), ("endpoint", "42=http://a"), ("endpoint", "http://b"), ("rest", "https://r")]);
         assert_eq!((nodes.as_str(), rest.as_str()), ("http://a http://b", "https://r"), "this chain's own prefix, or none");
         assert_eq!(bad("chain-add", &[("chain", "42"), ("endpoint", "43=http://a")]), Some(("endpoint", Reason::Args, Said::EndpointOtherChain)));
@@ -1519,7 +1542,8 @@ mod tests {
             Ok(Action::RecordWork { for_: Some(f), .. }) => assert_eq!(f.identity, mixed.to_ascii_lowercase(), "the address is kept in the law's lower case"),
             other => panic!("{other:?}"),
         }
-        assert_eq!(action_of("history", &cells("a b", mixed)).err().map(|(f, _, s)| (f, s)), Some(("for-app", Said::ForToken)), "a space is refused before the entry is written");
+        assert_eq!(action_of("history", &cells("a b", mixed)).err().map(|(f, _, s)| (f, s)), Some(("for-app", Said::ForChar(' '))), "a space is refused before the entry is written");
+        assert_eq!(action_of("history", &cells("使用方", mixed)).err().map(|(f, _, s)| (f, s)), Some(("for-app", Said::ForChar('使'))), "the first character the law does not take is named, not a space that is not there");
         assert_eq!(action_of("history", &cells("app-one", "0x12")).err().map(|(f, _, s)| (f, s)), Some(("for-identity", Said::Not20)));
         assert_eq!(action_of("history", &a(&[("file", "/a"), ("for-app", "app-one")])).err().map(|(f, _, s)| (f, s)), Some(("for-identity", Said::Missing)));
         let _ = std::fs::remove_dir_all(&d);
@@ -1541,17 +1565,25 @@ mod tests {
     #[test]
     fn a_for_cell_out_of_the_law_is_named_with_its_cell_not_as_a_content_hash() {
         let addr = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
-        for (app, reference, seat, cell, flag) in [("a b", "r-1", "", "app", "for-app"), ("app-one", "r 1", "", "ref", "for-ref"), ("app-one", "r-1", "their seat", "seat", "for-seat")] {
-            let f = crate::anchorx::For::from_fields(app, addr, reference, seat).expect_err("a space is out of the law");
+        for (app, reference, seat, cell, flag, bad) in [("a b", "r-1", "", "app", "for-app", ' '), ("app-one", "r\u{7}1", "", "ref", "for-ref", '\u{7}'), ("app-one", "r-1", "使用方", "seat", "for-seat", '使')] {
+            let f = crate::anchorx::For::from_fields(app, addr, reference, seat).expect_err("out of the law");
             assert_eq!(f.which(), Some(Known::ForCell), "{cell}: its own named refusal");
             assert_eq!(f.place(), Some(cell), "the refusal carries the cell");
             assert_ne!(crate::lang::both(Known::ForCell.what()), crate::lang::both(Known::ContentShape.what()), "never the content hash's words");
-            assert_eq!(for_misuse(&f), (flag, Reason::Args, Said::ForToken), "the command line points at that flag");
+            let given = |c: &'static str| match c {
+                "for-app" => app.to_string(),
+                "for-ref" => reference.to_string(),
+                _ => seat.to_string(),
+            };
+            assert_eq!(for_misuse(&f, given), (flag, Reason::Args, Said::ForChar(bad)), "the command line points at that flag and that character");
+            let said = crate::lang::both_of(|| f.human().to_string());
+            let shown = crate::action::shown_char(bad);
+            assert!(said.zh.contains(&format!("「{shown}」")) && !said.zh.contains("删除空格"), "the window names the character from the law, not a space: {}", said.zh);
         }
         let f = crate::anchorx::For::from_fields("app-one", "", "r-1", "").expect_err("missing");
-        assert_eq!((f.which(), for_misuse(&f).0), (Some(Known::FieldMissing), "for-identity"));
+        assert_eq!((f.which(), for_misuse(&f, |_| String::new()).0), (Some(Known::FieldMissing), "for-identity"));
         let f = crate::anchorx::For::from_fields("app-one", "0x12", "r-1", "").expect_err("short");
-        assert_eq!((f.which(), for_misuse(&f).0), (Some(Known::AddressShape), "for-identity"));
+        assert_eq!((f.which(), for_misuse(&f, |_| String::new()).0), (Some(Known::AddressShape), "for-identity"));
     }
 
     #[test]

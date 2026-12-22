@@ -256,7 +256,8 @@ mod tests {
             revoked,
             unnoticed: false,
             member: true,
-            superseded: false,
+            supersedes: None,
+            superseded_by: None,
             undecided,
         }
     }
