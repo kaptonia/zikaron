@@ -161,8 +161,9 @@ pub fn log_index_refused(chain: u64, typed: &str) -> Option<crate::fault::Fault>
 pub(super) fn add_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<(String, bool), crate::fault::Fault> {
     shell.may_save_settings()?;
     let c = log_index_chain(shell, chain)?;
-    let url = log_index_url(c, url)?;
-    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.contains(&url)) {
+    let typed = log_index_url(c, url)?;
+    let url = shell.settings.chain(c).map_or(typed.clone(), |x| crate::own::index_spelled(c, &x.registry, typed));
+    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(|u| crate::own::index_spelled(c, &x.registry, u.clone()) == url)) {
         return Ok((url, false));
     }
     shell.commit_settings(|s| {

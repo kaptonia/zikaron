@@ -46,7 +46,7 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
     }
     let mut log_indexes: Vec<String> = Vec::new();
     for u in c.log_indexes.split_whitespace() {
-        let url = super::archive::log_index_url(chain_id, u)?;
+        let url = crate::own::index_spelled(chain_id, &registry, super::archive::log_index_url(chain_id, u)?);
         if !log_indexes.contains(&url) {
             log_indexes.push(url);
         }

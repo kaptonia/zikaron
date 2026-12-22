@@ -44,8 +44,10 @@ pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
     ROWS.iter().any(|r| r.chain_id == chain_id && r.registry.eq_ignore_ascii_case(&hex))
 }
 
-pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> bool {
-    preset_registry(chain_id, registry) && ROWS.iter().any(|r| r.chain_id == chain_id && r.log_indexes.contains(&url))
+pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> Option<&'static str> {
+    let place = |u: &str| zikaron_net::place_key(u).trim_end_matches('/').to_string();
+    let row = ROWS.iter().find(|r| r.chain_id == chain_id).filter(|_| preset_registry(chain_id, registry))?;
+    row.log_indexes.iter().copied().find(|u| place(u) == place(url))
 }
 
 pub fn keeps_its_nodes(chain_id: u64, registry: &[u8; 20], nodes: &[String]) -> bool {

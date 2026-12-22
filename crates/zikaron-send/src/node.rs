@@ -97,7 +97,7 @@ pub fn nodes_of(g: &zikaron_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
 }
 
 fn preset_index(c: &zikaron_seal::ground::Chain, url: &str) -> bool {
-    c.log_indexes_seeded.iter().any(|s| s == url) || zikaron_anchor::deploy::preset_index(c.chain_id, &c.registry, url)
+    c.log_indexes_seeded.iter().any(|s| s == url) || zikaron_anchor::deploy::preset_index(c.chain_id, &c.registry, url).is_some()
 }
 
 pub fn log_index_in_use(c: &zikaron_seal::ground::Chain, url: &str) -> bool {

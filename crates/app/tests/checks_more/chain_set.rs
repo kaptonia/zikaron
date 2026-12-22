@@ -1511,3 +1511,99 @@ fn a_log_index_cleared_in_the_first_run_is_not_filled_in_again_when_the_page_is_
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+fn spelled_otherwise(given: &str) -> [(&'static str, String); 3] {
+    let (host, path) = given.strip_prefix("https://").and_then(|r| r.split_once('/')).expect("a host and a path");
+    [("a slash at its end", format!("{given}/")), ("its host in capitals", format!("https://{}/{path}", host.to_ascii_uppercase())), ("its port written", format!("https://{host}:443/{path}"))]
+}
+
+#[test]
+fn a_preset_log_index_typed_another_way_is_the_preset_one_by_every_way_in() {
+    if super::alone_in(module_path!(), "a_preset_log_index_typed_another_way_is_the_preset_one_by_every_way_in") {
+        return;
+    }
+    let (row, cells) = index_cells(OWN_PUBLIC, None);
+    let given = row.log_indexes[0].to_string();
+    let near = near_node(row);
+    let asked = |shell: &app::shell::Shell| app::chainx::log_indexes_of(&shell.settings);
+    let chain = row.chain_id.to_string();
+    let listed = |shell: &app::shell::Shell| match app::cli_local::reply(shell, Some("chain-list"), &[], &Applied::ChainsListed(1)) {
+        Some(zikaron_glue::door::Reply::Done { answer }) => answer,
+        other => panic!("{other:?}"),
+    };
+    let idle = format!("\"logIndexesIdle\":[\"{}\"]", zikaron_net::sayable(&given));
+    for (i, (form, typed)) in spelled_otherwise(&given).into_iter().enumerate() {
+        let (mut shell, dir) = shell_with_home(&format!("index-spelled-{i}"));
+        let bare = Chain { nodes: vec![near.url.clone()], ..app::own::row_watch(row) };
+        shell.commit_settings(|s| s.put_chain(bare.clone())).expect("the chain on this machine's node");
+        assert!(matches!(apply(&mut shell, Action::AddLogIndex { chain: chain.clone(), url: typed.clone() }), Applied::LogIndexAdded { added: true, .. }));
+        assert_eq!(asked(&shell), Vec::new(), "{form}, added in the settings or by log-index-add: not asked beside a node on this machine; victim: one on a local fork who typed the preset one by hand and whose logs come from the real chain");
+        assert!(listed(&shell).contains(&idle), "{form}: chain-list names it not used: {}", listed(&shell));
+        assert_eq!(shell.settings.chain(row.chain_id).map(|c| c.log_indexes.clone()), Some(vec![given.clone()]), "{form}: kept as the preset is written");
+        assert!(matches!(apply(&mut shell, Action::AddLogIndex { chain: chain.clone(), url: given.clone() }), Applied::LogIndexAdded { added: false, .. }), "{form}: listed once");
+        assert!(matches!(apply(&mut shell, Action::RemoveLogIndex { chain: chain.clone(), url: typed.clone() }), Applied::LogIndexRemoved { left: 0 }), "{form}: removed by the way it was typed");
+        assert_eq!(public_again(&mut shell, row.chain_id), Vec::<String>::new(), "{form}: removed, it is not put back with a public node");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (mut shell, dir) = shell_with_home(&format!("index-spelled-old-{i}"));
+        shell.commit_settings(|s| s.chains.push(Chain { log_indexes: vec![typed.clone()], ..bare })).expect("written by the version before");
+        assert_eq!(asked(&shell), Vec::new(), "{form}, kept so by the version before: judged alike");
+        assert_eq!(public_again(&mut shell, row.chain_id), vec![typed.clone()], "{form}: with a public node it is that one, not a second beside it");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for way in [WayIn::FirstRun, WayIn::Card] {
+            let (shell, dir) = index_home(&format!("index-spelled-{way:?}-{i}"), way);
+            let (shell, said) = index_walked(shell, way, Some(&cells), &[(given.clone(), typed.clone())], &near);
+            let kept = shell.settings.chain(row.chain_id).cloned().unwrap_or_else(|| panic!("{way:?}, {form}: added: {:?}", said.last()));
+            assert_eq!((kept.log_indexes, kept.log_indexes_seeded, asked(&shell)), (vec![given.clone()], vec![given.clone()], Vec::new()), "{way:?}, {form}: the preset one");
+            let _ = std::fs::remove_dir_all(&dir);
+            let (shell, dir) = index_home(&format!("index-spelled-gone-{way:?}-{i}"), way);
+            let (mut shell, said) = index_walked(shell, way, Some(&cells), &[(given.clone(), typed.clone()), (typed.clone(), String::new())], &near);
+            assert!(shell.settings.chain(row.chain_id).is_some_and(|c| c.log_indexes.is_empty()), "{way:?}, {form}: added with none: {:?}", said.last());
+            assert_eq!(public_again(&mut shell, row.chain_id), Vec::<String>::new(), "{way:?}, {form}, then cleared: not put back");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    let (mut shell, dir) = shell_with_home("index-spelled-other");
+    shell.commit_settings(|s| s.put_chain(Chain { nodes: vec![near.url.clone()], ..app::own::row_watch(row) })).expect("the chain on this machine's node");
+    let other = format!("{given}/more");
+    assert!(matches!(apply(&mut shell, Action::AddLogIndex { chain, url: other.clone() }), Applied::LogIndexAdded { added: true, .. }));
+    assert_eq!(asked(&shell), vec![(row.chain_id, other)], "another path of that host is the owner's own");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_log_index_withdrawn_with_the_nodes_is_not_taken_as_cleared_and_one_cleared_stays_so_through_a_slip() {
+    if super::alone_in(module_path!(), "a_log_index_withdrawn_with_the_nodes_is_not_taken_as_cleared_and_one_cleared_stays_so_through_a_slip") {
+        return;
+    }
+    let (row, cells) = index_cells(OWN_PUBLIC, None);
+    let given = row.log_indexes[0].to_string();
+    let near = near_node(row);
+    let empty = "https://\u{2026}".to_string();
+    let edit = |from: &str, to: &str| (from.to_string(), to.to_string());
+    for way in [WayIn::FirstRun, WayIn::Card] {
+        let (shell, dir) = index_home(&format!("index-near-first-{way:?}"), way);
+        let (mut shell, said) = index_walked(shell, way, Some(&cells), &[edit(OWN_PUBLIC, &near.url), edit(&empty, OWN_INDEX)], &near);
+        assert_eq!(shell.settings.chain(row.chain_id).map(|c| c.log_indexes.clone()), Some(vec![OWN_INDEX.to_string()]), "{way:?}: {:?}", said.last());
+        assert_eq!(public_again(&mut shell, row.chain_id), vec![OWN_INDEX.to_string(), given.clone()], "{way:?}: the nodes took the preset one away, not the person: back with a public node; victim: one who only filled in their own and is left without the preset one");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (shell, dir) = index_home(&format!("index-slip-{way:?}"), way);
+        let (mut shell, said) = index_walked(shell, way, Some(&cells), &[edit(&given, ""), edit(OWN_PUBLIC, &near.url), edit(&empty, "x"), edit("x", "")], &near);
+        assert!(said.iter().any(|s| s.iter().any(|w| w == "x")), "{way:?}: the slip was typed");
+        assert!(shell.settings.chain(row.chain_id).is_some_and(|c| c.log_indexes.is_empty()), "{way:?}: added with none: {:?}", said.last());
+        assert_eq!(public_again(&mut shell, row.chain_id), Vec::<String>::new(), "{way:?}: cleared, then a letter typed and taken out: still cleared; victim: one who cleared it and finds it asked again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let (shell, dir) = shell_with_home("index-back-to-public");
+    let (_, said) = index_walked(shell, WayIn::Card, Some(&cells), &[edit(OWN_PUBLIC, "http://127.0.0.1:9"), edit(&empty, OWN_INDEX), edit("http://127.0.0.1:9", "https://two.example")], &near);
+    let shown = &said[5];
+    assert!(shown.iter().any(|w| w == "https://two.example") && shown.iter().any(|w| w == OWN_INDEX) && !shown.iter().any(|w| w.contains(&given)), "the card shows their own alone: {shown:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut shell, dir) = shell_with_home("index-back-to-public-landed");
+    let (_, cells) = index_cells(OWN_PUBLIC, Some(OWN_INDEX));
+    let (kept, _) = index_landed(&mut shell, &cells);
+    assert_eq!((kept.log_indexes, kept.log_indexes_seeded, public_again(&mut shell, row.chain_id)), (vec![OWN_INDEX.to_string()], vec![given], vec![OWN_INDEX.to_string()]), "what the card shows is what is kept, none added behind it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
