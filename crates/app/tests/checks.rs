@@ -1035,6 +1035,9 @@ fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_vari
 
 #[test]
 fn the_two_languages_carry_the_same_key_set() {
+    if alone("the_two_languages_carry_the_same_key_set") {
+        return;
+    }
     let bad = app::lang::trouble();
     assert!(bad.is_empty(), "键表不齐:{bad:?}");
     assert_eq!(app::lang::TABLE.len(), app::lang::Key::ALL.len());
@@ -1663,6 +1666,9 @@ fn a_succession_hands_the_desk_over_and_closes_writing() {
 
 #[test]
 fn the_two_seats_carry_the_prototype_rails() {
+    if alone("the_two_seats_carry_the_prototype_rails") {
+        return;
+    }
     use app::lang::{set, t, Lang};
     use app::nav::{count, rail};
     use app::roles::Role;

@@ -1332,9 +1332,13 @@ impl Shell {
         let _ = crate::action::behind(self, crate::task::Kind::Keep, move || Ok(Done::Kept(keep(all, hand, writer))));
     }
 
+    fn home_is(&self, root: &std::path::Path) -> bool {
+        self.home.as_ref().is_some_and(|h| crate::home::same_place(h.root(), root))
+    }
+
     pub fn kept(&mut self, all: &[Kept]) {
         use crate::reads::Copies;
-        let here = |shell: &Shell, root: &std::path::Path| shell.home.as_ref().is_some_and(|h| h.root() == root);
+        let here = |shell: &Shell, root: &std::path::Path| shell.home_is(root);
         for k in all {
             match k {
                 Kept::Machine(Ok(m), at) => {
@@ -1449,7 +1453,7 @@ impl Shell {
     }
 
     pub fn looked(&mut self, l: &Looked) -> bool {
-        let here = self.home.as_ref().is_some_and(|h| h.root() == l.root.as_path());
+        let here = self.home_is(&l.root);
         if l.base.r#gen != self.seen_gen || !here || !self.unlocked() || self.swapping {
             self.looks_dropped += 1;
             return false;
@@ -2279,7 +2283,7 @@ impl Shell {
     }
 
     fn fetch_landed(&mut self, root: &std::path::Path, tail: &crate::restorex::Tail, landed: Option<(usize, usize)>, on: Option<crate::restorex::On>) {
-        let here = self.home.as_ref().map(|h| crate::home::same_place(h.root(), root)).unwrap_or(false);
+        let here = self.home_is(root);
         if here {
             self.tail_wanted = false;
             if let Some((_, entries)) = landed.filter(|(n, _)| *n > 0) {
@@ -2350,7 +2354,7 @@ impl Shell {
             if let Ok(d) = &o.result {
                 self.gas_landed(d);
             }
-            if let Some(seen) = o.seen.as_ref().filter(|s| self.copies.newer(crate::reads::Copies::Baseline, s.seq) && self.home.as_ref().is_some_and(|h| h.root() == s.root.as_path())) {
+            if let Some(seen) = o.seen.as_ref().filter(|s| self.copies.newer(crate::reads::Copies::Baseline, s.seq) && self.home_is(&s.root)) {
                 self.copies.raise(crate::reads::Copies::Baseline, seen.seq);
                 self.seen_entries = Some(seen.entries);
                 self.seen_queue = Some(seen.queue);
@@ -2514,7 +2518,7 @@ impl Shell {
                     }
                 }
                 Ok(Done::Regained { root, took }) => {
-                    if self.home.as_ref().is_some_and(|h| h.root() == root.as_path()) {
+                    if self.home_is(root) {
                         let home = crate::home::Home::bare(root.clone());
                         if let Some(l) = self.lock.as_mut() {
                             l.regained(took, &home);

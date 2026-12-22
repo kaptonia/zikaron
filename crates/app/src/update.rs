@@ -130,6 +130,17 @@ pub fn name_for(v: Version, os: &str, arch: &str, appimage: bool, installed: boo
     crate::own::UPDATE_PACKAGES.iter().find(|p| p.form == form && p.os == os && p.arch == arch).map(|p| p.name.replace(AT_VERSION, &shown(v)))
 }
 
+pub const KIND_WORDS: [&str; 2] = ["-preview", "-stable"];
+
+fn package_in(assets: &[Asset], v: Version, plain: &str) -> Option<Asset> {
+    let said = shown(v);
+    let (own, other) = if small(v) { (KIND_WORDS[0], KIND_WORDS[1]) } else { (KIND_WORDS[1], KIND_WORDS[0]) };
+    [own, other, ""].iter().find_map(|w| {
+        let name = plain.replacen(&said, &format!("{said}{w}"), 1);
+        assets.iter().find(|a| a.name == name).cloned()
+    })
+}
+
 pub fn name_here(v: Version) -> Option<String> {
     name_for(v, std::env::consts::OS, std::env::consts::ARCH, std::env::var_os("APPIMAGE").is_some_and(|x| !x.is_empty()), zikaron_os::cli_path::installed().is_some())
 }
@@ -194,7 +205,7 @@ pub fn pick(listing: &[u8], here: Version, takes_small: bool, name_for: &dyn Fn(
             _ => continue,
         };
         let Some(sums) = sums else { continue };
-        let package = name_for(version).and_then(|n| assets.iter().find(|a| a.name == n).cloned());
+        let package = name_for(version).and_then(|n| package_in(&assets, version, &n));
         let Some(package) = package else {
             if !small(version) {
                 bare = bare.max(Some(version));
@@ -449,7 +460,8 @@ fn form_of_name(name: &str) -> Option<Form> {
 
 fn version_free(pattern: &str, name: &str) -> bool {
     let Some((head, tail)) = pattern.split_once(AT_VERSION) else { return pattern == name };
-    name.len() > head.len() + tail.len() && name.starts_with(head) && name.ends_with(tail) && version_of(&name[head.len()..name.len() - tail.len()]).is_some()
+    let Some(said) = name.strip_prefix(head).and_then(|n| n.strip_suffix(tail)) else { return false };
+    version_of(KIND_WORDS.iter().find_map(|w| said.strip_suffix(w)).unwrap_or(said)).is_some()
 }
 
 pub fn fetch(src: &Source, rel: &Release, dir: &Path, stop: &AtomicBool, count: &dyn Fn(u64, u64), stage: &dyn Fn(u8)) -> Fetched {

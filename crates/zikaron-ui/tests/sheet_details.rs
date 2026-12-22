@@ -266,3 +266,57 @@ fn a_sheet_widens_to_the_keys_it_lays() {
     let card = zikaron_ui::probe::sheets(&f.ctx).into_iter().filter(|s| s.id == "wide-keys").map(|s| s.card).last().expect("drawn");
     assert!(card.width() > tokens::SHEET_W, "widened: {card:?}");
 }
+
+#[test]
+fn a_note_at_a_sheets_foot_stands_off_the_keys_on_both_its_sides() {
+    let long = "The archive is being sealed again with the new key; keep this window open until it is done, or the old key stays in use.";
+    for words in [long, "Verifying\u{2026}"] {
+        for leaves in [true, false] {
+            let mut f = Frames::new();
+            let at: Cell<(Rect, Option<Rect>)> = Cell::new((Rect::NOTHING, None));
+            let draw = |ctx: &egui::Context| {
+                let mut unit = ();
+                let _ = sheet::show(ctx, sheet::Spec::new("note-foot", tokens::SHEET_W), &mut unit, |ui, _| sheet::title(ui, "Seal again", ""), |ui, _| {
+                    let go = button::show(ui, button::Key::new("Continue", button::Role::Primary)).rect;
+                    let left = leaves.then(|| sheet::leave(ui, "Cancel", true).rect);
+                    sheet::foot_note(ui, words);
+                    at.set((go, left));
+                });
+            };
+            let mut out = f.run(0.1, vec![], true, draw);
+            for _ in 0..12 {
+                out = f.run(0.1, vec![], true, draw);
+            }
+            let note = texts(&out).into_iter().find(|(t, _)| t.replace('\n', " ").contains(&words[..9])).expect("the note drawn").1;
+            let (go, left) = at.get();
+            assert!(go.left() - note.right() >= sheet::LEAVE_APART - 0.5, "{words} (a key at its left: {leaves}): the note ends at {} and the key begins at {}; victim: one reading a long note that runs into the key", note.right(), go.left());
+            if let Some(l) = left {
+                assert!((note.left() - l.right() - sheet::LEAVE_APART).abs() <= 1.0, "{words}: {} after the key that leaves, at {}", note.left(), l.right());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_note_in_a_sheets_body_keeps_the_whole_width() {
+    let mut f = Frames::new();
+    let wide = Cell::new((0.0_f32, 0.0_f32));
+    let words = "word ".repeat(60);
+    let draw = |ctx: &egui::Context| {
+        let mut unit = ();
+        let _ = sheet::show(ctx, sheet::Spec::new("note-body", tokens::SHEET_W), &mut unit, |ui, _| {
+            sheet::title(ui, "Title", "");
+            let room = ui.available_width();
+            let from = ui.cursor().left();
+            sheet::foot_note(ui, words.trim());
+            wide.set((room, from));
+        }, |_, _| ());
+    };
+    let mut out = f.run(0.1, vec![], true, draw);
+    for _ in 0..12 {
+        out = f.run(0.1, vec![], true, draw);
+    }
+    let note = texts(&out).into_iter().find(|(t, _)| t.starts_with("word")).expect("the note drawn").1;
+    let (room, from) = wide.get();
+    assert!(from + room - note.right() < 40.0, "no keys beside it: the words run to the card's edge: {} of {}", note.right() - from, room);
+}

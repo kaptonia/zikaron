@@ -81,6 +81,13 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
         None => return Err(crate::fault::Fault::known(crate::fault::Known::NoHome, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail005).to_string()))),
     }
     let got = crate::firstrun::adopt(std::path::Path::new(dir), home);
+    match crate::restorex::read(home) {
+        Ok(s) => shell.unfetched = s,
+        Err(f) => {
+            shell.unfetched = Some(crate::restorex::State::Unfetched);
+            shell.faults.push(f);
+        }
+    }
     shell.source_changed(crate::shell::Source::Ledger);
     shell.book_changed();
     shell.count_here();

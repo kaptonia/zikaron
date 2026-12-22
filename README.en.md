@@ -4,7 +4,7 @@
 
 Version 0.2.4
 
-Latest interim release: [0.2.4.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.4.1) (not anchored)
+Latest preview: [0.2.4.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.4.1) (not anchored)
 
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
 

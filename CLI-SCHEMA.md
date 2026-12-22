@@ -163,9 +163,9 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `network-choose`: the network of a home with no ledger, or with a ledger but no writing chain yet; needs `--name` (a deployment name or `custom`); `mainnet` lays Ethereum mainnet writing with OP Mainnet and Base watched, a test row Sepolia writing with OP Sepolia and Base Sepolia watched; `network`, `filled`.
 - `home-measure`: this home's size; `bytes`, `entries`, `records`.
 - `home-cap`: size cap; needs `--bytes`; `bytes`.
-- `take-writer`: make this machine the home's writer; `path`, `mode`.
+- `take-writer`: make this machine the home's writer; `path`, `mode`. A home another machine wrote is then read-only (`LEDGER_NOT_FETCHED`) until its ledger is checked against the chain.
 - `ledger-fetch`: fetch the ledger from a machine backup; needs `--file`, `--backup-password-file`; `--on-conflict aside` sets the local home aside; `entries`, `path`, `aside?`.
-- `adopt`: adopt a plain ledger folder in place; needs `--dir`; `entries`, `linked`, `state`.
+- `adopt`: adopt a plain ledger folder in place; needs `--dir`; `entries`, `linked`, `state`. If it added entries, the home is then read-only (`LEDGER_NOT_FETCHED`) until its ledger is checked against the chain.
 - `mirror-export`: past the exit gate, the ledger mirror into `--out`; `path`, `entries`, `added`, `toppedUp`.
 - `home-change`: change to another home; needs `--dir`; `path`, `mode`.
 - `home-move`: move this home; needs `--dir`; `path`.

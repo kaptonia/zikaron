@@ -4791,6 +4791,10 @@
      "name": "every_temporary_name_this_product_writes_is_read_as_one"
     },
     {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
+    },
+    {
      "path": "crates/app/src/identity.rs",
      "name": "a_custom_cell_this_build_cannot_read_is_written_back_whole"
     },
@@ -8145,6 +8149,14 @@
     },
     {
      "path": "crates/zikaron-ui/tests/sheet_details.rs",
+     "name": "a_note_at_a_sheets_foot_stands_off_the_keys_on_both_its_sides"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/sheet_details.rs",
+     "name": "a_note_in_a_sheets_body_keeps_the_whole_width"
+    },
+    {
+     "path": "crates/zikaron-ui/tests/sheet_details.rs",
      "name": "a_pass_drawn_by_nobody_does_not_bring_the_sheet_again"
     },
     {
@@ -8408,6 +8420,10 @@
     {
      "path": "crates/app/src/home.rs",
      "name": "every_temporary_name_this_product_writes_is_read_as_one"
+    },
+    {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
     },
     {
      "path": "crates/app/src/landing.rs",
@@ -10408,6 +10424,10 @@
     {
      "path": "crates/app/src/home.rs",
      "name": "every_temporary_name_this_product_writes_is_read_as_one"
+    },
+    {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
     },
     {
      "path": "crates/app/src/machine.rs",
@@ -12836,6 +12856,10 @@
     {
      "path": "crates/app/tests/update_check.rs",
      "name": "a_package_held_to_its_checksum_only_comes_back_as_that_after_a_restart"
+    },
+    {
+     "path": "crates/app/tests/update_check.rs",
+     "name": "a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machines_too"
     },
     {
      "path": "crates/app/tests/update_check.rs",

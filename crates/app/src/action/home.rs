@@ -94,11 +94,15 @@ pub(super) fn take_writer(shell: &mut Shell) -> Result<(String, crate::lock::Mod
     let as_seat = opened_as(home.root());
     let as_seat = as_seat.as_ref().map(|(i, s)| (i.as_str(), *s));
     crate::local::check_label(home.root(), as_seat, false)?;
+    let state = crate::restorex::came_from_elsewhere(home)?;
     lock.take_over(home)?;
     let label = crate::local::check_label(home.root(), as_seat, true);
     if let Err(f) = label {
         shell.faults.push(f);
     }
+    shell.unfetched = Some(state);
+    shell.tail_asked = None;
+    tail_if_due(shell);
     Ok((root, crate::lock::Mode::Writer))
 }
 
@@ -118,7 +122,10 @@ pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::
     let Some((id, seat, left)) = seat_home_left(&at)? else { return open_home(shell, root) };
     let was = follow(&id, seat, &left, &at, &at.display().to_string())?;
     match open_home_at(shell, &at.display().to_string(), true) {
-        Ok(mode) => Ok(mode),
+        Ok(mode) => {
+            reseated(shell);
+            Ok(mode)
+        }
         Err(f) => {
             if let Some(was) = was {
                 if let Err(back) = follow(&id, seat, &at, &left, &was) {
@@ -127,6 +134,13 @@ pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::
             }
             Err(f)
         }
+    }
+}
+
+fn reseated(shell: &mut Shell) {
+    match crate::register::view() {
+        Ok(v) => shell.seat_identities(Some(v)),
+        Err(f) => shell.faults.push(f),
     }
 }
 
@@ -149,7 +163,7 @@ pub(super) fn open_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mo
         .ok()
         .flatten()
         .and_then(|(row, seat)| row.home(seat))
-        .map(|h| h == std::path::Path::new(root.trim()))
+        .map(|h| crate::home::same_place(&h, std::path::Path::new(root.trim())))
         .unwrap_or(false);
     open_home_at(shell, root, !identity_home)
 }
@@ -364,6 +378,7 @@ pub(super) fn migrate_landed(shell: &mut Shell, old: &std::path::Path, root: &st
     if let Err(f) = crate::home::machine_dir().and_then(|m| crate::kitsindex::rebase(&m, &old, moved.root())) {
         shell.faults.push(f);
     }
+    reseated(shell);
     shell.home = Some(moved);
     shell.lock = Some(lock);
     shell.reread_kits();

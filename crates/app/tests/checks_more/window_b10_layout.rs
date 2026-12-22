@@ -317,6 +317,9 @@ fn the_proxy_section_draws_no_now_line_and_still_saves() {
 
 #[test]
 fn a_new_grants_record_is_chosen_in_a_sheet() {
+    if super::alone_in(module_path!(), "a_new_grants_record_is_chosen_in_a_sheet") {
+        return;
+    }
     english(|| {
         let ctx = egui::Context::default();
         let shell = probe_shell(&ctx);
@@ -349,6 +352,9 @@ fn a_new_grants_record_is_chosen_in_a_sheet() {
 
 #[test]
 fn the_first_rows_lit_block_is_as_tall_as_the_next_rows() {
+    if super::alone_in(module_path!(), "the_first_rows_lit_block_is_as_tall_as_the_next_rows") {
+        return;
+    }
     english(|| {
         let ctx = egui::Context::default();
         let shell = probe_shell(&ctx);
@@ -376,6 +382,9 @@ fn the_first_rows_lit_block_is_as_tall_as_the_next_rows() {
 
 #[test]
 fn the_grantees_home_counts_what_waits_for_the_chain_as_the_records_page_does() {
+    if super::alone_in(module_path!(), "the_grantees_home_counts_what_waits_for_the_chain_as_the_records_page_does") {
+        return;
+    }
     english(|| {
         let ctx = egui::Context::default();
         let mut shell = probe_shell(&ctx);

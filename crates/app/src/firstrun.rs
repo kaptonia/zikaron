@@ -111,6 +111,9 @@ pub fn adopt(dir: &std::path::Path, into: &Home) -> Result<Adopted, Fault> {
     if let Some(root) = root {
         zikaron_seal::pens::may_write(&crate::home::machine_dir()?, &root)?;
     }
+    if items.iter().any(|b| !have.contains(b)) {
+        crate::restorex::came_from_elsewhere(into)?;
+    }
     let book = into.ledger()?;
     let mut linked = 0;
     for b in &items {

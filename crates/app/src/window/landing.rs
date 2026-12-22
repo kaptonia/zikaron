@@ -256,7 +256,6 @@ mod said_tests {
 
     #[test]
     fn a_first_level_read_says_what_it_read_and_an_audit_its_conclusion() {
-        crate::lang::set(crate::lang::Lang::En);
         let said = said_of_reading("", 0, 2, 1);
         assert_eq!(said, fill2(Key::SaidDiligenceRead, "2", "1"));
         assert!(!said.contains(t(Key::OnlyAnchors)), "{said}");

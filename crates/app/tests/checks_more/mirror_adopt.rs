@@ -142,6 +142,12 @@ fn a_home_that_adopted_a_ledger_starts_no_other() {
     let (mut shell, at) = fresh_home("adopted-first");
     assert!(matches!(apply(&mut shell, Action::Adopt { dir: fixture().display().to_string() }), Applied::AdoptedInPlace { .. }));
     match apply(&mut shell, Action::Genesis { statement: "another".into() }) {
+        Applied::Trouble(f) => assert_eq!(f.which(), Some(app::fault::Known::LedgerNotFetched), "before the adopted one is checked"),
+        other => panic!("refused: {other:?}"),
+    }
+    app::restorex::clear(shell.home.as_ref().expect("a home")).expect("as once checked");
+    shell.unfetched = None;
+    match apply(&mut shell, Action::Genesis { statement: "another".into() }) {
         Applied::Trouble(f) => assert!(f.said().starts_with(app::fault::Known::AlreadyRooted.as_str()), "{}", f.said()),
         other => panic!("refused: {other:?}"),
     }

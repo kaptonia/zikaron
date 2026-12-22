@@ -20,7 +20,6 @@ impl Bench {
         let home = root.join("h");
         let machine = app::home::machine_dir().expect("machine");
         std::fs::create_dir_all(&machine).expect("machine");
-        let machine = std::fs::canonicalize(&machine).expect("machine");
         let mut shell = boot();
         let home = home_with_genesis(&mut shell, &home);
         shell.drain();

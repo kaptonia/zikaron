@@ -321,6 +321,8 @@ const FOOT_ABOVE: f32 = 34.0;
 
 pub const LEAVE_APART: f32 = 24.0;
 
+pub const TITLE_APART: f32 = tokens::S4;
+
 const BODY_FOOT: f32 = 4.0;
 
 const SIDE: i8 = tokens::SHEET_SIDE as i8;
@@ -358,7 +360,7 @@ pub fn title(ui: &mut egui::Ui, s: &str, sub: &str) {
             paint::text(ui, sub, Type::Note, c(C::Ink2));
         }
     });
-    ui.add_space(6.0 - tokens::S3);
+    ui.add_space(TITLE_APART - tokens::S3);
 }
 
 pub fn busy_note(ui: &mut egui::Ui, s: &str, centred: bool) {
@@ -401,6 +403,9 @@ fn foot_row_id() -> egui::Id {
 pub fn foot_note(ui: &mut egui::Ui, s: &str) {
     if s.is_empty() {
         return;
+    }
+    if ui.layout().prefer_right_to_left() {
+        ui.add_space(LEAVE_APART - ui.spacing().item_spacing.x);
     }
     let room = ui.available_width();
     let g = paint::wrapped(ui, s, Type::Small.font(), c(C::Ink2), Type::Small.line(), room);

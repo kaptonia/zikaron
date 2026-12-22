@@ -472,3 +472,52 @@ fn the_ledger_to_fetch_is_chosen_on_a_row_with_its_key_at_the_end_and_no_box_in_
     }
     app::lang::set(app::lang::Lang::Zh);
 }
+
+fn sheet_scenes(role: app::roles::Role) -> Vec<app::window::Scene> {
+    app::window::scenes(role).into_iter().filter(|sc| matches!(sc, app::window::Scene::Sheet(..))).collect()
+}
+
+#[test]
+fn what_is_under_a_sheets_title_stands_off_it_by_one_measure() {
+    if super::alone_in(module_path!(), "what_is_under_a_sheets_title_stands_off_it_by_one_measure") {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut s = sheets_shell(&ctx, "title");
+    let mut wrong: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for lang in app::lang::Lang::ALL {
+        app::lang::set(lang);
+        for role in [app::roles::Role::Author, app::roles::Role::Grantee] {
+            s.settings.role = role;
+            for sc in sheet_scenes(role) {
+                let name = sc.name();
+                let (back, g) = app::window::probe_geometry(&ctx, s, sc, W, H);
+                s = back;
+                let Some(sheet) = g.sheets.last() else { continue };
+                let card = sheet.card;
+                let line = zikaron_ui::tokens::Type::Sheet.line();
+                let inside = |r: &egui::Rect| card.expand(1.0).contains_rect(*r) && r.width() > 0.0;
+                let Some(title) = g.texts.iter().filter(|(_, r)| inside(r) && (r.top() - card.top() - 22.0).abs() < 4.0 && r.height() >= line - 2.0).map(|(_, r)| *r).next() else { continue };
+                let sub = g.texts.iter().find(|(t, r)| inside(r) && t == app::lang::t(app::lang::Key::MirrorNote)).map(|(_, r)| *r);
+                let from = sub.map_or(title.bottom(), |r| r.bottom());
+                let words = g.texts.iter().zip(&g.text_clips).filter(|(_, clip)| card.expand(1.0).contains_rect(**clip)).map(|(t, _)| t).map(|(t, r)| (format!("the words {t}"), *r));
+                let keys = g.widgets.iter().filter(|w| w.order == "Foreground" && w.rect.width() < card.width() - 1.0).map(|w| (format!("a widget {:?}", w.rect), w.rect));
+                let boxes = g.cards.iter().chain(&g.rows).map(|(n, r)| (format!("the box {n}"), *r));
+                let next = words.chain(keys).chain(boxes).filter(|(_, r)| inside(r) && r.top() >= from - 0.5).min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+                let Some((what, next)) = next.map(|(w, r)| (w, r.top())) else { continue };
+                let form = format!("{lang:?} {role:?} {} ({name}){}", sheet.id, if sub.is_some() { ", with a line under its title" } else { "" });
+                println!("GAP {:.1} {form}: {what}", next - from);
+                seen.push(sheet.id.clone());
+                if next - from < zikaron_ui::sheet::TITLE_APART - 1.0 {
+                    wrong.push(format!("{form}: {what} {:.1} under its title", next - from));
+                }
+            }
+        }
+    }
+    app::lang::set(app::lang::Lang::Zh);
+    seen.sort();
+    seen.dedup();
+    assert!(wrong.is_empty(), "victim: one whose first label sits against the sheet's title: {wrong:#?}");
+    assert!(seen.len() >= 35, "sheets read: {seen:?}");
+}

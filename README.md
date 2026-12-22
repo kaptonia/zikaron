@@ -4,7 +4,7 @@
 
 版本 0.2.4
 
-最新小版本 [0.2.4.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.4.1)（未锚定）
+最新预览版 [0.2.4.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.4.1)（未锚定）
 
 去中心化法权基础设施：<https://kaptonia.github.io/>
 

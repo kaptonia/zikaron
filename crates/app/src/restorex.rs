@@ -15,6 +15,14 @@ pub fn mark(home: &Home) -> Result<(), Fault> {
     write(home, &State::Unfetched)
 }
 
+pub fn came_from_elsewhere(home: &Home) -> Result<State, Fault> {
+    if let Ok(Some(s)) = read(home) {
+        return Ok(s);
+    }
+    mark(home)?;
+    Ok(State::Unfetched)
+}
+
 pub fn write(home: &Home, s: &State) -> Result<(), Fault> {
     crate::local::put(&home.dir(Slot::Settings), FILE, crate::local::Doc::Unfetched, &zikaron_seal::unfetched::render(s))
 }

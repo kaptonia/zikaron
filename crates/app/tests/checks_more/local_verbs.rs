@@ -139,7 +139,7 @@ fn the_six_answer_through_the_desktop_as_the_one_table_says() {
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
     shell.commit_settings(|s| s.put_write(31337, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     assert!(shell.door.is_some(), "the desktop's door is open");
     let h = home.display().to_string();
@@ -276,7 +276,7 @@ fn the_six_answer_by_the_credential_on_the_data_and_name_the_home() {
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
     shell.commit_settings(|s| s.put_write(31337, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let key = credentialed(&mut shell);
     drop(shell);
     let user = root.join("nobody");
@@ -499,7 +499,7 @@ fn the_keys_answer_through_the_desktop_and_the_vault_ones_stay_on_it() {
     let root = scratch("keysdesk");
     let mut shell = boot();
     import(&mut shell, WORDS, "a");
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let home = |shell: &Shell| shell.home.as_ref().map(|h| std::fs::canonicalize(h.root()).expect("home").display().to_string()).expect("a home");
     let h = home(&shell);
@@ -611,7 +611,7 @@ fn the_keys_and_the_vault_answer_by_the_credential_with_no_passcode_try() {
     let root = scratch("keysdata");
     let mut shell = boot();
     import(&mut shell, WORDS, "a");
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let first_home = shell.home.as_ref().map(|h| std::fs::canonicalize(h.root()).expect("home")).expect("a home");
     let key = credentialed(&mut shell);
     drop(shell);
@@ -772,7 +772,7 @@ fn the_home_verbs_answer_through_the_desktop() {
     let root = scratch("homedesk");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let h = home.display().to_string();
     #[cfg(unix)]
@@ -829,6 +829,10 @@ fn the_home_verbs_answer_through_the_desktop() {
     assert_eq!((r.exit, int(&r, "entries")), (0, n as u64), "{} / {}", r.stdout, r.stderr);
     assert!(Path::new(&placed(r.word("path"))).starts_with(placed(&mirrors)) && Path::new(&r.word("path")).is_dir() && r.member("toppedUp").is_some() && r.member("added").is_some(), "{}", r.stdout);
     let pw = owner_only(&root, "pw", "a-backup-password\n");
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    assert!(shell.unfetched.is_some(), "adopted, not yet checked against the chain");
+    answers!(apply(&mut shell, Action::CheckTail { every: false }), Applied::Started(Kind::Fetch));
+    flown(&mut shell, Kind::Fetch);
     let r = through(&mut shell, &["ledger-fetch", "--home", &h, "--file", &pw, "--backup-password-file", &pw], &user);
     assert_eq!((r.exit, r.reason()), (1, "E_NOTHING_TO_FETCH".to_string()), "nothing marked to fetch: {}", r.stdout);
     assert!(r.stderr.contains("no ledger waiting to be fetched") && !r.stderr.contains("not in this ledger"), "the line says what is so: {}", r.stderr);
@@ -872,7 +876,7 @@ fn the_home_verbs_answer_by_the_credential_on_the_home_the_data_has_open() {
     let root = scratch("homedata");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let key = credentialed(&mut shell);
     drop(shell);
     let user = root.join("nobody");
@@ -961,7 +965,7 @@ fn a_ledger_fetched_lands_whole_or_is_refused_unwritten() {
     let home = shell.home.as_ref().map(|x| std::fs::canonicalize(x.root()).expect("home")).expect("a home");
     let h = home.display().to_string();
     assert!(shell.unfetched.is_some(), "an imported identity is marked to fetch");
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     chained(&home, &super::rpc_node(on_chain));
     let hh = app::home::Home::open(&home).expect("home");
@@ -1058,7 +1062,7 @@ fn the_queue_verbs_answer_through_the_desktop() {
     let root = scratch("queuedesk");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("队列"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let h = home.display().to_string();
     let included = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1150,7 +1154,7 @@ fn the_queue_verbs_answer_by_the_credential() {
     let root = scratch("queuedata");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("队列"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let included = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let n = receipts_node(included.clone());
     answers!(apply_settled(&mut shell, Action::Genesis { statement: "上链队列".into() }), Applied::Genesised { .. });
@@ -1213,7 +1217,7 @@ fn a_batch_out_is_waited_on_then_resent_higher_by_the_credential() {
     let root = scratch("bumpdata");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("队列"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let (row, seat) = app::register::now_row_listed().expect("the register").expect("an identity");
     let me = row.address(seat).expect("a seated key").hex();
     let tx1 = hex32("5a");
@@ -1325,7 +1329,7 @@ fn a_home_that_cannot_wait_or_check_is_named_by_the_credential() {
     let root = scratch("queuecannot");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("队列"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     answers!(apply_settled(&mut shell, Action::Genesis { statement: "等不成".into() }), Applied::Genesised { .. });
     let genesis = head_id(&home);
     chained(&home, "http://127.0.0.1:1");
@@ -1421,7 +1425,7 @@ fn the_window_the_door_and_the_credential_each_write_the_questions_their_own_pro
     let root = scratch("asks");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("问链"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let n = receipts_node(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
     answers!(apply_settled(&mut shell, Action::Genesis { statement: "逐问落档".into() }), Applied::Genesised { .. });
     chained(&home, &n.url);
@@ -1510,7 +1514,7 @@ fn a_restored_ledger_is_written_on_no_road_before_its_end_is_checked_and_on_ever
     shell.hydrate(&app::home::Home::open(&home).expect("home")).expect("reread");
     answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
     let backup = backed_up(&mut shell, &root.join("备份"));
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let file = root.join("w.txt");
     std::fs::write(&file, b"a work").expect("a file");
@@ -1629,7 +1633,7 @@ fn a_clean_up_by_the_credential_with_the_links_unread_removes_nothing() {
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
     answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let out = root.join("listed.zkit");
     let pile = app::home::Home::open(&home).and_then(|x| x.ledger()).and_then(|l| l.pile()).expect("the entries").items;
@@ -1679,7 +1683,7 @@ fn a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_
     let url = node.url.clone();
     shell.commit_settings(|s| s.put_write(31337, app::key::Address([0x11; 20]), 0, vec![url])).expect("a chain");
     answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
-    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let machine = app::home::machine_dir().expect("machine");
     let user = user_pointing_at(&machine, &root);
     let key = credentialed(&mut shell);
     let ledger = home.join("ledger").display().to_string();
@@ -1700,5 +1704,196 @@ fn a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_
     assert_eq!(second.link, None, "victim: one who follows the new row's link and fetches the old package");
     let links = app::local::read(&machine.join(app::kitsindex::DIR).join(app::kitsindex::OVERRIDES), app::local::Doc::KitLinks).expect("the links").unwrap_or_default();
     assert!(!String::from_utf8_lossy(&links).contains("hand.example"), "void with its package, by this way too: {}", String::from_utf8_lossy(&links));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_home_another_machine_wrote_taken_over_is_written_on_no_road_before_its_end_is_checked() {
+    if super::alone_in(module_path!(), "a_home_another_machine_wrote_taken_over_is_written_on_no_road_before_its_end_is_checked") {
+        return;
+    }
+    let root = scratch("takenover");
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let node = node_that_may_be_down(up.clone());
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    chained(&home, &node.url);
+    let hh = app::home::Home::open(&home).expect("home");
+    shell.hydrate(&hh).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let machine = app::home::machine_dir().expect("machine");
+    let user = user_pointing_at(&machine, &root);
+    let file = root.join("w.txt");
+    std::fs::write(&file, b"a work").expect("a file");
+    let f = file.display().to_string();
+    let passcode = owner_only(&root, "passcode", PIN);
+    let (m, h, ledger) = (machine.display().to_string(), home.display().to_string(), home.join("ledger").display().to_string());
+    let elsewhere = || std::fs::write(app::lock::mark_path(&hh), format!("{}\n", "ab".repeat(16))).expect("another machine's mark");
+    let refused = |r: &Ran, road: &str| {
+        assert_eq!((r.exit, r.reason(), r.word("token")), (1, "E_READ_ONLY".to_string(), "LEDGER_NOT_FETCHED".to_string()), "{road}: victim: one who copies the data folder to a new machine, writes where the old one has written since, and cannot put it on chain: {} / {}", r.stdout, r.stderr);
+        assert_eq!(pile_of(&home), 1, "{road}: nothing written");
+    };
+    elsewhere();
+    shell.lock = None;
+    answers!(apply(&mut shell, Action::OpenHome { root: h.clone() }), Applied::Homed { mode: app::lock::Mode::OtherMachine, .. });
+    assert!(shell.unfetched.is_none(), "read only until taken over, nothing marked");
+    answers!(apply(&mut shell, Action::TakeWriter), Applied::Homed { mode: app::lock::Mode::Writer, .. });
+    flown(&mut shell, Kind::Fetch);
+    assert_eq!(a_note(&mut shell, &home), Err(Some(app::fault::Known::LedgerNotFetched)), "in the window: refused by name");
+    assert_eq!(pile_of(&home), 1, "in the window: nothing written");
+    let through_the_desktop = ["history", "--home", h.as_str(), "--file", f.as_str(), "--note", "n"];
+    refused(&through(&mut shell, &through_the_desktop, &user), "through the desktop");
+    let key = credentialed(&mut shell);
+    drop(shell);
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    let by_credential = ["history", "--ledger", ledger.as_str(), "--file", f.as_str()];
+    let by_passcode = ["history", "--ledger", ledger.as_str(), "--file", f.as_str(), "--passcode-file", passcode.as_str()];
+    refused(&alone(&by_credential, &user, &pass), "by the credential");
+    refused(&alone(&by_passcode, &user, &[]), "by the passcode file");
+
+    app::restorex::clear(&hh).expect("as a home never taken over");
+    elsewhere();
+    let r = alone(&["take-writer", "--data", &m], &user, &pass);
+    assert_eq!((r.exit, r.word("mode")), (0, "writer".to_string()), "{} / {}", r.stdout, r.stderr);
+    refused(&alone(&by_credential, &user, &pass), "taken over by the credential, then written by it");
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let r = alone(&["tail-check", "--data", &m], &user, &pass);
+    assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+    let r = alone(&by_credential, &user, &pass);
+    assert_eq!(r.exit, 0, "checked by the credential, then written by it: {} / {}", r.stdout, r.stderr);
+
+    app::restorex::write(&hh, &app::restorex::State::lacking(&["cd".repeat(32)])).expect("the chain found newer");
+    elsewhere();
+    let r = alone(&["take-writer", "--data", &m], &user, &pass);
+    assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+    assert!(matches!(app::restorex::read(&hh), Ok(Some(app::restorex::State::NewerElsewhere { missing: 1, .. }))), "one already found behind the chain stays so said");
+
+    app::restorex::write(&hh, &app::restorex::State::Unfetched).expect("not checked");
+    let mut shell = boot();
+    elsewhere();
+    answers!(apply(&mut shell, Action::OpenHome { root: h.clone() }), Applied::Homed { .. });
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    app::restorex::clear(&hh).expect("as a home never taken over");
+    shell.unfetched = None;
+    answers!(apply(&mut shell, Action::TakeWriter), Applied::Homed { .. });
+    assert!(shell.unfetched.is_some() && shell.tasks.in_flight(Kind::Fetch), "taken over with the network there: checked at once, nothing to press");
+    flown(&mut shell, Kind::Fetch);
+    assert_eq!(a_note(&mut shell, &home), Ok(()), "every record on chain is in the ledger: open");
+    assert_eq!(pile_of(&home), 3);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_ledger_adopted_in_place_is_written_only_once_checked_and_one_adding_nothing_changes_nothing() {
+    if super::alone_in(module_path!(), "a_ledger_adopted_in_place_is_written_only_once_checked_and_one_adding_nothing_changes_nothing") {
+        return;
+    }
+    let root = scratch("adoptedcheck");
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let node = node_that_may_be_down(up.clone());
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    chained(&home, &node.url);
+    let hh = app::home::Home::open(&home).expect("home");
+    shell.hydrate(&hh).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let old = root.join("明文账本");
+    let plain = zikaron_store::LedgerDir::open_or_create(&old).expect("a plain ledger");
+    for b in hh.ledger().and_then(|l| l.pile()).expect("its entries").items {
+        let id = zikaron::hexfmt::encode(&zikaron_glue::book::entry_id(&b));
+        plain.append(&zikaron_store::EntryName::parse(id.trim_start_matches("0x")).expect("a name"), &b).expect("written");
+    }
+    let second = root.join("另一处家");
+    answers!(apply(&mut shell, Action::ChangeHome { root: second.display().to_string() }), Applied::Homed { .. });
+    let home = std::fs::canonicalize(&second).expect("home");
+    chained(&home, &node.url);
+    let hh = app::home::Home::open(&home).expect("home");
+    shell.hydrate(&hh).expect("reread");
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    let n = 1;
+    let adopt = |shell: &mut Shell| answers!(apply(shell, Action::Adopt { dir: old.display().to_string() }), Applied::AdoptedInPlace { .. });
+    let empty = root.join("empty");
+    std::fs::create_dir_all(&empty).expect("empty");
+    assert!(matches!(apply(&mut shell, Action::Adopt { dir: empty.display().to_string() }), Applied::Trouble(_)));
+    assert!(shell.unfetched.is_none() && app::restorex::read(&hh).expect("reads").is_none(), "refused: nothing marked");
+    adopt(&mut shell);
+    flown(&mut shell, Kind::Fetch);
+    assert_eq!(pile_of(&home), n);
+    assert_eq!(a_note(&mut shell, &home), Err(Some(app::fault::Known::LedgerNotFetched)), "victim: one who takes in an older copy of a ledger written elsewhere since, and writes where the chain already holds an entry");
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(apply(&mut shell, Action::CheckTail { every: false }), Applied::Started(Kind::Fetch)));
+    flown(&mut shell, Kind::Fetch);
+    assert!(shell.unfetched.is_none(), "checked: open");
+    adopt(&mut shell);
+    assert!(shell.unfetched.is_none(), "the same ledger taken in again adds nothing: still open");
+    let third = root.join("第三处家");
+    answers!(apply(&mut shell, Action::ChangeHome { root: third.display().to_string() }), Applied::Homed { .. });
+    let home = std::fs::canonicalize(&third).expect("home");
+    chained(&home, &node.url);
+    let hh = app::home::Home::open(&home).expect("home");
+    let genesis = zikaron_glue::book::entry_id(&zikaron_store::LedgerDir::open(&old).and_then(|l| l.survey()).expect("the plain ledger").items[0]);
+    app::restorex::write(&hh, &app::restorex::State::lacking(&[zikaron::hexfmt::encode(&genesis).trim_start_matches("0x").to_string()])).expect("the chain found newer");
+    shell.hydrate(&hh).expect("reread");
+    adopt(&mut shell);
+    assert!(shell.tasks.in_flight(Kind::Fetch), "what it lacked taken in: checked again at once; victim: one told to fetch the ledger who does and stays paused");
+    flown(&mut shell, Kind::Fetch);
+    assert!(shell.unfetched.is_none() && app::restorex::read(&hh).expect("reads").is_none(), "and open, in the window and on disk");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_copied_home_changed_to_and_taken_over_in_the_window_opens_once_checked_with_no_restart() {
+    if super::alone_in(module_path!(), "a_copied_home_changed_to_and_taken_over_in_the_window_opens_once_checked_with_no_restart") {
+        return;
+    }
+    let root = scratch("changedto");
+    let node = node_that_may_be_down(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let mut shell = boot();
+    homed(&mut shell, &root.join("h"));
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    let copied = root.join("copied");
+    drop(app::home::Home::open_or_create(&copied).expect("a home"));
+    chained(&copied, &node.url);
+    std::fs::write(app::lock::mark_path(&app::home::Home::open(&copied).expect("home")), format!("{}\n", "ab".repeat(16))).expect("another machine's mark");
+    answers!(apply(&mut shell, Action::ChangeHome { root: copied.display().to_string() }), Applied::Homed { mode: app::lock::Mode::OtherMachine, .. });
+    answers!(apply(&mut shell, Action::TakeWriter), Applied::Homed { mode: app::lock::Mode::Writer, .. });
+    assert!(shell.unfetched.is_some(), "taken over: not yet checked");
+    flown(&mut shell, Kind::Fetch);
+    assert!(shell.unfetched.is_none(), "victim: one who points the app at the copied folder, takes over the writing, and stays paused until the app is started again: {:?}", shell.faults);
+    let moved = root.join("moved");
+    answers!(apply(&mut shell, Action::MigrateHome { to: moved.display().to_string() }), Applied::Started(Kind::Migrate));
+    flown(&mut shell, Kind::Migrate);
+    let at = |s: &Shell| s.identities.as_ref().and_then(|r| r.now()).and_then(|(r, seat)| r.home(seat)).map(|p| std::fs::canonicalize(p).expect("there"));
+    assert_eq!(at(&shell), Some(std::fs::canonicalize(&moved).expect("moved")), "moved: the identity in hand is at the new place too");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_opened_by_another_spelling_of_its_path_is_the_same_home_when_its_check_lands() {
+    if super::alone_in(module_path!(), "a_home_opened_by_another_spelling_of_its_path_is_the_same_home_when_its_check_lands") {
+        return;
+    }
+    let root = scratch("spelling");
+    let node = node_that_may_be_down(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    chained(&home, &node.url);
+    shell.hydrate(&app::home::Home::open(&home).expect("home")).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    app::restorex::write(&app::home::Home::open(&home).expect("home"), &app::restorex::State::Unfetched).expect("as a restore leaves it");
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&root, &link).expect("a link to the folder that holds it");
+    answers!(apply(&mut shell, Action::ChangeHome { root: link.join("h").display().to_string() }), Applied::Homed { mode: app::lock::Mode::Writer, .. });
+    let register = app::register::now_row_listed().expect("the register").and_then(|(r, s)| r.home(s)).expect("its home");
+    let hand = shell.home.as_ref().expect("a home").root().to_path_buf();
+    assert!(hand != register && app::home::same_place(&hand, &register), "two spellings of one home: {} and {}", hand.display(), register.display());
+    assert!(shell.unfetched.is_some());
+    let _ = apply(&mut shell, Action::CheckTail { every: false });
+    flown(&mut shell, Kind::Fetch);
+    assert!(app::restorex::read(&app::home::Home::open(&home).expect("home")).expect("reads").is_none(), "lifted on disk");
+    assert!(shell.unfetched.is_none(), "and in hand; victim: one whose data folder is reached through a link, who restores, is checked, and stays paused");
+    assert_eq!(a_note(&mut shell, &home), Ok(()));
     let _ = std::fs::remove_dir_all(&root);
 }

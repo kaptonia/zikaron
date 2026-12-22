@@ -16,6 +16,11 @@ fn turned(shell: app::shell::Shell, scene: &str, role: Role) -> (app::shell::She
     got
 }
 
+fn unwatched(s: &mut app::shell::Shell) {
+    let secs = s.machine.auto_lock_secs;
+    answers!(apply_settled(s, Action::SetAutoLock { on: false, secs }), Applied::AutoLockSet { on: false, .. });
+}
+
 fn recorded(tag: &str) -> app::shell::Shell {
     super::vault_open();
     let ctx = egui::Context::default();
@@ -40,6 +45,7 @@ fn recorded(tag: &str) -> app::shell::Shell {
     }
     assert!(s.rows.as_ref().is_some_and(|(r, _)| r.iter().any(|x| x.kind == zikaron_glue::book::Kind::History)), "a recorded work in the rows");
     let _ = apply_settled(&mut s, Action::SetLang { lang: Lang::Zh });
+    unwatched(&mut s);
     s
 }
 
@@ -132,6 +138,7 @@ fn the_window_speaks_the_language_of_the_home_it_moves_to_on_every_way_there() {
     super::vault_open();
     let ctx = egui::Context::default();
     let mut s = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    unwatched(&mut s);
     let a = import_words(&mut s, "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about", "a");
     let author = root(&s);
     spoken(&mut s, Lang::En);

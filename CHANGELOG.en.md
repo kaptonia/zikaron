@@ -4,13 +4,13 @@
 
 ## 0.2.4.1
 
-An interim release on top of 0.2.4: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page, and a full release's update check does not offer it unless "Receive interim releases" is on under "Settings › About". That switch starts with this version, so from 0.2.4 download it from the release page.
+A preview release on top of 0.2.4: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page, and a full release's update check does not offer it unless "Receive interim releases" (its name in this build; "Receive preview releases" from the next one) is on under "Settings › About". That switch starts with this version, so from 0.2.4 download it from the release page.
 
 This version comes with three chains, Ethereum Mainnet, OP Mainnet and Base; reads the logs of the chains it knows from a log index node by default; shows in the grant list which grant replaces which; and on the command line names refusals more exactly, with a line saying what to do.
 
 ### Known issue
 
-- After restoring from an older whole-machine backup, **press "Sync" at the bottom of the sidebar first**, and write new entries only once the ledger has been checked against the chain. An entry written before that may fork from one already on chain and is stopped when it is sent. The next interim release fixes this.
+- After restoring from an older whole-machine backup, **press "Sync" at the bottom of the sidebar first**, and write new entries only once the ledger has been checked against the chain. An entry written before that may fork from one already on chain and is stopped when it is sent. The next preview release fixes this.
 
 ### Upgrading from 0.2.4
 
@@ -39,10 +39,10 @@ This version comes with three chains, Ethereum Mainnet, OP Mainnet and Base; rea
 - Logs of the preset contracts are read from their deployment block, even when the start block given is earlier.
 - Every command-line verb that reads the chain through `--endpoint` takes `--log-index`, and so does `mcp`.
 
-### Interim releases and updates
+### Preview releases and updates
 
-- "Settings › About" has **"Receive interim releases"**: with it on, the update check looks at full and interim releases and takes the highest. It is off by default on a full release and on by default on an interim one. An interim release is checked against its checksum only, says "Not on chain; only its checksum was checked", and is never downloaded by itself. Turning the switch off deletes an interim installer already downloaded.
-- An interim release has a four-part version number, such as 0.2.4.1.
+- "Settings › About" has **"Receive interim releases"**: with it on, the update check looks at full and preview releases and takes the highest. It is off by default on a full release and on by default on a preview one. A preview release is checked against its checksum only, says "Not on chain; only its checksum was checked", and is never downloaded by itself. Turning the switch off deletes a preview installer already downloaded.
+- A preview release has a four-part version number, such as 0.2.4.1.
 
 ### Grants and record kits
 

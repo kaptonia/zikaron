@@ -487,3 +487,61 @@ fn the_switch_has_three_states_and_only_a_choice_is_written() {
     let bent = String::from_utf8(to_bytes(&on).expect("written")).expect("text").replace("\"update_small\":true", "\"update_small\":1");
     assert!(from_bytes(bent.as_bytes()).is_err(), "another shape is refused");
 }
+
+#[test]
+fn a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machines_too() {
+    let here = (0, 2, 4, 1);
+    let sums_and_kit = [u::SUMS, "z.zkit"];
+    let found = |v: &str, names: &[&str], pre: bool, name_for: &dyn Fn(u::Version) -> Option<String>| {
+        let all: Vec<&str> = names.iter().chain(&sums_and_kit).copied().collect();
+        match u::pick(format!("[{}]", release(&format!("v{v}"), &all, false, pre)).as_bytes(), here, true, name_for) {
+            Some(Listed::Newer(r)) => (r.package.name.clone(), r.package.url.clone(), r.on_chain()),
+            other => panic!("{names:?}: {other:?}; victim: one whose app sees a new release and says there is no package for this machine"),
+        }
+    };
+    let forms: [(&str, &str, bool, bool, &str, &str); 6] = [
+        ("macos", "aarch64", false, false, "ZIKARON-", "-macos-arm64.dmg"),
+        ("linux", "x86_64", true, false, "ZIKARON-", "-x86_64.AppImage"),
+        ("linux", "x86_64", false, false, "zikaron-desk_", "_amd64.deb"),
+        ("windows", "x86_64", false, true, "ZIKARON-", "-windows-x86_64.msi"),
+        ("windows", "x86_64", false, false, "ZIKARON-", "-windows-x86_64.zip"),
+        ("macos", "aarch64", false, false, "ZIKARON-", "-macos-arm64.dmg"),
+    ];
+    for (os, arch, appimage, installed, head, tail) in forms {
+        let ours = |v: u::Version| u::name_for(v, os, arch, appimage, installed);
+        for (v, pre, own, other) in [("0.2.4.2", true, "-preview", "-stable"), ("0.2.5", false, "-stable", "-preview")] {
+            let of = |word: &str| format!("{head}{v}{word}{tail}");
+            let (plain, worded, crossed) = (of(""), of(own), of(other));
+            for (names, want) in [
+                (vec![&plain], &plain),
+                (vec![&worded], &worded),
+                (vec![&crossed], &crossed),
+                (vec![&plain, &worded], &worded),
+                (vec![&worded, &plain], &worded),
+                (vec![&crossed, &worded, &plain], &worded),
+                (vec![&crossed, &plain], &crossed),
+            ] {
+                let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
+                let (name, url, on_chain) = found(v, &names, pre, &ours);
+                assert_eq!((&name, url), (want, format!("https://h.test/{want}")), "{names:?}");
+                assert_eq!(on_chain, !pre, "{names:?}: the word in a name does not say which kind a release is; its version does");
+            }
+            let near = [of("-beta"), of("-Preview"), format!("{head}{v}-preview-preview{tail}"), format!("{head}{v}.preview{tail}"), format!("{head}0.2.9-preview{tail}")];
+            let near: Vec<&str> = near.iter().map(String::as_str).chain(sums_and_kit).collect();
+            let got = u::pick(format!("[{}]", release(&format!("v{v}"), &near, false, pre)).as_bytes(), here, true, &ours);
+            assert!(!matches!(got, Some(Listed::Newer(_))), "{near:?}: no other word is taken: {got:?}");
+        }
+    }
+    let line = |n: &str, d: &str| format!("{}  {n}\n", d.repeat(32));
+    let sums = [line("ZIKARON-0.2.4.2-macos-arm64.dmg", "aa"), line("ZIKARON-0.2.4.2-preview-macos-arm64.dmg", "bb")].concat();
+    assert_eq!(u::sums_line(sums.as_bytes(), "ZIKARON-0.2.4.2-preview-macos-arm64.dmg").map(|d| d.trim_start_matches("0x").to_string()), Some("bb".repeat(32)), "the sums are read by the name taken");
+    let dir = tmp("worded-form");
+    for (file, form) in [("ZIKARON-0.2.4.2-preview-windows-x86_64.msi", u::Form::Msi), ("zikaron-desk_0.2.5-stable_amd64.deb", u::Form::Deb), ("ZIKARON-0.2.5-stable-x86_64.AppImage", u::Form::AppImage)] {
+        let at = dir.join(file);
+        std::fs::write(&at, b"package").expect("package");
+        let r = u::Ready { version: read("0.2.5"), path: at.clone(), digest: u::digest_of_file(&at).expect("digest"), block: 12 };
+        let seen = std::cell::Cell::new(None);
+        assert_eq!(u::open_checked(&r, &|_, f| { seen.set(f); true }), u::Did::Opened);
+        assert_eq!(seen.get(), Some(form), "{file}: opened as what it is; victim: one whose downloaded installer opens as an unknown file");
+    }
+}

@@ -426,3 +426,103 @@ fn a_backup_older_than_the_chain_restored_elsewhere_writes_only_after_the_newer_
     drop(chain);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn a_home_copied_to_another_machine_and_taken_over_writes_only_once_checked_against_the_chain() {
+    const TEST: &str = "a_home_copied_to_another_machine_and_taken_over_writes_only_once_checked_against_the_chain";
+    match std::env::var(ROLE).as_deref() {
+        Ok("lay") => {
+            let mut shell = opened(true);
+            lay(&mut shell);
+            on_chain(&mut shell);
+            return println!("SAID anchor={}", shell.anchor.map(|a| a.hex()).expect("a seated key"));
+        }
+        Ok("anchor") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            return anchor_all(&mut shell);
+        }
+        Ok("write and anchor") => {
+            let mut shell = opened(false);
+            assert_eq!(written(&mut shell, "the next entry"), "recorded", "{:?}", shell.faults);
+            return anchor_all(&mut shell);
+        }
+        Ok(role) if role.starts_with("backup ") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            let to = PathBuf::from(role.trim_start_matches("backup "));
+            let _ = apply_settled(&mut shell, Action::ExportBackup { pin: PIN.into(), password: BACKUP_PASSWORD.into(), again: BACKUP_PASSWORD.into(), dir: to.display().to_string() });
+            landed(&mut shell, app::task::Kind::Backup);
+            let made = std::fs::read_dir(&to).expect("the backups").flatten().next().expect("a backup").path();
+            return println!("SAID {}", made.display());
+        }
+        Ok(role) if role.starts_with("take over") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            let _ = apply(&mut shell, Action::ReadIdentities);
+            println!("SAID opened={:?}", shell.lock.as_ref().map(|l| l.mode()));
+            let taken = apply(&mut shell, Action::TakeWriter);
+            assert!(matches!(taken, Applied::Homed { mode: app::lock::Mode::Writer, .. }), "{taken:?}");
+            println!("SAID unchecked={}", match apply(&mut shell, Action::Annotate { subject: String::new(), note_md: "before the check".into() }) {
+                Applied::Trouble(f) => f.which().map(|k| k.as_str().to_string()).unwrap_or_default(),
+                other => format!("{other:?}"),
+            });
+            landed(&mut shell, app::task::Kind::Fetch);
+            shell.drain();
+            println!("SAID behind={}", matches!(shell.unfetched, Some(app::restorex::State::NewerElsewhere { missing: 1, .. })));
+            println!("SAID checked={}", written(&mut shell, "after the check"));
+            let new = role.trim_start_matches("take over").trim();
+            if !new.is_empty() {
+                let asked = apply(&mut shell, Action::FetchLedger { from: new.to_string(), password: BACKUP_PASSWORD.into() });
+                assert!(matches!(asked, Applied::Started(app::task::Kind::Fetch)), "{asked:?}");
+                landed(&mut shell, app::task::Kind::Fetch);
+                shell.drain();
+                println!("SAID fetched={}", written(&mut shell, "after the newer ledger"));
+            }
+            return said_home(&mut shell);
+        }
+        Ok(role) => panic!("{role}"),
+        Err(_) => {}
+    }
+    let Some(chain) = anvil() else {
+        eprintln!("anvil or forge is not on this machine: the local-chain check is not run");
+        return;
+    };
+    let work = scratch("taken-over");
+    let registry = deploy_registry(&chain.1, &work);
+    let nodes = format!("{} {}", chain.1, chain.1.replace("127.0.0.1", "localhost"));
+    let run = |role: &str, machine: &Path| -> Vec<String> {
+        let me = std::env::current_exe().expect("this test binary");
+        let out = std::process::Command::new(me).args([TEST, "--exact", "--nocapture", "--test-threads=1"]).env(ROLE, role).env(MACHINE, machine).env(NODE, &nodes).env(REGISTRY, &registry).output().expect("the child runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success() && text.contains("1 passed"), "{role}: {}\n{text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        text.lines().filter_map(|l| l.split_once("SAID ").map(|(_, said)| said.to_string())).collect()
+    };
+    let orig = work.join("one").join("machine");
+    let key = run("lay", &orig).join("");
+    rpc(&chain.1, "anvil_setBalance", &format!("[\"{}\",\"0x8ac7230489e80000\"]", key.trim_start_matches("anchor=")));
+    run("anchor", &orig);
+    run("write and anchor", &orig);
+    let copied = |to: &str| {
+        let at = work.join(to).join("machine");
+        copy_tree(&orig, &at);
+        std::fs::remove_file(at.join(app::lock::MACHINE_FILE)).expect("the copy is on another machine");
+        at
+    };
+    let (still, behind) = (copied("two"), copied("three"));
+    let has = |said: &[String], x: &str| assert!(said.iter().any(|l| l == x), "{x}; victim: one who copies the data folder to a new machine, takes over the writing, and signs where the chain already holds an entry: {said:?}");
+    let said = run("take over", &still);
+    for x in ["opened=Some(OtherMachine)", "unchecked=LEDGER_NOT_FETCHED", "behind=false", "checked=recorded"] {
+        has(&said, x);
+    }
+    assert!(said.last().is_some_and(|l| l.ends_with("entries=3")), "nothing written elsewhere since: checked, then open: {said:?}");
+    run("write and anchor", &orig);
+    let new = run(&format!("backup {}", work.join("new").display()), &orig).join("");
+    let said = run(&format!("take over {new}"), &behind);
+    for x in ["opened=Some(OtherMachine)", "unchecked=LEDGER_NOT_FETCHED", "behind=true", "checked=NEWER_ELSEWHERE", "fetched=recorded"] {
+        has(&said, x);
+    }
+    assert!(said.last().is_some_and(|l| l.ends_with("entries=4")), "the old machine's next entry fetched, then its own: {said:?}");
+    drop(chain);
+    let _ = std::fs::remove_dir_all(&work);
+}
