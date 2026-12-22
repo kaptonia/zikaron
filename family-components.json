@@ -2696,6 +2696,10 @@
     },
     {
      "path": "crates/app/tests/rerun.rs",
+     "name": "a_first_send_a_node_says_it_already_holds_is_not_taken_on_its_word"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
      "name": "a_hash_that_cannot_be_landed_sends_nothing"
     },
     {
@@ -2728,6 +2732,10 @@
     },
     {
      "path": "crates/app/tests/rerun.rs",
+     "name": "a_record_with_no_bytes_kept_is_signed_again_as_before"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
      "name": "a_rerun_asks_about_what_was_sent_before_signing_anything_new"
     },
     {
@@ -2744,7 +2752,7 @@
     },
     {
      "path": "crates/app/tests/rerun.rs",
-     "name": "held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce"
+     "name": "held_by_no_node_with_its_nonce_unused_the_same_bytes_go_out_again"
     },
     {
      "path": "crates/app/tests/rerun.rs",
@@ -2760,7 +2768,15 @@
     },
     {
      "path": "crates/app/tests/rerun.rs",
+     "name": "one_whose_cap_the_chain_has_passed_is_signed_again_at_that_nonce_at_a_price_that_replaces_it"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
      "name": "the_record_is_sealed_to_the_sending_key"
+    },
+    {
+     "path": "crates/app/tests/rerun.rs",
+     "name": "with_the_price_or_the_gas_unread_nothing_else_is_signed"
     },
     {
      "path": "crates/zikaron-anchor/src/send.rs",
@@ -2797,6 +2813,10 @@
     {
      "path": "crates/zikaron-anchor/src/send.rs",
      "name": "one_place_written_twice_is_one_place_for_a_receipt"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/send.rs",
+     "name": "one_sent_before_goes_again_as_it_was_unless_what_was_read_says_it_no_longer_can"
     },
     {
      "path": "crates/zikaron-anchor/src/send.rs",
@@ -6312,6 +6332,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
      "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
     },
     {
@@ -6831,6 +6855,10 @@
     {
      "path": "crates/app/tests/checks_more/gaps_r21b2.rs",
      "name": "which_kinds_are_renamed_is_judged_once"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
     },
     {
      "path": "crates/app/tests/checks_more/gate_landing.rs",
@@ -10550,6 +10578,10 @@
      "name": "what_does_not_read_is_answered_and_the_door_stays_open"
     },
     {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "with_the_links_unread_nothing_is_cleaned_or_dropped"
+    },
+    {
      "path": "crates/app/tests/checks_more/door_serial.rs",
      "name": "a_send_is_answered_by_its_own_landing_and_a_broadcast_never_reads_as_lost"
     },
@@ -11247,6 +11279,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_already_in_test_mode_choosing_the_test_row_again_moves_nothing"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_home_made_in_test_mode_adds_a_chain_of_its_own_moves_to_none_and_the_test_chain_is_otherwise_a_chain_like_any"
     },
     {
@@ -11299,6 +11335,14 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_log_index_cleared_by_hand_stays_away_when_public_nodes_return_and_one_withdrawn_with_the_nodes_comes_back"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_log_index_cleared_in_the_first_run_is_not_filled_in_again_when_the_page_is_opened_once_more"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_log_index_node_is_added_and_removed_beside_the_public_nodes_and_no_road_to_the_public_nodes_hands_it_out"
     },
     {
@@ -11308,6 +11352,10 @@
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_migration_is_taken_and_the_genesis_and_notes_of_this_law_are_not"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_preset_log_index_kept_beside_ones_own_is_idle_on_a_node_of_this_machine_whichever_way_the_chain_came_in"
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",

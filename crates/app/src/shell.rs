@@ -373,6 +373,7 @@ pub struct Shell {
     pub tail_asked: Option<u64>,
     pub tail_wanted: bool,
     pub tail_again: bool,
+    pub set_aside: Vec<std::path::PathBuf>,
     pub fetch_checks_tail: bool,
     pub unwritten_asked: Vec<std::path::PathBuf>,
     pub queue: crate::queue::Queue,
@@ -597,6 +598,7 @@ impl Shell {
             tail_asked: None,
             tail_wanted: false,
             tail_again: false,
+            set_aside: Vec::new(),
             fetch_checks_tail: false,
             queue: crate::queue::Queue::default(),
             sent: None,
@@ -2135,6 +2137,7 @@ impl Shell {
             tail_asked,
             tail_wanted,
             tail_again,
+            set_aside: _,
             sent,
             repo_since,
             grants,
@@ -2733,11 +2736,11 @@ impl Shell {
                                 }
                             }
                             Some((Err(f), _)) => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), ..Default::default() };
                                 self.faults.push(f.clone());
                             }
                             None => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), ..Default::default() };
                                 if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {
                                     self.leave(Keep::Queue { root });
                                 }

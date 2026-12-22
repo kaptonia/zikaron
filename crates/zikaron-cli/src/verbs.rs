@@ -663,6 +663,7 @@ pub(crate) fn anchor(a: &Args) -> Answer {
         }
         sent_answer(tx, confirm, wait)
     };
+    let mut held_raw: Option<Vec<u8>> = None;
     let mut nonce = None;
     if !before.is_empty() {
         match send::earlier(&mut *ep, &from, &before) {
@@ -672,7 +673,13 @@ pub(crate) fn anchor(a: &Args) -> Answer {
                 return answered(&tx, &c);
             }
             send::Earlier::Unread { tx, said } => return tx_unheard(&hexfmt::encode(&tx), &said),
-            send::Earlier::Unused { nonce: n } => nonce = Some(n),
+            send::Earlier::Unused { nonce: n } => {
+                nonce = Some(n);
+                held_raw = match sent::raw_at(&dir, &seal, n) {
+                    Ok(raw) => raw,
+                    Err(said) => return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&said))]),
+                };
+            }
             send::Earlier::Void => {
                 if let Err(said) = sent::void(&dir, &seal, &before) {
                     return out::unanswered(Reason::Unreachable, vec![(Key::Detail, s(&said))]);
@@ -718,7 +725,7 @@ pub(crate) fn anchor(a: &Args) -> Answer {
             Err(zikaron_send::batch::Fenced::TooEarly { head_time, after }) => return too_early(&fence_detail(chain_id, head_time, after)),
         }
     }
-    let mut land = |n: u64, tx: &[u8; 32]| sent::land(&dir, &seal, n, tx);
+    let mut land = |n: u64, tx: &[u8; 32], raw: &[u8]| sent::land(&dir, &seal, n, tx, Some(raw));
     let mut refused: Option<Result<(zikaron_send::Trouble, [u8; 20]), String>> = None;
     let mut funds = |ep: &mut dyn zikaron_anchor::rpc::Endpoint, need: u128, from: &[u8; 20]| {
         let params = Value::Arr(vec![Value::Str(hexfmt::encode(from)), Value::Str("latest".into())]);
@@ -736,7 +743,12 @@ pub(crate) fn anchor(a: &Args) -> Answer {
             }
         }
     };
-    let went = send::anchor_landed(&mut *ep, &key, chain_id, form, registry, &hashes, calldata, wait, nonce, &mut land, &mut funds);
+    let at = match (nonce, held_raw.as_deref()) {
+        (Some(nonce), Some(raw)) => send::At::Again { nonce, raw },
+        (Some(n), None) => send::At::Nonce(n),
+        (None, _) => send::At::Next,
+    };
+    let went = send::anchor_at(&mut *ep, &key, chain_id, form, registry, &hashes, calldata, wait, at, &mut land, &mut funds);
     match went {
         Ok((sent, _limit)) => answered(&sent.tx, &sent.confirm),
         Err(send::NotSent::Gas(no)) => match no {

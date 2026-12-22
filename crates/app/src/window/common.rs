@@ -298,7 +298,7 @@ pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
         Kind::Kit => &[Key::StageGather, Key::StageCheckOriginals, Key::StageWriteKit, Key::StageReadChain, Key::StageSeal],
         Kind::Badge => &[Key::StageGrantChain, Key::StageWriteBadge],
         Kind::Review => &[Key::StageReadChain, Key::StageReadUpstream],
-        Kind::Reconcile => &[Key::StageReconcile],
+        Kind::Reconcile => &[Key::StageCheckLedger],
         Kind::Archive => &[Key::DoMeasure],
         Kind::Publish => &[Key::StageFetchFiles],
         Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],

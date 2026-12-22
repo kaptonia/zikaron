@@ -1264,6 +1264,17 @@ pub struct Settled {
     pub forward: usize,
     pub back: usize,
     pub held: usize,
+    pub aside: Vec<(usize, PathBuf)>,
+}
+
+impl Settled {
+    pub fn aside_said(&self) -> Vec<Fault> {
+        self.aside.iter().map(|(n, at)| set_aside_said(*n, Some(at))).collect()
+    }
+}
+
+pub fn set_aside_said(n: usize, at: Option<&Path>) -> Fault {
+    Fault::known(Known::LocalSetAside, format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()))
 }
 
 fn settle_in(root: &Path, doc_of: &dyn Fn(&str) -> Option<Doc>, key: &LocalKey, back_all: bool, out: &mut Settled, kept: &mut Vec<PathBuf>) -> Result<(), Fault> {
@@ -1387,7 +1398,7 @@ pub fn settle_pending() -> Result<Settled, Fault> {
     if !never && !aside.is_empty() {
         match set_aside_unopenable(aside, &key) {
             Ok((0, _)) => {}
-            Ok((n, at)) => note_trouble(Fault::known(Known::LocalSetAside, format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()))),
+            Ok((n, at)) => out.aside.extend(at.map(|p| (n, p))),
             Err(f) => {
                 note_trouble(f);
                 kept.push(plan_path(&m, PLAN_ASIDE));
@@ -1397,7 +1408,7 @@ pub fn settle_pending() -> Result<Settled, Fault> {
     if !never && changed && kept.is_empty() {
         match clear_strays() {
             Ok((0, _)) => {}
-            Ok((n, at)) => note_trouble(Fault::known(Known::LocalSetAside, format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()))),
+            Ok((n, at)) => out.aside.extend(at.map(|p| (n, p))),
             Err(f) => note_trouble(f),
         }
     }
@@ -1425,7 +1436,10 @@ pub struct Opened {
 pub fn after_open() {
     let mut o = Opened::default();
     match settle_pending() {
-        Ok(s) => o.settled = s,
+        Ok(s) => {
+            o.troubles.extend(s.aside_said());
+            o.settled = s;
+        }
         Err(f) => o.troubles.push(f),
     }
     if let Ok(mut g) = OPENED.lock() {

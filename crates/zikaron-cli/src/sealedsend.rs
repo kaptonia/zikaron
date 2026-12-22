@@ -358,7 +358,7 @@ fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, i
     let signer = Key32(home.key);
     let sender = Sender { from: stuck.from, registry: at.registry };
     let nonce = stuck.nonce;
-    let sent = match batch::resend(&Home(home), b, stuck, fees, &signer, ask) {
+    let sent = match batch::again(&Home(home), b, stuck, fees, &signer, ask) {
         Ok(s) => s,
         Err(f) => match batch::out_on(&home.read_queue()?, &ids, stuck_chain).map(|(txs, _, _)| txs) {
             Some(txs) if txs != before => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),

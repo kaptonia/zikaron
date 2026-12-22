@@ -261,6 +261,12 @@ pub fn index_prefilled(cells: &[String]) -> String {
     log_index_for(cell(cp::CHAIN), cell(cp::CONTRACTS), cell(cp::NODES))
 }
 
+pub fn index_preset_in(cells: &[String]) -> bool {
+    use crate::chainpages as cp;
+    let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
+    log_index_for(cell(cp::CHAIN), cell(cp::CONTRACTS), "").split_whitespace().any(|u| cell(cp::INDEXES).split_whitespace().any(|x| x == u))
+}
+
 pub fn index_edited(cells: &[String]) -> bool {
     cells.get(crate::chainpages::INDEXES).is_some_and(|x| x.trim() != index_prefilled(cells))
 }
@@ -325,10 +331,26 @@ pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
     changed
 }
 
-pub fn index_offered(c: &mut zikaron_seal::ground::Chain) {
-    let kept = c.log_indexes.clone();
-    seed_log_indexes(c);
-    c.log_indexes = kept;
+fn mark_indexes(c: &mut zikaron_seal::ground::Chain, all: bool) {
+    let Some(row) = crate::deploy::of_chain(Some(c.chain_id), Some(crate::key::Address(c.registry))) else { return };
+    for u in row.log_indexes {
+        if (all || c.log_indexes.iter().any(|x| x == u)) && !c.log_indexes_seeded.iter().any(|x| x == u) {
+            c.log_indexes_seeded.push(u.to_string());
+        }
+    }
+}
+
+pub fn index_listed(c: &mut zikaron_seal::ground::Chain) {
+    mark_indexes(c, false);
+}
+
+pub fn index_offered(c: &mut zikaron_seal::ground::Chain, cleared: bool) {
+    let shown = cleared || zikaron_anchor::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes);
+    mark_indexes(c, shown);
+}
+
+pub fn index_cleared(c: &zikaron_seal::ground::Chain) -> bool {
+    crate::deploy::of_chain(Some(c.chain_id), Some(crate::key::Address(c.registry))).is_some_and(|row| row.log_indexes.iter().any(|u| c.log_indexes_seeded.iter().any(|x| x == u) && !c.log_indexes.iter().any(|x| x == u)))
 }
 
 pub fn online(v: &Verdicts) -> bool {

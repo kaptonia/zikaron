@@ -128,6 +128,8 @@ fn stuck_at(base: u64, cap: u64, left: Vec<String>) -> Stuck {
         offer: Offer::Resend { fees: fees(cap), base_now: base * GWEI },
         left: left.into_iter().map(zikaron_send::Why::Text).collect(),
         unpriced: None,
+        need: None,
+        replay: None,
     }
 }
 

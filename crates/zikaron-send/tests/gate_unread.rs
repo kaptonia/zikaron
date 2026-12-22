@@ -27,7 +27,7 @@ fn the_queue_tells_where_each_entry_went_and_whether_it_was_sent() {
         ],
         anchored: vec![(format!("0x{}", id(3)), 7)],
         blocks: vec![Block { id: format!("0x{}", id(4)), tx: "0x02".into(), chain: 5, block: 9 }],
-        passed: Vec::new(),
+        ..Queue::default()
     };
     assert_eq!(placed_in(&q), vec![at(1, 5, false), at(2, 7, true), at(3, 7, true), at(4, 5, true)]);
 }

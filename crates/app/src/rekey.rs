@@ -53,8 +53,9 @@ pub fn set_primary(id: &str, pin: &str) -> Result<(), Fault> {
         return Err(f);
     }
     crate::local::cut_point(crate::local::Cut::AfterCommit)?;
-    if let Err(f) = crate::local::settle_pending() {
-        crate::local::note_trouble(f);
+    match crate::local::settle_pending() {
+        Ok(s) => s.aside_said().into_iter().for_each(crate::local::note_trouble),
+        Err(f) => crate::local::note_trouble(f),
     }
     Ok(())
 }

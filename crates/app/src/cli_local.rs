@@ -316,7 +316,7 @@ pub fn action_of(verb: &str, args: &[(String, String)]) -> Result<Action, Misuse
             if verb == "chain-test" {
                 Action::CheckChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book }
             } else {
-                Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book }
+                Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, index_cleared: false, registry, revocations, book }
             }
         }
         "chain-remove" => Action::RemoveChain { chain: need("chain")?.to_string() },

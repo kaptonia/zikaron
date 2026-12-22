@@ -455,10 +455,12 @@ impl Win {
                 esc = out.esc;
                 if let Some(p) = dropped.as_ref().and_then(|d| self.one_drop(d, now)) {
                     self.ux.id_ks_path = p;
+                    self.ux.id_trouble = None;
                 }
                 if let Some(p) = picked {
                     if tab == ImportTab::File {
                         self.ux.id_ks_path = p;
+                        self.ux.id_trouble = None;
                     } else {
                         self.ux.id_dir = p;
                     }

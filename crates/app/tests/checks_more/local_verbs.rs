@@ -1454,3 +1454,206 @@ fn the_window_the_door_and_the_credential_each_write_the_questions_their_own_pro
     assert_eq!(asks_in(&file).len(), door.len(), "the window's file takes none of the command line's");
 }
 
+fn node_that_may_be_down(up: std::sync::Arc<std::sync::atomic::AtomicBool>) -> super::a8_send::Node {
+    use super::a8_send::{node, Reply as Says};
+    node(move |m, _| match on_chain(m).filter(|_| up.load(std::sync::atomic::Ordering::SeqCst)) {
+        Some(v) => Says::Result(v),
+        None => Says::Close,
+    })
+}
+
+fn flown(shell: &mut Shell, kind: Kind) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while (shell.tasks.in_flight(kind) || shell.tasks.in_flight(Kind::Keep)) && std::time::Instant::now() < until {
+        shell.drain();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    shell.drain();
+}
+
+fn backed_up(shell: &mut Shell, to: &Path) -> String {
+    let started = apply_settled(shell, Action::ExportBackup { pin: PIN.into(), password: BACKUP_PASSWORD.into(), again: BACKUP_PASSWORD.into(), dir: to.display().to_string() });
+    assert!(matches!(started, Applied::Started(Kind::Backup)), "{started:?}");
+    flown(shell, Kind::Backup);
+    files_under(to).into_iter().find(|p| p.is_file()).expect("a backup").display().to_string()
+}
+
+fn restored_here(shell: &mut Shell, backup: &str, how: app::action::RestoreHow) -> PathBuf {
+    let got = apply_settled(shell, Action::RestoreBackup { path: backup.to_string(), password: BACKUP_PASSWORD.into(), how });
+    assert!(matches!(got, Applied::BackupRestored(_)), "{got:?}");
+    shell.drain();
+    shell.home.as_ref().map(|x| std::fs::canonicalize(x.root()).expect("home")).expect("the restored home open")
+}
+
+fn pile_of(home: &Path) -> usize {
+    app::home::Home::open(home).and_then(|x| x.ledger()).and_then(|l| l.pile()).map(|p| p.items.len()).unwrap_or(0)
+}
+
+fn a_note(shell: &mut Shell, home: &Path) -> Result<(), Option<app::fault::Known>> {
+    match apply(shell, Action::Annotate { subject: head_id(home), note_md: "after the restore".into() }) {
+        Applied::Trouble(f) => Err(f.which()),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn a_restored_ledger_is_written_on_no_road_before_its_end_is_checked_and_on_every_road_after() {
+    if super::alone_in(module_path!(), "a_restored_ledger_is_written_on_no_road_before_its_end_is_checked_and_on_every_road_after") {
+        return;
+    }
+    let root = scratch("restored");
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let node = node_that_may_be_down(up.clone());
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    chained(&home, &node.url);
+    shell.hydrate(&app::home::Home::open(&home).expect("home")).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let backup = backed_up(&mut shell, &root.join("备份"));
+    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let user = user_pointing_at(&machine, &root);
+    let file = root.join("w.txt");
+    std::fs::write(&file, b"a work").expect("a file");
+    let f = file.display().to_string();
+    let passcode = owner_only(&root, "passcode", PIN);
+    up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let home = restored_here(&mut shell, &backup, app::action::RestoreHow::Settings { pin: PIN.into() });
+    flown(&mut shell, Kind::Fetch);
+    let (h, ledger) = (home.display().to_string(), home.join("ledger").display().to_string());
+    assert_eq!(pile_of(&home), 1);
+    let refused = |r: &Ran, road: &str| {
+        assert_eq!((r.exit, r.reason(), r.word("token")), (1, "E_READ_ONLY".to_string(), "LEDGER_NOT_FETCHED".to_string()), "{road}: victim: one who restores an older backup, writes at a place the chain already holds, and cannot put it on chain: {} / {}", r.stdout, r.stderr);
+        assert_eq!(pile_of(&home), 1, "{road}: nothing written");
+    };
+    assert_eq!(a_note(&mut shell, &home), Err(Some(app::fault::Known::LedgerNotFetched)), "in the window: refused by name");
+    assert_eq!(pile_of(&home), 1, "in the window: nothing written");
+    let through_the_desktop = ["history", "--home", h.as_str(), "--file", f.as_str(), "--note", "n"];
+    refused(&through(&mut shell, &through_the_desktop, &user), "through the desktop");
+    let key = credentialed(&mut shell);
+    drop(shell);
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    let by_credential = ["history", "--ledger", ledger.as_str(), "--file", f.as_str()];
+    let by_passcode = ["history", "--ledger", ledger.as_str(), "--file", f.as_str(), "--passcode-file", passcode.as_str()];
+    refused(&alone(&by_credential, &user, &pass), "by the credential");
+    refused(&alone(&by_passcode, &user, &[]), "by the passcode file");
+    let mut shell = boot();
+    answers!(apply(&mut shell, Action::OpenHome { root: h.clone() }), Applied::Homed { .. });
+    assert!(shell.unfetched.is_some(), "still marked, the desktop opened again");
+    answers!(apply(&mut shell, Action::ReadIdentities), Applied::Identities(_));
+    shell.tail_asked = Some(shell.book_mark);
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let (mut shell, started) = app::window::probe_pressed_reconcile(&ctx, shell, 1280.0, 900.0);
+    assert_eq!(started, vec![Kind::Fetch], "the key beside the pause reads the chain; victim: one told to reconcile after the restore whose reconciling never lifts the pause");
+    flown(&mut shell, Kind::Fetch);
+    assert!(shell.unfetched.is_some(), "the node down: nothing checked, still paused");
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(apply(&mut shell, Action::CheckTail { every: false }), Applied::Started(Kind::Fetch)));
+    flown(&mut shell, Kind::Fetch);
+    assert!(shell.unfetched.is_none(), "every record on chain is in the ledger: writing is open");
+    assert_eq!(a_note(&mut shell, &home), Ok(()), "in the window");
+    answers!(apply(&mut shell, Action::CliAloneOff), Applied::CliAloneSet(None));
+    shell.drain();
+    let r = through(&mut shell, &through_the_desktop, &user);
+    assert_eq!(r.exit, 0, "through the desktop: {} / {}", r.stdout, r.stderr);
+    let key = credentialed(&mut shell);
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    drop(shell);
+    for (road, args, envs) in [("by the credential", &by_credential[..], &pass[..]), ("by the passcode file", &by_passcode[..], &[][..])] {
+        let r = alone(args, &user, envs);
+        assert_eq!(r.exit, 0, "{road}: {} / {}", r.stdout, r.stderr);
+    }
+    assert_eq!(pile_of(&home), 5, "one entry a road");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_restored_ledger_with_no_network_waits_for_one_and_is_checked_on_it() {
+    if super::alone_in(module_path!(), "a_restored_ledger_with_no_network_waits_for_one_and_is_checked_on_it") {
+        return;
+    }
+    let root = scratch("restorednonet");
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    answers!(apply(&mut shell, Action::Genesis { statement: "没设网络的账".into() }), Applied::Genesised { .. });
+    assert_eq!(settings_of(&home).chain_id(), None, "no network set");
+    let backup = backed_up(&mut shell, &root.join("backups"));
+    let home = restored_here(&mut shell, &backup, app::action::RestoreHow::Settings { pin: PIN.into() });
+    assert_eq!(a_note(&mut shell, &home), Err(Some(app::fault::Known::LedgerNotFetched)), "victim: one who sets the network after writing on an older ledger");
+    chained(&home, &super::rpc_node(on_chain));
+    shell.hydrate(&app::home::Home::open(&home).expect("home")).expect("reread");
+    assert!(shell.unfetched.is_some(), "a network set is not yet the check");
+    assert!(matches!(apply(&mut shell, Action::CheckTail { every: false }), Applied::Started(Kind::Fetch)));
+    flown(&mut shell, Kind::Fetch);
+    assert_eq!(a_note(&mut shell, &home), Ok(()), "checked: open");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn old_data_set_aside_by_a_restore_is_said_with_the_restore_and_not_as_a_failure() {
+    if super::alone_in(module_path!(), "old_data_set_aside_by_a_restore_is_said_with_the_restore_and_not_as_a_failure") {
+        return;
+    }
+    let root = scratch("aside");
+    let mut shell = boot();
+    import(&mut shell, WORDS, "a");
+    let hh = app::home::Home::open(shell.home.as_ref().expect("a home").root()).expect("home");
+    app::restorex::clear(&hh).expect("unmarked");
+    shell.hydrate(&hh).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "旧的一本".into() }), Applied::Genesised { .. });
+    let backup = backed_up(&mut shell, &root.join("backups"));
+    apply(&mut shell, Action::Lock);
+    shell.faults.clear();
+    let _ = restored_here(&mut shell, &backup, app::action::RestoreHow::Locked { pin: "31415926".into(), again: "31415926".into() });
+    let aside = app::home::machine_dir().expect("machine").join(app::local::SET_ASIDE);
+    assert!(files_under(&aside).iter().any(|p| p.is_file()), "the old data was moved aside");
+    let said: Vec<String> = shell.faults.iter().map(|f| f.said().to_string()).collect();
+    assert!(!said.iter().any(|s| s.contains(app::fault::Known::LocalSetAside.as_str())), "victim: one who forgot the passcode, restored, and reads in red that a key is gone: {said:?}");
+    assert_eq!(shell.set_aside, vec![aside.clone()], "where it went is kept");
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let done = app::backup::Restored { summary: app::backup::Summary::default(), aside: vec![aside.clone()] };
+    let (shell, said, next) = app::window::probe_restored_said(&ctx, shell, &done, 1280.0, 900.0);
+    assert!(said.starts_with(app::lang::t(app::lang::Key::SaidBackupRestored)) && next.contains(&aside.display().to_string()), "one message: restored, and where the old data went: {said} / {next}");
+    let (_, page) = app::window::probe_alerts(&ctx, shell, Vec::new(), 1280.0, 900.0);
+    assert!(page.count == 1 && page.texts.iter().any(|l| l.contains(&aside.display().to_string())), "and it stays on the alerts page: {:?}", page.texts);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_clean_up_by_the_credential_with_the_links_unread_removes_nothing() {
+    if super::alone_in(module_path!(), "a_clean_up_by_the_credential_with_the_links_unread_removes_nothing") {
+        return;
+    }
+    let root = scratch("cleanlinks");
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let machine = std::fs::canonicalize(app::home::machine_dir().expect("machine")).expect("machine");
+    let user = user_pointing_at(&machine, &root);
+    let out = root.join("listed.zkit");
+    let pile = app::home::Home::open(&home).and_then(|x| x.ledger()).and_then(|l| l.pile()).expect("the entries").items;
+    let bundle = zikaron_glue::pack::Bundle { entries: pile, note: "n".into(), ..Default::default() };
+    zikaron_glue::pack::export_as(&out, bundle, zikaron_glue::pack::Form::File).expect("a package");
+    app::exports::record_plain(&out, app::exports::Kind::Kit).expect("on the exports list");
+    let proofs = zikaron_glue::anchorproofs::beside(&out);
+    std::fs::create_dir_all(&proofs).expect("the proofs folder");
+    std::fs::write(proofs.join(zikaron_glue::anchorproofs::file_of(&[0x5a; 32])), b"{}").expect("a proof");
+    let links = app::home::machine_dir().expect("machine").join(app::kitsindex::DIR).join(app::kitsindex::OVERRIDES);
+    std::fs::write(&links, b"not a sealed file").expect("the links made unreadable");
+    let key = credentialed(&mut shell);
+    drop(shell);
+    let ledger = home.join("ledger").display().to_string();
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    let clean = ["clean", "--ledger", ledger.as_str(), "--yes", "yes"];
+    let r = alone(&clean, &user, &pass);
+    assert_eq!(r.exit, 1, "{} / {}", r.stdout, r.stderr);
+    assert!(r.member("removed").is_none(), "{}", r.stdout);
+    assert!(out.exists() && proofs.exists(), "victim: one answered that the clean-up failed whose packages are gone: {}", r.stdout);
+    std::fs::remove_file(&links).expect("the links put right");
+    let r = alone(&clean, &user, &pass);
+    let kinds: Vec<String> = rows_of(&r, "removed").iter().filter_map(|x| x.member("kind").and_then(|k| k.as_str().map(str::to_string))).collect();
+    assert_eq!((r.exit, kinds), (0, vec!["kit".to_string(), "proofs".to_string()]), "one the index never held, its proofs with it: {}", r.stdout);
+    assert!(!out.exists() && !proofs.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

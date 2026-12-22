@@ -44,6 +44,10 @@ pub fn preset_registry(chain_id: u64, registry: &[u8; 20]) -> bool {
     ROWS.iter().any(|r| r.chain_id == chain_id && r.registry.eq_ignore_ascii_case(&hex))
 }
 
+pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> bool {
+    preset_registry(chain_id, registry) && ROWS.iter().any(|r| r.chain_id == chain_id && r.log_indexes.contains(&url))
+}
+
 pub fn keeps_its_nodes(chain_id: u64, registry: &[u8; 20], nodes: &[String]) -> bool {
     preset_registry(chain_id, registry) && nodes.iter().any(|n| public_node(n))
 }

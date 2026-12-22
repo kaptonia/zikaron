@@ -588,6 +588,7 @@ pub enum From<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restored {
     pub summary: Summary,
+    pub aside: Vec<PathBuf>,
 }
 
 fn fresh_home(usual: &Path) -> PathBuf {
@@ -723,10 +724,10 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
         };
         let mut owners: Vec<(Whose, crate::local::Owner)> = Vec::new();
         for (w, root) in &homes {
-            if !p.files.iter().any(|f| f.whose == *w) {
-                continue;
-            }
-            let l = label_of(w)?;
+            let l = match w {
+                Whose::Seat { id, seat } if !p.files.iter().any(|f| f.whose == *w) => crate::local::Label::new(Some((id.clone(), *seat)))?,
+                _ => label_of(w)?,
+            };
             let at = crate::local::label_path(root);
             let dir = at.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
             let name = at.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -754,6 +755,12 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
                 crate::home::put_at(&dir, &name, &crate::local::seal_with(&key, &id, &bytes)?)?;
             }
         }
+        let unchecked = (zikaron_seal::unfetched::rel(), zikaron_seal::unfetched::render(&crate::restorex::State::Unfetched));
+        for (w, root) in &homes {
+            let Some((_, owner)) = owners.iter().find(|(x, _)| x == w) else { continue };
+            let id = crate::local::ident_in(owner.clone(), Doc::Unfetched, &unchecked.0, &unchecked.1)?;
+            crate::home::put_at(&root.join(crate::home::Slot::Settings.as_str()), crate::restorex::FILE, &crate::local::seal_with(&key, &id, &unchecked.1)?)?;
+        }
         let loose = crate::home::where_is()?;
         let is_seat = homes.iter().any(|(_, h)| crate::home::same_place(h, &loose));
         if !is_seat && p.files.iter().any(|f| f.whose == Whose::Loose) {
@@ -772,6 +779,11 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
                 }
                 crate::local::stage_next(&at, &key, &crate::local::ident_in(owner.clone(), f.doc, &rel, &bytes)?, &bytes)?;
             }
+            let at = loose.join(&unchecked.0);
+            if let Some(d) = at.parent() {
+                std::fs::create_dir_all(d).map_err(|e| classify(&e, &d.display().to_string()))?;
+            }
+            crate::local::stage_next(&at, &key, &crate::local::ident_in(owner, Doc::Unfetched, &unchecked.0, &unchecked.1)?, &unchecked.1)?;
         }
         let m = crate::home::machine_dir()?;
         let machine_id = |doc: Doc, rel: &str| crate::local::Ident { owner: crate::local::Owner::Machine, doc, logical: rel.to_string() };
@@ -810,16 +822,20 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
         return Err(f);
     }
     crate::local::cut_point(crate::local::Cut::AfterCommit)?;
-    if let Err(f) = crate::local::settle_pending() {
-        crate::local::note_trouble(f);
-    }
+    let aside = match crate::local::settle_pending() {
+        Ok(s) => s.aside.into_iter().map(|(_, at)| at).collect(),
+        Err(f) => {
+            crate::local::note_trouble(f);
+            Vec::new()
+        }
+    };
     if let Some(b) = &p.read_nets {
         let landed = crate::home::machine_dir().and_then(|m| crate::readnets::from_bytes(b, "readNetworks").and_then(|nets| crate::readnets::write(&m, &nets)));
         if let Err(f) = landed {
             crate::local::note_trouble(f);
         }
     }
-    Ok(Restored { summary })
+    Ok(Restored { summary, aside })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

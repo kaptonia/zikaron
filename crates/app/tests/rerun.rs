@@ -8,6 +8,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_zikaron");
 const KEY: &str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const HASH: [u8; 32] = [0x77; 32];
 
+const UNREAD: &str = "unread";
+
 #[derive(Clone, Default)]
 struct Scene {
     refuse: bool,
@@ -16,6 +18,9 @@ struct Scene {
     latest: u64,
     pending: u64,
     serves: Option<u64>,
+    base: Option<&'static str>,
+    gas: Option<&'static str>,
+    known: bool,
 }
 
 struct Node {
@@ -77,9 +82,11 @@ fn node() -> Node {
                 let result: Result<String, String> = match method.as_str() {
                     "eth_chainId" => Ok(scene.serves.map(|c| format!("\"0x{c:x}\"")).unwrap_or_else(|| "null".into())),
                     "eth_blockNumber" => Ok("\"0x40\"".into()),
-                    "eth_getBlockByNumber" => Ok("{\"baseFeePerGas\":\"0x3b9aca00\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}".into()),
+                    "eth_getBlockByNumber" if scene.base == Some(UNREAD) => Err("{\"code\":-32000,\"message\":\"header not found\"}".into()),
+                    "eth_getBlockByNumber" => Ok(format!("{{\"baseFeePerGas\":\"{}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", scene.base.unwrap_or("0x3b9aca00"))),
                     "eth_feeHistory" => Ok("{\"oldestBlock\":\"0x2d\",\"reward\":[[\"0x5f5e100\"]]}".into()),
-                    "eth_estimateGas" => Ok("\"0x7530\"".into()),
+                    "eth_estimateGas" if scene.gas == Some(UNREAD) => Err("{\"code\":-32005,\"message\":\"request limit reached\"}".into()),
+                    "eth_estimateGas" => Ok(format!("\"{}\"", scene.gas.unwrap_or("0x7530"))),
                     "eth_getCode" => Ok("\"0x\"".into()),
                     "eth_getBalance" => Ok("\"0xde0b6b3a7640000\"".into()),
                     "eth_getLogs" => Ok("[]".into()),
@@ -93,6 +100,8 @@ fn node() -> Node {
                         r.lock().unwrap().push(bytes);
                         if scene.serves.is_some_and(|c| c != 31337) {
                             Err("{\"code\":-32000,\"message\":\"invalid chain id for signer\"}".into())
+                        } else if scene.known {
+                            Err("{\"code\":-32000,\"message\":\"already known\"}".into())
                         } else if scene.refuse {
                             Err("{\"code\":-32000,\"message\":\"insufficient funds for gas * price + value\"}".into())
                         } else {
@@ -235,9 +244,9 @@ fn of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer() {
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let _ = anchor(&h, &n);
-    n.set(Scene { latest: 0, pending: 0, ..Scene::default() });
+    n.set(Scene { base: Some(ABOVE), ..Scene::default() });
     let _ = anchor(&h, &n);
-    assert_eq!(read_record(&h).expect("the record").len(), 2);
+    assert_eq!(read_record(&h).expect("the record").len(), 2, "the first priced out: signed again, both kept");
     n.set(Scene { receipt: Some("{\"blockNumber\":\"0x7\",\"status\":\"0x1\"}".into()), latest: 1, pending: 1, ..Scene::default() });
     let r = anchor(&h, &n);
     let first = hex(&n.raws.lock().unwrap()[0]);
@@ -246,18 +255,73 @@ fn of_two_sent_at_one_nonce_the_one_in_a_block_is_the_answer() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+const ABOVE: &str = "0x12a05f200";
+
+fn fee_cells(raw: &[u8]) -> (u64, u64, u64, u64) {
+    let items = zikaron_anchor::rlp::decode_all(&raw[1..]).and_then(|x| x.list().map(<[_]>::to_vec)).expect("a type 2 transaction");
+    let at = |i: usize| items[i].u64().expect("a number");
+    (at(1), at(2), at(3), at(4))
+}
+
 #[test]
-fn held_by_no_node_with_its_nonce_unused_it_is_signed_again_at_that_nonce() {
+fn held_by_no_node_with_its_nonce_unused_the_same_bytes_go_out_again() {
     let h = home("unused");
     let n = node();
     n.set(Scene { refuse: true, ..Scene::default() });
     let _ = anchor(&h, &n);
-    n.set(Scene { latest: 0, pending: 5, ..Scene::default() });
+    n.set(Scene { base: Some("0x35a4e900"), latest: 0, pending: 5, ..Scene::default() });
     let r = anchor(&h, &n);
     assert_eq!(n.broadcasts(), 2, "{}", r.err);
+    let raws = n.raws.lock().unwrap().clone();
+    assert!(raws[0] == raws[1], "victim: one whose transaction did not make a block and who runs the command again: a second one at its nonce, which a node holding the first refuses as underpriced");
+    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_TX_NOT_YET".to_string(), hex(&raws[0])), "the same hash, waited on");
     let got = read_record(&h).expect("the record");
-    assert_eq!(got.iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0, 0], "both at nonce zero");
+    assert_eq!(got.iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0], "one row still");
+    n.set(Scene { base: Some("0x77359400"), latest: 0, pending: 5, ..Scene::default() });
+    let _ = anchor(&h, &n);
+    assert!(n.raws.lock().unwrap()[2] == raws[0], "the price doubled and still within its cap: the same bytes");
+    n.set(Scene { known: true, pending: 5, ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.code, r.text("reason"), r.text("tx")), (4, "E_TX_NOT_YET".to_string(), hex(&raws[0])), "a node that already holds it and shows none pending: waited on, not refused: {}", r.err);
     let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn one_whose_cap_the_chain_has_passed_is_signed_again_at_that_nonce_at_a_price_that_replaces_it() {
+    for (form, scene) in [("price", Scene { base: Some(ABOVE), pending: 5, ..Scene::default() }), ("gas", Scene { gas: Some("0xd6d8"), pending: 5, ..Scene::default() })] {
+        let h = home(&format!("priced-out-{form}"));
+        let n = node();
+        n.set(Scene { refuse: true, ..Scene::default() });
+        let _ = anchor(&h, &n);
+        let now = u64::from_str_radix(scene.base.unwrap_or("0x3b9aca00").trim_start_matches("0x"), 16).expect("a price");
+        n.set(scene);
+        let r = anchor(&h, &n);
+        assert_eq!(n.broadcasts(), 2, "{form}: {}", r.err);
+        let raws = n.raws.lock().unwrap().clone();
+        let ((n0, tip0, cap0, gas0), (n1, tip1, cap1, gas1)) = (fee_cells(&raws[0]), fee_cells(&raws[1]));
+        assert_eq!((n0, n1), (0, 0), "{form}: at the same nonce");
+        assert!(tip1 * 10 >= tip0 * 11 && cap1 * 10 >= cap0 * 11, "{form}: each at least a tenth above; victim: one whose replacement a node refuses as underpriced: {tip0} {cap0} then {tip1} {cap1}");
+        assert!(cap1 >= now && gas1 >= gas0, "{form}: and no lower than the price now: {cap1} against {now}");
+        assert_eq!(form == "gas", gas1 > gas0, "{form}: {gas0} then {gas1}");
+        assert_eq!(read_record(&h).expect("the record").iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0, 0], "{form}: both kept, both asked about");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}
+
+#[test]
+fn with_the_price_or_the_gas_unread_nothing_else_is_signed() {
+    for (form, scene) in [("price", Scene { base: Some(UNREAD), pending: 5, ..Scene::default() }), ("gas", Scene { base: Some(ABOVE), gas: Some(UNREAD), pending: 5, ..Scene::default() })] {
+        let h = home(&format!("unread-{form}"));
+        let n = node();
+        n.set(Scene { refuse: true, ..Scene::default() });
+        let _ = anchor(&h, &n);
+        n.set(scene);
+        let r = anchor(&h, &n);
+        let raws = n.raws.lock().unwrap().clone();
+        assert!(raws.iter().all(|x| *x == raws[0]), "{form}: victim: one whose node left the price unsaid and who pays for a second transaction: {}", r.err);
+        assert_eq!(read_record(&h).expect("the record").len(), 1, "{form}: one row");
+        let _ = std::fs::remove_dir_all(&h);
+    }
 }
 
 #[cfg(unix)]
@@ -312,8 +376,8 @@ fn a_machine_folder_that_does_not_read_signs_nothing() {
 fn a_record_keeps_any_nonce() {
     let h = home("nonces");
     let at = h.join("record");
-    zikaron_cli::sent::land(&at, &seal_of(&at), 0, &[1u8; 32]).expect("landed");
-    zikaron_cli::sent::land(&at, &seal_of(&at), u64::MAX, &[2u8; 32]).expect("landed");
+    zikaron_cli::sent::land(&at, &seal_of(&at), 0, &[1u8; 32], None).expect("landed");
+    zikaron_cli::sent::land(&at, &seal_of(&at), u64::MAX, &[2u8; 32], None).expect("landed");
     assert_eq!(zikaron_cli::sent::read(&at, &seal_of(&at)).expect("read"), vec![(0, [1u8; 32]), (u64::MAX, [2u8; 32])]);
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -323,7 +387,7 @@ fn the_record_is_sealed_to_the_sending_key() {
     let h = home("sealed");
     let at = h.join("record");
     let tx = [0xabu8; 32];
-    zikaron_cli::sent::land(&at, &seal_of(&at), 7, &tx).expect("landed");
+    zikaron_cli::sent::land(&at, &seal_of(&at), 7, &tx, None).expect("landed");
     let hex_tx = zikaron::hexfmt::encode(&tx);
     for e in std::fs::read_dir(&at).expect("the folder") {
         let bytes = std::fs::read(e.expect("an item").path()).expect("reads");
@@ -576,5 +640,34 @@ fn every_node_refusing_the_transaction_itself_is_a_named_refusal_and_one_that_ta
     b.set(Scene::default());
     let r = two(&h);
     assert_ne!(r.text("reason"), "E_SEND_REFUSED", "one node took it: not a refusal: {}", r.err);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_record_with_no_bytes_kept_is_signed_again_as_before() {
+    let h = home("no-bytes");
+    let n = node();
+    n.set(Scene { refuse: true, ..Scene::default() });
+    let _ = anchor(&h, &n);
+    let sent = read_record(&h).expect("the record");
+    let at = record(&h);
+    std::fs::remove_dir_all(&at).expect("the record taken away");
+    zikaron_cli::sent::land(&at, &seal_of(&at), sent[0].0, &sent[0].1, None).expect("as an earlier version wrote it");
+    n.set(Scene { base: Some("0x35a4e900"), pending: 5, ..Scene::default() });
+    let r = anchor(&h, &n);
+    let raws = n.raws.lock().unwrap().clone();
+    assert!(raws.len() == 2 && raws[0] != raws[1], "{}", r.err);
+    assert_eq!(read_record(&h).expect("the record").iter().map(|(nonce, _)| *nonce).collect::<Vec<_>>(), vec![0, 0], "both at nonce zero, both kept");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn a_first_send_a_node_says_it_already_holds_is_not_taken_on_its_word() {
+    let h = home("known-first");
+    let n = node();
+    n.set(Scene { known: true, ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.code, r.text("reason"), n.broadcasts()), (4, "E_UNREACHABLE".to_string(), 1), "victim: one told a transaction just signed is out when no node shows it: {}", r.err);
+    assert_eq!(read_record(&h).expect("the record").len(), 1, "kept, to be asked about by its hash");
     let _ = std::fs::remove_dir_all(&h);
 }

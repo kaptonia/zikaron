@@ -261,6 +261,10 @@ pub fn clean(a: &Args) -> Answer {
     if !yes {
         return cleaned(false, &rows_of(&plan).0, &rows_of(&plan).1);
     }
+    let links = match r.kit_links() {
+        Ok(x) => x,
+        Err(t) => return crate::sealed::refused(&t),
+    };
     let done = zikaron_seal::exports::remove(plan);
     let gone = done.removed_paths();
     if let Some(next) = index.as_deref().and_then(|b| zikaron_seal::exports::index_without(b, &gone)) {
@@ -268,7 +272,7 @@ pub fn clean(a: &Args) -> Answer {
             return crate::sealed::refused(&t);
         }
     }
-    if let Err(t) = r.forget_links(&gone) {
+    if let Err(t) = r.forget_links(&links, &gone) {
         return crate::sealed::refused(&t);
     }
     let left: Vec<zikaron_seal::exports::Row> = list.into_iter().filter(|x| !gone.contains(&x.path)).collect();

@@ -168,6 +168,7 @@ pub(super) fn add_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {
             x.log_indexes.push(url.clone());
+            crate::own::index_listed(x);
         }
     })?;
     watched_changed(shell, &[c]);
@@ -188,6 +189,7 @@ pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Res
     }
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {
+            crate::own::index_listed(x);
             x.log_indexes.retain(|u| !ours(u));
         }
     })?;
@@ -261,6 +263,7 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
                 }
                 if let Some(kept) = &c.log_indexes {
                     w.log_indexes = kept.clone();
+                    crate::own::index_offered(w, kept.is_empty());
                 }
             }
             s.network = Some(crate::deploy::CUSTOM.to_string());

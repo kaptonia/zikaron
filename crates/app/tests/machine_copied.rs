@@ -330,3 +330,99 @@ fn a_machine_folder_copied_before_an_anchor_is_refused_behind_the_chain() {
     drop(chain);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+const BACKUP_PASSWORD: &str = "a-backup-password-hunter2";
+
+fn written(shell: &mut app::shell::Shell, tag: &str) -> String {
+    match write_one(shell, tag) {
+        Applied::Trouble(f) => f.which().map(|k| k.as_str().to_string()).unwrap_or_default(),
+        Applied::Recorded { .. } => "recorded".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_backup_older_than_the_chain_restored_elsewhere_writes_only_after_the_newer_ledger_is_fetched() {
+    const TEST: &str = "a_backup_older_than_the_chain_restored_elsewhere_writes_only_after_the_newer_ledger_is_fetched";
+    match std::env::var(ROLE).as_deref() {
+        Ok("lay") => {
+            let mut shell = opened(true);
+            lay(&mut shell);
+            on_chain(&mut shell);
+            return println!("SAID anchor={}", shell.anchor.map(|a| a.hex()).expect("a seated key"));
+        }
+        Ok("anchor") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            return anchor_all(&mut shell);
+        }
+        Ok("write and anchor") => {
+            let mut shell = opened(false);
+            assert_eq!(written(&mut shell, "the next entry"), "recorded", "{:?}", shell.faults);
+            return anchor_all(&mut shell);
+        }
+        Ok(role) if role.starts_with("backup ") => {
+            let mut shell = opened(false);
+            let _ = app::action::boot_home(&mut shell);
+            let to = PathBuf::from(role.trim_start_matches("backup "));
+            let _ = apply_settled(&mut shell, Action::ExportBackup { pin: PIN.into(), password: BACKUP_PASSWORD.into(), again: BACKUP_PASSWORD.into(), dir: to.display().to_string() });
+            landed(&mut shell, app::task::Kind::Backup);
+            let made = std::fs::read_dir(&to).expect("the backups").flatten().next().expect("a backup").path();
+            return println!("SAID {}", made.display());
+        }
+        Ok(role) if role.starts_with("restore ") => {
+            let (old, new) = role.trim_start_matches("restore ").split_once('|').expect("two backups");
+            let mut shell = opened(true);
+            let got = apply_settled(&mut shell, Action::RestoreBackup { path: old.to_string(), password: BACKUP_PASSWORD.into(), how: app::action::RestoreHow::FirstRun });
+            assert!(matches!(got, Applied::BackupRestored(_)), "{got:?}");
+            println!("SAID unchecked={}", written(&mut shell, "before the check"));
+            let _ = apply_settled(&mut shell, Action::Reconcile);
+            landed(&mut shell, app::task::Kind::Reconcile);
+            println!("SAID reconciled={:?}", shell.reconciled);
+            if !shell.tasks.in_flight(app::task::Kind::Fetch) {
+                let _ = apply(&mut shell, Action::CheckTail { every: true });
+            }
+            landed(&mut shell, app::task::Kind::Fetch);
+            shell.drain();
+            println!("SAID checked={}", matches!(shell.unfetched, Some(app::restorex::State::NewerElsewhere { missing: 1, .. })));
+            println!("SAID behind={}", written(&mut shell, "behind the chain"));
+            let asked = apply(&mut shell, Action::FetchLedger { from: new.to_string(), password: BACKUP_PASSWORD.into() });
+            assert!(matches!(asked, Applied::Started(app::task::Kind::Fetch)), "{asked:?}");
+            landed(&mut shell, app::task::Kind::Fetch);
+            shell.drain();
+            println!("SAID fetched={}", written(&mut shell, "after the newer ledger"));
+            return said_home(&mut shell);
+        }
+        Ok(role) => panic!("{role}"),
+        Err(_) => {}
+    }
+    let Some(chain) = anvil() else {
+        eprintln!("anvil or forge is not on this machine: the local-chain check is not run");
+        return;
+    };
+    let work = scratch("restored-behind");
+    let registry = deploy_registry(&chain.1, &work);
+    let nodes = format!("{} {}", chain.1, chain.1.replace("127.0.0.1", "localhost"));
+    let run = |role: &str, machine: &Path| -> Vec<String> {
+        let me = std::env::current_exe().expect("this test binary");
+        let out = std::process::Command::new(me).args([TEST, "--exact", "--nocapture", "--test-threads=1"]).env(ROLE, role).env(MACHINE, machine).env(NODE, &nodes).env(REGISTRY, &registry).output().expect("the child runs");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success() && text.contains("1 passed"), "{role}: {}\n{text}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+        text.lines().filter_map(|l| l.split_once("SAID ").map(|(_, said)| said.to_string())).collect()
+    };
+    let (orig, fresh) = (work.join("one").join("machine"), work.join("two").join("machine"));
+    let key = run("lay", &orig).join("");
+    rpc(&chain.1, "anvil_setBalance", &format!("[\"{}\",\"0x8ac7230489e80000\"]", key.trim_start_matches("anchor=")));
+    run("anchor", &orig);
+    let old = run(&format!("backup {}", work.join("old").display()), &orig).join("");
+    run("write and anchor", &orig);
+    let new = run(&format!("backup {}", work.join("new").display()), &orig).join("");
+    let said = run(&format!("restore {old}|{new}"), &fresh);
+    println!("{said:#?}");
+    let has = |x: &str| said.iter().any(|l| l == x);
+    assert!(has("unchecked=LEDGER_NOT_FETCHED"), "victim: one who moves to another machine by an older backup and writes where the chain already holds an entry: {said:?}");
+    assert!(has("checked=true") && has("behind=NEWER_ELSEWHERE"), "the one entry the chain holds and this ledger lacks: {said:?}");
+    assert!(has("fetched=recorded") && said.last().is_some_and(|l| l.ends_with("entries=3")), "the newer ledger fetched: written after it: {said:?}");
+    drop(chain);
+    let _ = std::fs::remove_dir_all(&work);
+}

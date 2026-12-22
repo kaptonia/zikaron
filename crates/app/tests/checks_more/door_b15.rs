@@ -765,3 +765,26 @@ fn a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_ap
     assert!(!window.exists() && !both.exists() && !mirror.exists(), "gone");
     assert_eq!(kinds(&app::exports::plan(&machine).expect("a plan")), (vec![], 0), "and on neither list");
 }
+
+#[test]
+fn with_the_links_unread_nothing_is_cleaned_or_dropped() {
+    if super::alone_in(module_path!(), "with_the_links_unread_nothing_is_cleaned_or_dropped") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("clean-links");
+    let machine = app::home::machine_dir().expect("machine");
+    let (out, proofs) = listed_kit(&b, &shell, "kit.zkit", None);
+    let links = machine.join(app::kitsindex::DIR).join(app::kitsindex::OVERRIDES);
+    std::fs::write(&links, b"not a sealed file").expect("the links made unreadable");
+    let index = std::fs::read(app::kitsindex::path_in(&machine)).expect("the index");
+    let got = app::exports::clean(&machine);
+    assert!(got.is_err(), "refused by name: {got:?}");
+    assert!(out.exists() && proofs.exists(), "victim: one told the clean-up failed whose packages are already gone");
+    assert_eq!(std::fs::read(app::kitsindex::path_in(&machine)).expect("the index"), index, "the index as it was");
+    let got = apply(&mut shell, Action::DropKitCopy { path: out.display().to_string() });
+    assert!(matches!(got, Applied::Trouble(_)), "{got:?}");
+    assert!(out.exists() && proofs.exists(), "a copy dropped alike: refused, nothing gone");
+    std::fs::remove_file(&links).expect("the links put right");
+    let done = app::exports::clean(&machine).expect("cleaned");
+    assert!(done.remove.len() == 2 && !out.exists() && !proofs.exists(), "readable again: cleaned");
+}

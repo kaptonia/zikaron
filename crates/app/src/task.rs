@@ -272,7 +272,7 @@ pub enum Vault {
     Gate(Box<crate::action::Action>),
     Identity { row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String> },
     PrimarySet { id: String },
-    Restored { summary: crate::backup::Summary },
+    Restored(crate::backup::Restored),
     RerootMade { id: String },
 }
 

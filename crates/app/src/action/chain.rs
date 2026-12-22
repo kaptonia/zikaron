@@ -56,7 +56,15 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
         None => Some(c.name.trim().to_string()).filter(|n| !n.is_empty()),
     };
     let mut record = Chain { name, nodes, rest, log_indexes, revocations: Some(revocations), book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) };
-    crate::own::index_offered(&mut record);
+    crate::own::index_offered(&mut record, false);
+    Ok(record)
+}
+
+fn record_kept(c: &Cells, index_cleared: bool) -> Result<Chain, Fault> {
+    let mut record = record_of(c)?;
+    if index_cleared {
+        crate::own::index_offered(&mut record, true);
+    }
     Ok(record)
 }
 
@@ -134,9 +142,9 @@ fn spawn_check(shell: &mut Shell, cells: &Cells, record: Chain, then: Then) -> S
     })
 }
 
-pub(super) fn add_chain(shell: &mut Shell, cells: &Cells) -> Result<Spawned, Fault> {
+pub(super) fn add_chain(shell: &mut Shell, cells: &Cells, index_cleared: bool) -> Result<Spawned, Fault> {
     shell.may_save_settings()?;
-    let record = record_of(cells)?;
+    let record = record_kept(cells, index_cleared)?;
     may_add(shell, record.chain_id)?;
     Ok(spawn_check(shell, cells, record, Then::Watch))
 }
@@ -155,9 +163,9 @@ fn may_choose(shell: &Shell) -> Result<(), Fault> {
     Ok(())
 }
 
-pub(super) fn choose_chain(shell: &mut Shell, cells: &Cells) -> Result<Spawned, Fault> {
+pub(super) fn choose_chain(shell: &mut Shell, cells: &Cells, index_cleared: bool) -> Result<Spawned, Fault> {
     may_choose(shell)?;
-    let record = record_of(cells)?;
+    let record = record_kept(cells, index_cleared)?;
     Ok(spawn_check(shell, cells, record, Then::Write))
 }
 

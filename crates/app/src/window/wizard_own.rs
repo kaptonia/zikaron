@@ -63,7 +63,7 @@ impl Win {
                         self.ux.wiz_empty = empty;
                         return (None, false);
                     }
-                    let a = self.own_chain_write(&self.typed.wiz_cells);
+                    let a = self.own_chain_write(&self.typed.wiz_cells, self.ux.wiz_index_cleared);
                     match self.act(a, self.ux.now) {
                         Applied::Started(_) => self.ux.wiz_asked = true,
                         Applied::Trouble(f) => self.ux.wiz_trouble = Some(f),

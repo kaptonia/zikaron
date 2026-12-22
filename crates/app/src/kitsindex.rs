@@ -145,6 +145,7 @@ pub fn relink(machine: &Path, root: &str, kits_room: &Path, publish: Option<&str
 
 pub fn drop_copy(machine: &Path, path: &str, root: &str) -> Result<(Row, bool, Vec<(String, String)>), Fault> {
     let mut rows = read(machine)?.unwrap_or_default();
+    let links = overrides(machine)?;
     let at = row_here(&rows, path, root)?;
     let row = rows[at].clone();
     let dir = PathBuf::from(&row.path);
@@ -165,13 +166,13 @@ pub fn drop_copy(machine: &Path, path: &str, root: &str) -> Result<(Row, bool, V
     }
     let left = zikaron_seal::exports::remove(zikaron_seal::exports::beside(&dir, kept));
     rows.remove(at);
-    forget_links(machine, std::slice::from_ref(&row.path))?;
+    forget_links(machine, &links, std::slice::from_ref(&row.path))?;
     write(machine, &rows)?;
     Ok((row, same, left.keep.into_iter().map(|(item, why)| (item.path, why.word().to_string())).collect()))
 }
 
-pub fn forget_links(machine: &Path, paths: &[String]) -> Result<(), Fault> {
-    match crate::chainx::kitsindex::overrides_without(&overrides(machine)?, paths) {
+pub fn forget_links(machine: &Path, links: &[(String, String)], paths: &[String]) -> Result<(), Fault> {
+    match crate::chainx::kitsindex::overrides_without(links, paths) {
         Some(left) => write_overrides(machine, &left),
         None => Ok(()),
     }

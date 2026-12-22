@@ -475,6 +475,7 @@ pub fn out_first(q: &Queue) -> Option<(Vec<String>, u64, Vec<String>)> {
 
 pub fn again_at(l: &Landed, switch: zikaron_seal::machine::CliAnchor) -> Option<(Stuck, Fees)> {
     match (&l.stuck, switch) {
+        (Some(stuck @ Stuck { replay: Some(_), .. }), zikaron_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), stuck.sent)),
         (Some(stuck @ Stuck { offer: Offer::Unheld { fees, .. }, .. }), zikaron_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), *fees)),
         _ => None,
     }
@@ -529,6 +530,7 @@ pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Optio
         Some(out) => Some(out),
         None => {
             q.mark_on(&b.ids, b.chain, Step::Submitted { tx: tx.clone(), chain: b.chain, nonce: Some(nonce) });
+            q.keep_raw(&tx, &raw);
             None
         }
     })?;
@@ -685,6 +687,23 @@ pub struct Stuck {
     pub offer: Offer,
     pub left: Vec<Why>,
     pub unpriced: Option<Unpriced>,
+    pub need: Option<u64>,
+    pub replay: Option<Vec<u8>>,
+}
+
+impl Stuck {
+    fn priced_by(self, raw: Option<&[u8]>) -> Stuck {
+        let Some((raw, old)) = raw.and_then(|r| Some((r, Fees::of_raw(r)?))) else { return self };
+        let same = Some(raw.to_vec());
+        match self.offer {
+            Offer::Unheld { fees, base_now } => match zikaron_anchor::send::again(old, Some(base_now), self.need, fees) {
+                zikaron_anchor::send::Again::Same(sent) => Stuck { sent, replay: same, offer: Offer::Unheld { fees: Fees { gas_limit: old.gas_limit.max(fees.gas_limit), ..Fees::replacing(old, fees) }, base_now }, ..self },
+                zikaron_anchor::send::Again::Anew(fees) => Stuck { sent: old, offer: Offer::Unheld { fees, base_now }, ..self },
+            },
+            Offer::PriceUnread | Offer::Spent => Stuck { sent: old, replay: same, ..self },
+            Offer::Resend { .. } | Offer::NotAbove { .. } => self,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -714,9 +733,21 @@ pub enum Offer {
     Unheld { fees: Fees, base_now: u64 },
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+pub fn again<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+    let Some(raw) = stuck.replay.clone() else { return resend(end, b, stuck, fees, signer, ask) };
     let mut b = b;
+    let pass = may_go_again(end, &mut b, &stuck, fees, signer, &ask)?;
+    let hash = zikaron::cryptox::keccak256(&raw);
+    end.note(Note::Stage(0));
+    let url = match (cast(&pass, &b.urls, b.chain, &raw, hash, &b.backoff, None, &|n| end.note(n)), b.urls.first()) {
+        (Ok(c), _) => c.taken,
+        (Err(t), Some(first)) if node::already_held(&t) => first.clone(),
+        (Err(t), _) => return Err(t.into()),
+    };
+    Ok(Sent { tx: zikaron::hexfmt::encode(&hash), chain: b.chain, url, ids: b.ids, gas: None, queue: keep::read(end)?, earlier: false })
+}
+
+fn may_go_again<E: End + Facts>(end: &E, b: &mut Batch, stuck: &Stuck, fees: Fees, signer: &dyn Signer, ask: &gate::Ask) -> Result<gate::Pass, E::Fail> {
     let start = ask.from_block_of(b.chain).ok_or_else(|| Trouble::text(Code::NoRegistry, b.chain.to_string()))?;
     crate::shut::check(end)?;
     b.urls = serving_urls(&b.urls, b.chain)?.0;
@@ -727,11 +758,18 @@ pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signe
         face_gate(&b.urls, b.chain, &b.registry, b.sites.book, &entry, &pile, &stuck.from)?;
     }
     on_chain(&b.urls, b.chain, &b.registry, b.sites, &stuck.from, &b.hashes, start, &lineage)?;
-    funds_gate(&b, signer, fees, &|n| end.note(n))?;
-    let pass = gate::pass(&ask, end, &gate::Touches::None)?;
+    funds_gate(b, signer, fees, &|n| end.note(n))?;
+    let pass = gate::pass(ask, end, &gate::Touches::None)?;
     if signer.from() != Some(stuck.from) {
         return Err(Trouble::text(Code::AddressMismatch, zikaron::hexfmt::encode(&stuck.from)).into());
     }
+    Ok(pass)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+    let mut b = b;
+    let pass = may_go_again(end, &mut b, &stuck, fees, signer, &ask)?;
     end.note(Note::Stage(0));
     let first = b.urls.first().map(|u| u.for_transport().to_string()).unwrap_or_default();
     let (raw, hash) = signer.sign(stuck.chain, Some(stuck.to), &[], Some(stuck.input.clone()), fees, stuck.nonce).map_err(|t| node::said_trouble(&first, &t))?;
@@ -749,7 +787,10 @@ pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signe
         [one] => Step::Submitted { tx: one.clone(), chain: b.chain, nonce: Some(stuck.nonce) },
         _ => Step::Resent { txs: txs.clone(), chain: b.chain, nonce: Some(stuck.nonce) },
     };
-    let (_, queue) = keep::amend(end, |q| q.moved_by(&b.ids, &stuck.txs, b.chain, after))?;
+    let (_, queue) = keep::amend(end, |q| {
+        q.moved_by(&b.ids, &stuck.txs, b.chain, after);
+        q.keep_raw(&tx, &raw);
+    })?;
     let c = match cast(&pass, &b.urls, b.chain, &raw, hash, &b.backoff, None, &|n| end.note(n)) {
         Ok(c) => c,
         Err(t) => {
@@ -976,6 +1017,10 @@ pub fn settle<E: End>(end: &E, h: Heard) -> Result<Landed, E::Fail> {
         }
         _ => (0, keep::read(end)?),
     };
+    let stuck = stuck.map(|s| {
+        let raw = s.txs.last().and_then(|t| queue.raw_of(t));
+        s.priced_by(raw)
+    });
     Ok(Landed { tx, chain, confirmed, receipt, sent: ids.len(), dropped, queue: queue.items, gas, calldata, stuck, voided, waited, kept })
 }
 
@@ -1010,7 +1055,7 @@ fn unheld(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce: 
         Err(code) if code == Code::NoEndpoint || code.another_chain() => {
             let why = Unpriced::of(urls, Err(code));
             return match Queue::hashes(ids) {
-                Ok(h) => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: calldata_of(&h, carried), sent: Fees::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why) }),
+                Ok(h) => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: calldata_of(&h, carried), sent: Fees::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why), need: None, replay: None }),
                 Err(_) => Unheld::Wait,
             };
         }
@@ -1128,7 +1173,7 @@ fn again_of(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce
         _ => now.fees,
     };
     let unpriced = (offer == Offer::PriceUnread).then(|| Unpriced::of(urls, serving));
-    Some(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce, to: who.registry, input, sent, offer, left: now.left, unpriced })
+    Some(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce, to: who.registry, input, sent, offer, left: now.left, unpriced, need: gas, replay: None })
 }
 
 fn text_member(v: &Value, k: &str) -> Option<String> {
@@ -1163,7 +1208,7 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
         (offer, now.left)
     };
     let unpriced = (offer == Offer::PriceUnread).then(|| if !urls.is_empty() && left.len() == urls.len() { Unpriced::OtherChain } else { Unpriced::of(urls, Ok(())) });
-    Some(Stuck { txs: txs.to_vec(), chain, from, nonce, to, input, sent, offer, left, unpriced })
+    Some(Stuck { txs: txs.to_vec(), chain, from, nonce, to, input, sent, offer, left, unpriced, need: None, replay: None })
 }
 
 #[cfg(test)]

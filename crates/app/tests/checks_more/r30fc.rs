@@ -335,3 +335,64 @@ fn a_batch_on_an_earlier_chain_is_offered_again_to_that_chains_registry() {
     assert_eq!((stuck.chain, stuck.to), (31337, [0x11; 20]), "offered to the registry of the batch's own chain");
     tidy();
 }
+
+#[test]
+fn a_batch_no_node_holds_goes_out_again_as_the_same_bytes_and_signed_anew_only_past_its_cap() {
+    if super::alone_in(module_path!(), "a_batch_no_node_holds_goes_out_again_as_the_same_bytes_and_signed_anew_only_past_its_cap") {
+        return;
+    }
+    let price = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+    let now = price.clone();
+    let known = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let says_known = known.clone();
+    let n = node(move |m, b| match m {
+        "eth_sendRawTransaction" if says_known.load(std::sync::atomic::Ordering::SeqCst) => super::a8_send::Reply::Error("{\"code\":-32000,\"message\":\"already known\"}".into()),
+        "eth_getBlockByNumber" => super::a8_send::Reply::Result(format!("{{\"baseFeePerGas\":\"0x{:x}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", now.load(std::sync::atomic::Ordering::SeqCst))),
+        _ => chain(m, b, PLENTY),
+    });
+    let mut shell = bench("r44fc-replay", &[&n]);
+    shell.anchor_wait = Duration::from_millis(300);
+    shell.machine.cli_anchor = app::machine::CliAnchor::Send;
+    let lands = |shell: &mut app::shell::Shell| {
+        let until = Instant::now() + Duration::from_secs(60);
+        while shell.tasks.in_flight(Kind::Anchor) {
+            assert!(Instant::now() < until, "the wait landed");
+            let _ = shell.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = shell.drain();
+    };
+    let out = |shell: &app::shell::Shell| {
+        use app::queue::Kept as _;
+        app::queue::Queue::read(shell.home.as_ref().expect("home")).expect("the queue").submitted().first().map(|(txs, _, _)| txs.len())
+    };
+    assert!(super::a8_send::send(&mut shell).is_ok(), "the batch went out");
+    lands(&mut shell);
+    assert_eq!((n.raws().len(), out(&shell)), (1, Some(1)));
+    price.store(900_000_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+    lands(&mut shell);
+    let raws = n.raws();
+    assert!(raws.len() == 2 && raws[0] == raws[1], "victim: one whose batch fell out of the pools and whose second transaction a node still holding the first refuses as underpriced: {raws:?}");
+    assert_eq!(out(&shell), Some(1), "one transaction still");
+    app::action::resume(&mut shell).expect("the wait resumed");
+    lands(&mut shell);
+    match shell.stuck.as_ref().map(|s| (s.sent, s.offer.clone())) {
+        Some((sent, app::task::Offer::Unheld { fees, .. })) => assert!(fees.max_fee * 10 >= sent.max_fee * 11 && fees.priority * 10 >= sent.priority * 11, "resent by hand at the price now: still enough to replace the first: {sent:?} {fees:?}"),
+        other => panic!("offered again: {other:?}"),
+    }
+    known.store(true, std::sync::atomic::Ordering::SeqCst);
+    shell.faults.clear();
+    assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+    lands(&mut shell);
+    assert!(n.raws().len() == 3 && n.raws()[2] == raws[0] && out(&shell) == Some(1));
+    assert!(shell.faults.is_empty(), "victim: one whose node holds the transaction and shows none pending, told it was refused: {:?}", shell.faults);
+    known.store(false, std::sync::atomic::Ordering::SeqCst);
+    price.store(5_000_000_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+    lands(&mut shell);
+    let raws = n.raws();
+    assert!(raws.len() == 4 && raws[3] != raws[0], "its cap below the price now: signed anew");
+    assert_eq!(out(&shell), Some(2), "both kept");
+    tidy();
+}

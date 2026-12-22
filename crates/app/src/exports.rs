@@ -36,6 +36,7 @@ pub fn plan(machine: &Path) -> Result<Plan, Fault> {
 }
 
 pub fn clean(machine: &Path) -> Result<Plan, Fault> {
+    let links = crate::kitsindex::overrides(machine)?;
     let done = zikaron_seal::exports::remove(plan(machine)?);
     let gone = done.removed_paths();
     if let Some(b) = index_bytes(machine)? {
@@ -43,7 +44,7 @@ pub fn clean(machine: &Path) -> Result<Plan, Fault> {
             crate::home::put_at(&machine.join(crate::kitsindex::DIR), crate::kitsindex::FILE, &next)?;
         }
     }
-    crate::kitsindex::forget_links(machine, &gone)?;
+    crate::kitsindex::forget_links(machine, &links, &gone)?;
     let rows: Vec<Row> = read(machine)?.into_iter().filter(|r| !gone.contains(&r.path)).collect();
     write(machine, &rows)?;
     Ok(done)

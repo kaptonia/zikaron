@@ -168,8 +168,8 @@ pub enum Action {
     ViewOldData { root: String },
     LeaveOldData,
     TakeWriter,
-    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
-    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, index_cleared: bool, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, index_cleared: bool, registry: String, revocations: String, book: String },
     CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
     RemoveChain { chain: String },
     ReadChains,
@@ -949,7 +949,7 @@ pub enum Applied {
     PinChanged,
     AutoLockSet { on: bool, secs: u64 },
     PrimarySet { id: String },
-    BackupRestored(crate::backup::Summary),
+    BackupRestored(crate::backup::Restored),
     Resumed(Result<(), crate::fault::Fault>),
     CaughtUp { audit: bool, review: bool, resume: bool },
     NetworkChosen { name: String, filled: bool },
@@ -1234,11 +1234,12 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::PrimarySet { id }
         }
-        Ok(Vault::Restored { summary }) => {
+        Ok(Vault::Restored(done)) => {
             shell.rekeying = false;
             shell.unload();
             shell.after_unlock();
-            Applied::BackupRestored(summary)
+            shell.set_aside.extend(done.aside.iter().cloned());
+            Applied::BackupRestored(done)
         }
         Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Ok(Vault::RerootMade { id }) => {
@@ -1576,10 +1577,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 {
                     let (n, at) = crate::local::set_aside_sealed()?;
                     if n > 0 {
-                        crate::local::note_trouble(crate::fault::Fault::known(
-                            crate::fault::Known::LocalSetAside,
-                            format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()),
-                        ));
+                        crate::local::note_trouble(crate::local::set_aside_said(n, at.as_deref()));
                     }
                 }
                 crate::keybox::set_pin(pin.expose()).map(|_| crate::task::Vault::Opened)
@@ -1714,7 +1712,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                     }
                     RestoreHow::Locked { pin, .. } => crate::backup::restore(at, password.expose(), crate::backup::From::Locked(pin.expose()))?,
                 };
-                Ok(crate::task::Vault::Restored { summary: done.summary })
+                Ok(crate::task::Vault::Restored(done))
             });
             shell.rekeying = started == Applied::Started(Kind::Vault);
             started
@@ -2342,17 +2340,17 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(_) => gate_first(shell, Action::ExportGrantFile { id, to, original, seal_to, key: None }),
             Err(f) => shell.trouble(f),
         },
-        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, index_cleared, registry, revocations, book } => {
             let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
-            match chain::add_chain(shell, &cells) {
+            match chain::add_chain(shell, &cells, index_cleared) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, index_cleared, registry, revocations, book } => {
             let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
-            match chain::choose_chain(shell, &cells) {
+            match chain::choose_chain(shell, &cells, index_cleared) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),

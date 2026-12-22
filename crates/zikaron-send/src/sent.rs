@@ -6,6 +6,7 @@ pub const DIR: &str = "cli-sent";
 const NONCE: &str = "nonce";
 const TX: &str = "tx";
 const VOID: &str = "void";
+const RAW: &str = "raw";
 
 fn nonce_text(n: u64) -> String {
     format!("0x{n:x}")
@@ -77,8 +78,15 @@ pub fn read(dir: &Path, seal: &Seal) -> Result<Vec<(u64, [u8; 32])>, String> {
     Ok(f.sends.into_iter().filter(|(_, tx)| !f.void.contains(tx)).collect())
 }
 
+pub fn raw_at(dir: &Path, seal: &Seal, nonce: u64) -> Result<Option<Vec<u8>>, String> {
+    let f = files(dir, seal)?;
+    let last = f.sends.iter().rev().find(|(n, tx)| *n == nonce && !f.void.contains(tx)).map(|(_, tx)| *tx);
+    Ok(last.and_then(|tx| f.raws.into_iter().find(|(x, _)| *x == tx)).map(|(_, raw)| raw))
+}
+
 struct Files {
     sends: Vec<(u64, [u8; 32])>,
+    raws: Vec<([u8; 32], Vec<u8>)>,
     void: Vec<[u8; 32]>,
     count: usize,
 }
@@ -86,10 +94,11 @@ struct Files {
 fn files(dir: &Path, seal: &Seal) -> Result<Files, String> {
     let listing = match std::fs::read_dir(dir) {
         Ok(l) => l,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Files { sends: Vec::new(), void: Vec::new(), count: 0 }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Files { sends: Vec::new(), raws: Vec::new(), void: Vec::new(), count: 0 }),
         Err(e) => return Err(format!("{}: {e}", dir.display())),
     };
     let mut got: Vec<(u64, u64, [u8; 32])> = Vec::new();
+    let mut raws: Vec<([u8; 32], Vec<u8>)> = Vec::new();
     let mut void: Vec<[u8; 32]> = Vec::new();
     let mut count = 0usize;
     for item in listing {
@@ -113,14 +122,20 @@ fn files(dir: &Path, seal: &Seal) -> Result<Files, String> {
         let nonce = v.member(NONCE).and_then(|x| x.as_str()).and_then(nonce_of).ok_or_else(bad)?;
         let tx: [u8; 32] = v.member(TX).and_then(|x| x.as_str()).and_then(zikaron::hexfmt::decode).and_then(|b| b.try_into().ok()).ok_or_else(bad)?;
         got.push((n, nonce, tx));
+        if let Some(raw) = v.member(RAW).and_then(|x| x.as_str()).and_then(zikaron::hexfmt::decode).filter(|b| zikaron::cryptox::keccak256(b) == tx) {
+            raws.push((tx, raw));
+        }
     }
     got.sort_by_key(|(n, _, _)| *n);
-    Ok(Files { sends: got.into_iter().map(|(_, nonce, tx)| (nonce, tx)).collect(), void, count })
+    Ok(Files { sends: got.into_iter().map(|(_, nonce, tx)| (nonce, tx)).collect(), raws, void, count })
 }
 
-pub fn land(dir: &Path, seal: &Seal, nonce: u64, tx: &[u8; 32]) -> Result<(), String> {
-    let body = Value::Obj(vec![(NONCE.into(), Value::Str(nonce_text(nonce))), (TX.into(), Value::Str(zikaron::hexfmt::encode(tx)))]);
-    land_next(dir, seal, &body)
+pub fn land(dir: &Path, seal: &Seal, nonce: u64, tx: &[u8; 32], raw: Option<&[u8]>) -> Result<(), String> {
+    let mut body = vec![(NONCE.to_string(), Value::Str(nonce_text(nonce))), (TX.to_string(), Value::Str(zikaron::hexfmt::encode(tx)))];
+    if let Some(raw) = raw {
+        body.push((RAW.to_string(), Value::Str(zikaron::hexfmt::encode(raw))));
+    }
+    land_next(dir, seal, &Value::Obj(body))
 }
 
 pub fn void(dir: &Path, seal: &Seal, txs: &[(u64, [u8; 32])]) -> Result<(), String> {

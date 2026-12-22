@@ -637,7 +637,9 @@ impl Win {
         let backup_fact = if last.is_some() && !behind.is_some_and(|n| n > 0) { card::Fact::Text(&backup_say) } else { card::Fact::Warn(&backup_say) };
         let reconciled_fact = reconciled.as_deref().map(card::Fact::Text).unwrap_or(card::Fact::Quiet(t(Key::NotRun)));
         let entries_fact = if archive.is_some() { card::Fact::Text(&entries) } else { card::Fact::Quiet(&entries) };
-        let reconcile_phase = self.phase_of(crate::task::Kind::Reconcile);
+        let on_chain = self.shell.unfetched.is_some() && self.shell.chain_set();
+        let checks = if on_chain { crate::task::Kind::Fetch } else { crate::task::Kind::Reconcile };
+        let reconcile_phase = self.phase_of(checks);
         let mut reconcile = false;
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
@@ -645,7 +647,7 @@ impl Win {
                 reconcile = f.summary(ui, Glyph::Lock, tint, &head, None, "", |ui| key::show(ui, key::Key::new(t(Key::DoReconcile), Role::Secondary).phase(reconcile_phase)).clicked());
                 f.facts(ui, &[(t(Key::DataEntries), entries_fact), (t(Key::LastAudit), reconciled_fact), (t(Key::DataBackupLast), backup_fact)]);
             });
-            self.stage_line(ui, crate::task::Kind::Reconcile);
+            self.stage_line(ui, checks);
         });
         if !seat_ok {
             zikaron_ui::callout::callout(ui, t(Key::IdSeatEmptyNote));
@@ -737,7 +739,7 @@ impl Win {
             self.act(Action::Measure, now);
         }
         if reconcile {
-            self.act(Action::Reconcile, now);
+            self.act(if on_chain { Action::CheckTail { every: false } } else { Action::Reconcile }, now);
         }
         if let Some(n) = set_cap.and_then(|x| x.parse::<u64>().ok()) {
             if !matches!(self.act(Action::SetCap { bytes: n }, now), Applied::Trouble(_)) {

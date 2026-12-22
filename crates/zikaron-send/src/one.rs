@@ -23,11 +23,16 @@ pub struct Call {
 pub enum Again {
     Same,
     Another,
+    Rest,
 }
 
 impl Call {
     pub fn transfer(chain: u64, to: [u8; 20], value: u128) -> Call {
         Call { chain, to, value, data: Vec::new(), again: Again::Another }
+    }
+
+    pub fn rest(chain: u64, to: [u8; 20], value: u128) -> Call {
+        Call { again: Again::Rest, ..Call::transfer(chain, to, value) }
     }
 
     pub fn book(chain: u64, at: [u8; 20], call: zikaron_anchor::book::Call, who: &[u8; 20]) -> Call {
@@ -155,10 +160,37 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
             zikaron_anchor::send::Earlier::Void => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
         }
     }
+    let held = match at_nonce {
+        Some(n) => crate::sent::raw_at(&dir, &seal, n).map_err(unread)?.and_then(|raw| Some((zikaron_anchor::send::Fees::of_raw(&raw)?, raw))),
+        None => None,
+    };
+    let given = fees;
+    let (fees, same) = match held {
+        Some((old, raw)) if call.again != Again::Rest && zikaron_anchor::send::value_of_raw(&raw) != Some(call.value) => (Fees { gas_limit: fees.gas_limit, ..Fees::replacing(old, fees) }, None),
+        Some((old, raw)) => match zikaron_anchor::send::again(old, node::fee_reading(&eps, call.chain).base, Some(zikaron_anchor::send::estimate_within(fees.gas_limit)), fees) {
+            zikaron_anchor::send::Again::Same(old) => (old, Some(raw)),
+            zikaron_anchor::send::Again::Anew(raised) => (raised, None),
+        },
+        None => (fees, None),
+    };
+    let value = same.as_deref().and_then(zikaron_anchor::send::value_of_raw).unwrap_or(call.value);
     let (have, _) = node::balance(&eps, call.chain, &from)?;
-    let need = fees.cap_wei().saturating_add(call.value);
+    let need = fees.cap_wei().saturating_add(value);
     let have = node::caught_up(&eps, call.chain, &from, have, need);
+    let as_given = given.cap_wei().saturating_add(call.value);
+    let (fees, need) = if same.is_none() && need > have && as_given <= have { (given, as_given) } else { (fees, need) };
     crate::batch::funds_check(need, have)?;
+    if let Some(raw) = same {
+        let hash = zikaron::cryptox::keccak256(&raw);
+        if !noted(&hash) {
+            return Err(unnoted(&hash));
+        }
+        let held = match handed(&urls, call.chain, &raw, &hash) {
+            Err(t) if node::already_held(&t) => Ok(()),
+            other => other,
+        };
+        return held.and_then(|()| reverted_void(&dir, &seal, confirmed(&urls, &hash, wait)));
+    }
     let nonce = match at_nonce {
         Some(n) => n,
         None => {
@@ -167,24 +199,24 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
         }
     };
     let (raw, hash) = signer.sign_plain(call.chain, call.to, call.value, &call.data, fees, nonce).map_err(|t| node::said_trouble(urls.first().map(NodeAddr::for_transport).unwrap_or_default(), &t))?;
-    crate::sent::land(&dir, &seal, nonce, &hash).map_err(unread)?;
+    crate::sent::land(&dir, &seal, nonce, &hash, Some(&raw)).map_err(unread)?;
     if !noted(&hash) {
         return Err(unnoted(&hash));
     }
-    let mut sent = false;
+    handed(&urls, call.chain, &raw, &hash)?;
+    reverted_void(&dir, &seal, confirmed(&urls, &hash, wait))
+}
+
+fn handed(urls: &[NodeAddr], chain: u64, raw: &[u8], hash: &[u8; 32]) -> Result<(), Trouble> {
     let mut last: Option<Trouble> = None;
-    for u in &urls {
+    for u in urls {
         let Some(mut ep) = node::endpoint_at(u.for_transport()) else { continue };
-        match zikaron_anchor::send::submit(ep.as_mut(), &raw, &hash) {
-            Ok(()) => {
-                sent = true;
-                break;
-            }
+        match zikaron_anchor::send::submit(ep.as_mut(), raw, hash) {
+            Ok(()) => return Ok(()),
             Err(e) => {
                 let t = node::said_trouble(u.for_transport(), &e);
-                if node::already_taken(&t) && node::tx_known(&urls, call.chain, &hash) {
-                    sent = true;
-                    break;
+                if node::already_taken(&t) && node::tx_known(urls, chain, hash) {
+                    return Ok(());
                 }
                 if node::next_after(&t) == node::Next::Stop {
                     return Err(t);
@@ -193,10 +225,10 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
             }
         }
     }
-    if !sent && !node::tx_known(&urls, call.chain, &hash) {
-        return Err(last.unwrap_or_else(|| Trouble::new(Code::Unreachable, Why::NoNodes)));
+    if node::tx_known(urls, chain, hash) {
+        return Ok(());
     }
-    reverted_void(&dir, &seal, confirmed(&urls, &hash, wait))
+    Err(last.unwrap_or_else(|| Trouble::new(Code::Unreachable, Why::NoNodes)))
 }
 
 fn earlier(urls: &[NodeAddr], chain: u64, from: &[u8; 20], before: &[(u64, [u8; 32])]) -> Result<zikaron_anchor::send::Earlier, Trouble> {
@@ -357,6 +389,81 @@ mod tests {
         assert_eq!(at("null", "null", "\"0x6\""), Earlier::Void, "its nonce taken by another");
         assert_eq!(at("null", "null", "\"0x5\""), Earlier::Unused { nonce: 5 });
         assert!(matches!(at("refused", "refused", "refused"), Earlier::Unread { tx: TX, .. }), "nothing read: nothing signed");
+    }
+
+    struct Key([u8; 32]);
+
+    impl PlainSigner for Key {
+        fn from(&self) -> Option<[u8; 20]> {
+            zikaron::cryptox::address_of_privkey(&self.0)
+        }
+        fn sign_plain(&self, chain: u64, to: [u8; 20], value: u128, data: &[u8], fees: Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), rpc::Trouble> {
+            zikaron_anchor::send::sign_plain(&self.0, chain, to, value, data, fees, nonce)
+        }
+        fn seal_at(&self, dir: &std::path::Path) -> Option<crate::sent::Seal> {
+            Some(crate::sent::Seal::of(&self.0, dir))
+        }
+    }
+
+    #[test]
+    fn a_single_send_run_again_hands_over_the_same_bytes_for_the_same_amount_and_replaces_them_for_another() {
+        crate::node::forget_serving();
+        let raws: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let kept = raws.clone();
+        let url = node(move |method, body| match method {
+            "eth_blockNumber" => r#""result":"0x40""#.into(),
+            "eth_getBlockByNumber" => r#""result":{"baseFeePerGas":"0x35a4e900","number":"0x40","timestamp":"0x64"}"#.into(),
+            "eth_getBalance" => r#""result":"0xde0b6b3a7640000""#.into(),
+            "eth_getTransactionCount" => r#""result":"0x5""#.into(),
+            "eth_sendRawTransaction" => {
+                let raw = body.split("\"params\":[\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("").to_string();
+                let first = kept.lock().unwrap().is_empty();
+                kept.lock().unwrap().push(raw.clone());
+                if first { r#""error":{"code":-32000,"message":"insufficient funds for gas"}"#.into() } else { format!("\"result\":\"{}\"", zikaron::hexfmt::encode(&zikaron::cryptox::keccak256(&zikaron::hexfmt::decode(&raw).unwrap_or_default()))) }
+            }
+            _ => r#""result":null"#.into(),
+        });
+        let machine = std::env::temp_dir().join(format!("zk-one-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&machine);
+        std::fs::create_dir_all(&machine).expect("a machine folder");
+        let fees = |max: u64| Fees { max_fee: max, priority: 100_000_000, gas_limit: 31_500, from_chain: true, data: 0 };
+        let go = |call: &Call, max: u64| {
+            let _ = send(Through::Folder, &machine, std::slice::from_ref(&url), call, &Key([7; 32]), fees(max), std::time::Duration::ZERO);
+            raws.lock().unwrap().clone()
+        };
+        let cells = |raw: &str| {
+            let raw = zikaron::hexfmt::decode(raw).expect("hex");
+            (Fees::of_raw(&raw).expect("fees").max_fee, zikaron_anchor::send::value_of_raw(&raw).expect("a value"))
+        };
+        go(&Call::transfer(31337, [0x22; 20], 5_000), 2_100_000_000);
+        let got = go(&Call::transfer(31337, [0x22; 20], 5_000), 1_900_000_000);
+        assert!(got.len() == 2 && got[0] == got[1], "victim: one who presses send again and pays for a second transaction, or is refused as underpriced: {got:?}");
+        let got = go(&Call::transfer(31337, [0x22; 20], 7_000), 1_900_000_000);
+        assert_eq!((got.len(), cells(&got[2])), (3, (2_310_000_000, 7_000)), "victim: one who sends another amount and whose earlier one goes out instead");
+        let got = go(&Call::rest(31337, [0x22; 20], 6_990), 1_900_000_000);
+        assert!(got.len() == 4 && got[3] == got[2], "the rest of a balance is the same send whatever the fee left of it: {got:?}");
+        let _ = std::fs::remove_dir_all(&machine);
+    }
+
+    #[test]
+    fn a_node_that_says_it_already_holds_a_single_send_is_taken_on_its_word_only_when_it_goes_again() {
+        crate::node::forget_serving();
+        let url = node(|method, _| match method {
+            "eth_blockNumber" => r#""result":"0x40""#.into(),
+            "eth_getBlockByNumber" => r#""result":{"baseFeePerGas":"0x3b9aca00","number":"0x40","timestamp":"0x64"}"#.into(),
+            "eth_getBalance" => r#""result":"0xde0b6b3a7640000""#.into(),
+            "eth_getTransactionCount" => r#""result":"0x5""#.into(),
+            "eth_sendRawTransaction" => r#""error":{"code":-32000,"message":"already known"}"#.into(),
+            _ => r#""result":null"#.into(),
+        });
+        let machine = std::env::temp_dir().join(format!("zk-one-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&machine);
+        std::fs::create_dir_all(&machine).expect("a machine folder");
+        let fees = Fees { max_fee: 2_100_000_000, priority: 100_000_000, gas_limit: 31_500, from_chain: true, data: 0 };
+        let go = || send(Through::Folder, &machine, std::slice::from_ref(&url), &Call::transfer(31337, [0x22; 20], 5_000), &Key([7; 32]), fees, std::time::Duration::ZERO).map_err(|t| t.code);
+        assert_eq!(go(), Err(Code::AlreadyPending), "the first time, no node showing it: said as the node said it; victim: one told a transaction just signed is out when it is not");
+        assert_eq!(go(), Err(Code::NotIncluded), "the same bytes again: it holds them, waited on");
+        let _ = std::fs::remove_dir_all(&machine);
     }
 
     #[test]

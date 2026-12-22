@@ -96,8 +96,12 @@ pub fn nodes_of(g: &zikaron_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
     out
 }
 
+fn preset_index(c: &zikaron_seal::ground::Chain, url: &str) -> bool {
+    c.log_indexes_seeded.iter().any(|s| s == url) || zikaron_anchor::deploy::preset_index(c.chain_id, &c.registry, url)
+}
+
 pub fn log_index_in_use(c: &zikaron_seal::ground::Chain, url: &str) -> bool {
-    !c.log_indexes_seeded.iter().any(|s| s == url) || zikaron_anchor::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
+    !preset_index(c, url) || zikaron_anchor::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
 }
 
 pub fn log_indexes_of(g: &zikaron_seal::ground::Ground) -> Vec<(u64, String)> {
@@ -125,7 +129,7 @@ pub fn index_table(g: &zikaron_seal::ground::Ground) -> IndexTable {
             if zikaron_net::parse(u).is_none() || t.nodes.iter().any(|(x, y)| *x == c.chain_id && y == u) {
                 continue;
             }
-            let seeded = c.log_indexes_seeded.iter().any(|s| s == u);
+            let seeded = preset_index(c, u);
             if seeded && !zikaron_anchor::deploy::preset_registry(c.chain_id, &c.registry) {
                 continue;
             }
@@ -236,6 +240,10 @@ pub enum Next {
     Retry,
     NextEndpoint,
     Stop,
+}
+
+pub fn already_held(t: &Trouble) -> bool {
+    t.code == Code::AlreadyPending
 }
 
 pub fn already_taken(t: &Trouble) -> bool {

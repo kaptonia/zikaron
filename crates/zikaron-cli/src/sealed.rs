@@ -510,7 +510,7 @@ impl Reading {
         self.write_exports_list(&rows)
     }
 
-    fn kit_links(&self) -> Result<Vec<(String, String)>, Trouble> {
+    pub fn kit_links(&self) -> Result<Vec<(String, String)>, Trouble> {
         use zikaron_send::kitsindex as ix;
         let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
         match self.sealed(&self.machine, &rel, Doc::KitLinks, Owner::Machine)? {
@@ -519,9 +519,9 @@ impl Reading {
         }
     }
 
-    pub fn forget_links(&self, gone: &[String]) -> Result<(), Trouble> {
+    pub fn forget_links(&self, links: &[(String, String)], gone: &[String]) -> Result<(), Trouble> {
         use zikaron_send::kitsindex as ix;
-        let Some(left) = ix::overrides_without(&self.kit_links()?, gone) else { return Ok(()) };
+        let Some(left) = ix::overrides_without(links, gone) else { return Ok(()) };
         let rel = format!("{}/{}", ix::DIR, ix::OVERRIDES);
         let sealed = env::seal_checked(&self.local, &Ident { owner: Owner::Machine, doc: Doc::KitLinks, logical: rel }, &ix::overrides_bytes(&left))?;
         zikaron_seal::land::put_at(&self.machine.join(ix::DIR), ix::OVERRIDES, &sealed)

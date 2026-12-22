@@ -116,6 +116,9 @@ impl Win {
             let key = if self.shell.settings.audit_every > 0 { Key::U3LagStopped } else { Key::U3LagStoppedHand };
             out.push(AlertLine { mark: Mark::Warn, title: t(Key::ItemAuditLabel).to_string(), said: fill1(key, &named.join(t(Key::ListJoin))), go: None, to: None, item: None });
         }
+        for at in &self.shell.set_aside {
+            out.push(AlertLine { mark: Mark::Warn, title: t(Key::OldDataTitle).to_string(), said: fill1(Key::SaidOldDataAside, &at.display().to_string()), go: None, to: None, item: None });
+        }
         for a in &self.shell.alarms {
             let said = match a.kind {
                 crate::sentinelx::Kind::Revoked => fill1(Key::AlarmRevokedOf, &self.held_record_name(&a.grant)),

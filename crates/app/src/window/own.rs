@@ -445,16 +445,16 @@ impl Win {
         None
     }
 
-    pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
+    pub(super) fn own_chain_add(&self, cells: &[String], index_cleared: bool) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
+        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), index_cleared, registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
     }
 
-    pub(super) fn own_chain_write(&self, cells: &[String]) -> Action {
+    pub(super) fn own_chain_write(&self, cells: &[String], index_cleared: bool) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
+        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), index_cleared, registry: c(cp::CONTRACTS), revocations: c(cp::CONTRACTS + 1), book: c(cp::CONTRACTS + 2) }
     }
 }
 

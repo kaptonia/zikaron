@@ -103,6 +103,10 @@ fn refusal_at(status: u16, said: &str) -> Refusal {
     }
 }
 
+pub fn already_held(t: &Trouble) -> bool {
+    refusal(t) == Some(Refusal::Pending)
+}
+
 pub fn refused_outright(t: &Trouble) -> bool {
     if rpc::status_of(t).is_some() {
         return false;

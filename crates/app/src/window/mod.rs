@@ -561,10 +561,16 @@ impl Win {
             Applied::AutoLockSet { on: true, secs } => (fill1(Key::SaidAutoLockOn, &(secs / 60).to_string()), Tone::Note),
             Applied::AutoLockSet { on: false, .. } => (t(Key::SaidAutoLockOff).to_string(), Tone::Note),
             Applied::PrimarySet { id } => (fill1(Key::SaidPrimarySet, &self.id_name(&id)), Tone::Note),
-            Applied::BackupRestored(sm) => (
-                format!("{} · {}", t(Key::SaidBackupRestored), backup_content(&sm)),
-                Tone::Note,
-            ),
+            Applied::BackupRestored(done) => {
+                let said = format!("{} · {}", t(Key::SaidBackupRestored), backup_content(&done.summary));
+                let aside: Vec<String> = done.aside.iter().map(|at| fill1(Key::SaidOldDataAside, &at.display().to_string())).collect();
+                if aside.is_empty() {
+                    (said, Tone::Note)
+                } else {
+                    self.toasts.say_full(said, &aside.join(" · "), "", Tone::Note, now);
+                    (String::new(), Tone::Note)
+                }
+            }
             Applied::Resumed(_) | Applied::CaughtUp { .. } => (String::new(), Tone::Note),
             Applied::KeyboxReset => (t(Key::SaidKeyboxReset).to_string(), Tone::Note),
             Applied::MachineAside { to, .. } => (fill1(Key::SaidMachineAside, &to), Tone::Note),
@@ -1265,6 +1271,7 @@ struct Ux {
     chain_trouble: Option<crate::fault::Fault>,
     chain_empty: Vec<usize>,
     chain_index_edited: bool,
+    chain_index_cleared: bool,
     chain_move: Option<(u64, Option<usize>)>,
     move_trouble: Option<crate::fault::Fault>,
     wiz_own_page: bool,
@@ -1273,6 +1280,7 @@ struct Ux {
     wiz_trouble: Option<crate::fault::Fault>,
     wiz_empty: Vec<usize>,
     wiz_index_edited: bool,
+    wiz_index_cleared: bool,
     publish_sheet: bool,
     publish_edit: bool,
     proxy_manual: bool,

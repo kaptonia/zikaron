@@ -37,8 +37,15 @@ impl Win {
         }
         self.shell.backup_peek = None;
         self.shell.backup_made = None;
+        self.shell.failed.remove(&crate::task::Kind::Backup);
         self.ux.pin_why = None;
         self.ux.bk = Some(b);
+    }
+
+    fn bk_picked(&mut self, path: String) {
+        self.ux.bk_path = path;
+        self.ux.bk_trouble = None;
+        self.shell.failed.remove(&crate::task::Kind::Backup);
     }
 
     pub(super) fn bk_sheets(&mut self, ctx: &egui::Context, now: f64) {
@@ -171,7 +178,7 @@ impl Win {
                     },
                 );
                 if let Some(p) = picked {
-                    self.ux.bk_path = p;
+                    self.bk_picked(p);
                 }
                 esc = out.esc && !busy;
                 if from == RestoreFrom::Locked && self.shell.peeked(&self.ux.bk_path).is_some() {
@@ -284,7 +291,7 @@ impl Win {
                     },
                 );
                 if let Some(p) = picked {
-                    self.ux.bk_path = p;
+                    self.bk_picked(p);
                 }
                 esc = out.esc && !busy;
             }

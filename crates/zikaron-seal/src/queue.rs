@@ -68,6 +68,8 @@ pub mod member {
     pub const NONCE: &str = "nonce";
     pub const ON: &str = "on";
     pub const PASSED: &str = "passed";
+    pub const RAWS: &str = "raws";
+    pub const RAW: &str = "raw";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +139,7 @@ pub struct Queue {
     pub anchored: Vec<(String, u64)>,
     pub blocks: Vec<Block>,
     pub passed: Vec<String>,
+    pub raws: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -292,7 +295,17 @@ impl Queue {
             }
             Some(_) => return Err(Shape::BadRow),
         }
-        Ok(Queue { chain: home, items, anchored, blocks, passed })
+        let raws = match member(&v, member::RAWS) {
+            Some(Value::Arr(rows)) => rows
+                .iter()
+                .filter_map(|r| match (member(r, member::TX), member(r, member::RAW)) {
+                    (Some(Value::Str(tx)), Some(Value::Str(raw))) => Some((tx.clone(), zikaron::hexfmt::decode(raw)?)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Ok(Queue { chain: home, items, anchored, blocks, passed, raws })
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -347,7 +360,25 @@ impl Queue {
         if !self.passed.is_empty() {
             members.push((member::PASSED.to_string(), Value::Arr(self.passed.iter().map(|x| Value::Str(x.clone())).collect())));
         }
+        let raws: Vec<Value> = self
+            .raws
+            .iter()
+            .filter(|(tx, _)| self.items.iter().any(|q| q.step.awaited().is_some_and(|(txs, _)| txs.contains(tx))))
+            .map(|(tx, raw)| Value::Obj(vec![(member::RAW.to_string(), Value::Str(zikaron::hexfmt::encode(raw))), (member::TX.to_string(), Value::Str(tx.clone()))]))
+            .collect();
+        if !raws.is_empty() {
+            members.push((member::RAWS.to_string(), Value::Arr(raws)));
+        }
         json::canon_bytes(&Value::Obj(members))
+    }
+
+    pub fn keep_raw(&mut self, tx: &str, raw: &[u8]) {
+        self.raws.retain(|(x, _)| x != tx);
+        self.raws.push((tx.to_string(), raw.to_vec()));
+    }
+
+    pub fn raw_of(&self, tx: &str) -> Option<&[u8]> {
+        self.raws.iter().find(|(x, raw)| x == tx && zikaron::hexfmt::encode(&zikaron::cryptox::keccak256(raw)).eq_ignore_ascii_case(tx)).map(|(_, raw)| raw.as_slice())
     }
 
     pub fn push(&mut self, id: &str, at: u64) -> Pushed {

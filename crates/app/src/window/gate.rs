@@ -115,7 +115,11 @@ impl Win {
                 let by_key_file = |me: &mut Self, ui: &mut egui::Ui, first_pin: &mut bool, act: &mut Option<Action>| {
                     let title = t(if me.ux.pin_again.is_empty() { Key::WizPinTitle } else { Key::PinAgain });
                     let again = me.ux.row_turn(now);
+                    let was = me.ux.pin_ks_path.clone();
                     let row = file_way(ui, &mut me.ux.pin_ks_path, &mut me.ux.pin_ks_pw, &mut me.ux.gate_file_ready, &mut me.ux.pin, len, me.ux.pin_shake, t(Key::GateDropKeyFile), t(Key::GateFilePassword), title, busy, again);
+                    if me.ux.pin_ks_path != was {
+                        me.ux.gate_trouble = None;
+                    }
                     if row.full && me.ux.pin_again.is_empty() {
                         *first_pin = true;
                     } else if row.full && !busy {

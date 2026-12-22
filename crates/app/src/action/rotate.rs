@@ -663,7 +663,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     crate::chainx::speak();
                     let mine: Vec<crate::chainx::Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
                     let (held, _) = crate::chainx::balance(&mine, chain, &old)?;
-                    let call = zikaron_send::one::Call::transfer(chain, to.0, value);
+                    let call = zikaron_send::one::Call::rest(chain, to.0, value);
                     let its = |t: zikaron_send::Trouble| -> Fault {
                         let f = Fault::from(t);
                         match f.which() {

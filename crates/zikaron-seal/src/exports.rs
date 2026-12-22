@@ -208,7 +208,7 @@ pub fn plan(index: &[Listed], list: &[Row]) -> Plan {
         } else if let (Some(item), Some(why)) = (kits.first().map(|r| as_kit(r)).or_else(|| rows.first().map(|r| as_row(r))), &kept) {
             p.keep.push((item, why.clone()));
         }
-        if !kits.is_empty() {
+        if !kits.is_empty() || rows.iter().any(|r| r.kind == Kind::Kit) {
             with_proofs(&mut p, at, kept);
         }
     }
@@ -344,6 +344,33 @@ mod tests {
         assert_eq!(words(&plan(&index(&id), &list)), (vec![], vec![("kit", "changed")]), "a file the owner changed is kept; victim: one whose edit is deleted");
         std::fs::remove_file(&at).expect("gone");
         assert_eq!(words(&plan(&index(&id), &list)), (vec![], vec![("kit", "missing")]), "gone: said once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_only_the_exports_list_holds_takes_its_proofs_with_it() {
+        let dir = std::env::temp_dir().join(format!("zk-clean-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let at = dir.join("kit.zkit");
+        a_kit(&at, "one");
+        let beside = zikaron_glue::anchorproofs::beside(&at);
+        let list = listed(&[], Kind::Kit, &at, 1).expect("listed");
+        let lay = || {
+            std::fs::create_dir_all(&beside).expect("folder");
+            std::fs::write(beside.join(zikaron_glue::anchorproofs::file_of(&[0x11; 32])), b"{}").expect("proof");
+        };
+        lay();
+        let said = |p: &Plan| (p.remove.iter().map(|i| i.kind.word()).collect::<Vec<_>>(), p.keep.iter().map(|(i, w)| (i.kind.word(), w.word())).collect::<Vec<_>>());
+        assert_eq!(said(&plan(&[], &list)), (vec!["kit", "proofs"], vec![]), "victim: one who cleaned up the plain packages and whose anchor proofs stay beside the one the index never held");
+        std::fs::write(beside.join("mine.txt"), b"mine").expect("someone's file");
+        assert_eq!(said(&plan(&[], &list)), (vec!["kit"], vec![("proofs", "foreign")]), "a folder holding another file is left, and named");
+        let folder = dir.join("mirror");
+        std::fs::create_dir_all(&folder).expect("a mirror");
+        std::fs::write(folder.join("a.txt"), b"a").expect("its file");
+        let near = zikaron_glue::anchorproofs::beside(&folder);
+        std::fs::create_dir_all(&near).expect("a folder of that name");
+        assert_eq!(said(&plan(&[], &listed(&[], Kind::Mirror, &folder, 1).expect("listed"))), (vec!["mirror"], vec![]), "a mirror has no proofs of its own: a folder of that name is not touched");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

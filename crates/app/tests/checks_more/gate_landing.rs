@@ -81,3 +81,22 @@ fn a_backup_that_fails_anywhere_in_its_task_is_recorded() {
     let _ = app::machine::update(|m| m.backup_failed = None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_backup_picked_anew_leaves_the_last_ones_failure_behind() {
+    if super::alone_in(module_path!(), "a_backup_picked_anew_leaves_the_last_ones_failure_behind") {
+        return;
+    }
+    super::vault_open();
+    let ctx = zikaron_ui::egui::Context::default();
+    let shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let wrong = app::fault::Fault::known(app::fault::Known::BackupPassword, String::new());
+    let (_, got) = app::window::probe_backup_repick(&ctx, shell, &wrong, "/backups/two.zikaron", 1280.0, 900.0);
+    assert_eq!(got.len(), 2);
+    for r in got {
+        assert!(r.shown, "{}: the failure of the one tried is on its card", r.sheet);
+        assert_eq!(r.path, "/backups/two.zikaron", "{}", r.sheet);
+        assert!(!r.after, "{}: victim: one who picks another backup and reads the last one's failure as this one's", r.sheet);
+        assert!(!r.reopened, "{}: nor on the card opened again", r.sheet);
+    }
+}

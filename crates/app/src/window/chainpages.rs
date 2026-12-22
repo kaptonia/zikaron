@@ -351,10 +351,12 @@ impl Win {
     }
 
     pub(super) fn chain_cells_put(&mut self, at: CellsAt, cells: Vec<String>) {
-        let edited = crate::own::index_edited(&cells);
+        let kept = cells.get(cp::CHAIN).and_then(|c| c.trim().parse::<u64>().ok()).filter(|c| self.own_chain_record(*c).as_ref() == Some(&cells)).and_then(|c| self.shell.settings.chain(c));
+        let cleared = kept.is_some_and(crate::own::index_cleared);
+        let edited = cleared || crate::own::index_edited(&cells);
         match at {
-            CellsAt::Sheet => (self.typed.chain_cells, self.ux.chain_index_edited) = (cells, edited),
-            CellsAt::Wizard => (self.typed.wiz_cells, self.ux.wiz_index_edited) = (cells, edited),
+            CellsAt::Sheet => (self.typed.chain_cells, self.ux.chain_index_edited, self.ux.chain_index_cleared) = (cells, edited, cleared),
+            CellsAt::Wizard => (self.typed.wiz_cells, self.ux.wiz_index_edited, self.ux.wiz_index_cleared) = (cells, edited, cleared),
         }
     }
 
@@ -404,9 +406,9 @@ impl Win {
             states::banner(ui, states::Banner::Bad, f.human(), |_| ());
             ui.add_space(tk::S2);
         }
-        let (cells, index_edited) = match at {
-            CellsAt::Sheet => (&mut self.typed.chain_cells, &mut self.ux.chain_index_edited),
-            CellsAt::Wizard => (&mut self.typed.wiz_cells, &mut self.ux.wiz_index_edited),
+        let (cells, index_edited, index_cleared) = match at {
+            CellsAt::Sheet => (&mut self.typed.chain_cells, &mut self.ux.chain_index_edited, &mut self.ux.chain_index_cleared),
+            CellsAt::Wizard => (&mut self.typed.wiz_cells, &mut self.ux.wiz_index_edited, &mut self.ux.wiz_index_cleared),
         };
         if cells.len() < cp::CONTRACTS + contracts.len() {
             cells.resize(cp::CONTRACTS + contracts.len(), String::new());
@@ -423,6 +425,7 @@ impl Win {
         };
         let (mut changed, mut index_changed) = (false, false);
         let was_chain = cells[cp::CHAIN].clone();
+        let had_preset = crate::own::index_preset_in(cells);
         let (head, tail) = cells.split_at_mut(cp::CONTRACTS);
         let [name, chain_cell, from_cell, nodes_cell, _, index_cell] = head else { return out };
         fields::stack(ui, |ui, st| {
@@ -461,7 +464,8 @@ impl Win {
             crate::own::refill(cells, &was_chain);
         }
         if index_changed {
-            *index_edited = crate::own::index_edited(cells);
+            *index_cleared = (*index_cleared || had_preset) && !crate::own::index_preset_in(cells);
+            *index_edited = *index_cleared || crate::own::index_edited(cells);
         } else if changed && !*index_edited {
             cells[cp::INDEXES] = crate::own::index_prefilled(cells);
         }
@@ -522,7 +526,7 @@ impl Win {
                 self.ux.chain_empty = empty;
                 return;
             }
-            let a = self.own_chain_add(&self.typed.chain_cells);
+            let a = self.own_chain_add(&self.typed.chain_cells, self.ux.chain_index_cleared);
             match self.act(a, now) {
                 Applied::Started(_) => self.ux.chain_asked = true,
                 Applied::Trouble(f) => self.ux.chain_trouble = Some(f),

@@ -32,6 +32,10 @@ pub enum NoGas<E> {
     OverCap(u128),
 }
 
+pub fn estimate_within(limit: u64) -> u64 {
+    u64::try_from(limit as u128 * 2 / 3).unwrap_or(u64::MAX)
+}
+
 pub fn estimate_call(from: &[u8; 20], to: &[u8; 20], data: &[u8]) -> Value {
     Value::Obj(vec![
         ("data".into(), Value::Str(hexfmt::encode(data))),
@@ -113,6 +117,12 @@ impl Fees {
         Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain, data: now.data }
     }
 
+    pub fn of_raw(raw: &[u8]) -> Option<Fees> {
+        let (2, list) = (*raw.first()?, rlp::decode_all(&raw[1..])?) else { return None };
+        let cell = |i: usize| list.list()?.get(i)?.u64();
+        Some(Fees { priority: cell(2)?, max_fee: cell(3)?, gas_limit: cell(4)?, from_chain: true, data: 0 })
+    }
+
     pub fn with_estimate(self, estimate: u64) -> Fees {
         Fees { gas_limit: limit_for(estimate), ..self }
     }
@@ -135,6 +145,25 @@ impl Fees {
 
     pub fn draft(self, chain_id: u64, to: [u8; 20], value: u128, data: &[u8]) -> Unsigned {
         Unsigned { chain_id, nonce: u64::MAX, max_priority_fee: self.priority, max_fee: self.max_fee, gas: self.gas_limit, to, value, data: data.to_vec() }
+    }
+}
+
+pub fn value_of_raw(raw: &[u8]) -> Option<u128> {
+    let list = rlp::decode_all(raw.get(1..)?)?;
+    let b = list.list()?.get(6)?.bytes()?.to_vec();
+    (b.len() <= 16).then(|| b.iter().fold(0u128, |n, x| (n << 8) | u128::from(*x)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Again {
+    Same(Fees),
+    Anew(Fees),
+}
+
+pub fn again(old: Fees, base: Option<u64>, estimate: Option<u64>, now: Fees) -> Again {
+    match (base, estimate) {
+        (Some(base), Some(estimate)) if old.max_fee < base || old.gas_limit < estimate => Again::Anew(Fees { gas_limit: old.gas_limit.max(now.gas_limit), ..Fees::replacing(old, now) }),
+        _ => Again::Same(Fees { data: now.data, ..old }),
     }
 }
 
@@ -197,15 +226,19 @@ pub fn base_fee_of(block: &Value) -> Option<u64> {
 }
 
 pub fn read_fees(ep: &mut dyn Endpoint) -> Fees {
+    read_price(ep).1
+}
+
+fn read_price(ep: &mut dyn Endpoint) -> (Option<u64>, Fees) {
     crate::seam();
     let mut ask = |method: &str, params: &Value| crate::patience::ask(ep, method, params).ok().and_then(|w| crate::judge::read_as_decided(method, params, &w));
     let Some(head) = ask("eth_blockNumber", &Value::Arr(vec![])).as_ref().and_then(|v| v.as_str().and_then(quantity)) else {
-        return Fees::fallback();
+        return (None, Fees::fallback());
     };
     let block = Value::Arr(vec![Value::Str(format!("0x{head:x}")), Value::Bool(false)]);
     let base = ask("eth_getBlockByNumber", &block).and_then(|b| base_fee_of(&b));
     let tip = ask("eth_feeHistory", &tip_params(head)).and_then(|h| tip_of(&h));
-    Fees::of(base, tip)
+    (base, Fees::of(base, tip))
 }
 
 pub fn read_head(ep: &mut dyn Endpoint) -> Option<u64> {
@@ -380,6 +413,13 @@ pub fn anchor_estimated(
     anchor_landed(ep, key, chain_id, form, registry, hashes, calldata_override, wait, None, &mut |_, _| Ok(()), &mut |_, _, _| Ok(()))
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum At<'a> {
+    Next,
+    Nonce(u64),
+    Again { nonce: u64, raw: &'a [u8] },
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn anchor_landed(
     ep: &mut dyn Endpoint,
@@ -394,8 +434,25 @@ pub fn anchor_landed(
     land: &mut dyn FnMut(u64, &[u8; 32]) -> Result<(), String>,
     funds: &mut dyn FnMut(&mut dyn Endpoint, u128, &[u8; 20]) -> Result<(), ()>,
 ) -> Result<(Sent, u64), NotSent> {
+    anchor_at(ep, key, chain_id, form, registry, hashes, calldata_override, wait, nonce.map_or(At::Next, At::Nonce), &mut |n, h, _| land(n, h), funds)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn anchor_at(
+    ep: &mut dyn Endpoint,
+    key: &[u8; 32],
+    chain_id: u64,
+    form: Form,
+    registry: Option<[u8; 20]>,
+    hashes: &[[u8; 32]],
+    calldata_override: Option<Vec<u8>>,
+    wait: std::time::Duration,
+    at: At,
+    land: &mut dyn FnMut(u64, &[u8; 32], &[u8]) -> Result<(), String>,
+    funds: &mut dyn FnMut(&mut dyn Endpoint, u128, &[u8; 20]) -> Result<(), ()>,
+) -> Result<(Sent, u64), NotSent> {
     crate::seam();
-    let fees = read_fees(ep);
+    let (base, fees) = read_price(ep);
     let from = cryptox::address_of_privkey(key).ok_or(NotSent::Send(Trouble::Transport(Broke::KeyRange)))?;
     let (to, data) = target(form, registry, hashes, calldata_override.clone(), from).map_err(NotSent::Send)?;
     let call = estimate_call(&from, &to, &data);
@@ -410,24 +467,49 @@ pub fn anchor_landed(
             Err(t) => Err(t),
         };
         estimate_gas(|| head, |params| ask("eth_estimateGas", params), call, |t| !crate::said::refuses_the_call(t))
-    }
-    .map_err(NotSent::Gas)?;
-    let fees = fees.with_estimate(gas);
+    };
+    let before = match at {
+        At::Again { raw, .. } => Fees::of_raw(raw).map(|old| (raw, old)),
+        _ => None,
+    };
+    let (gas, fees) = match (gas, before) {
+        (Err(NoGas::Network(_) | NoGas::NotText(_) | NoGas::Unreadable(_)), Some((_, old))) => (None, old),
+        (Err(no), _) => return Err(NotSent::Gas(no)),
+        (Ok(gas), _) => (Some(gas), fees.with_estimate(gas)),
+    };
     let shape = |method: &str, _: &Value| Trouble::Transport(Broke::Unread { method: method.to_string() });
     let fees = fees.with_data(data_fee(&fees.draft(chain_id, to, 0, &data), &mut ask, &shape).map_err(NotSent::Send)?);
+    let fees = match before.map(|(raw, old)| (raw, again(old, base, gas, fees))) {
+        Some((raw, Again::Same(old))) => {
+            funds(&mut *ep, old.cap_wei(), &from).map_err(|_| NotSent::Funds)?;
+            let hash = cryptox::keccak256(raw);
+            held_or(submit(ep, raw, &hash)).map_err(|t| NotSent::Broadcast(hash, t))?;
+            let confirm = confirm(ep, &hash, wait);
+            return Ok((Sent { tx: hash, form, confirm }, old.gas_limit));
+        }
+        Some((_, Again::Anew(raised))) => raised,
+        None => fees,
+    };
     funds(&mut *ep, fees.cap_wei(), &from).map_err(|_| NotSent::Funds)?;
-    let nonce = match nonce {
-        Some(n) => n,
-        None => {
+    let nonce = match at {
+        At::Nonce(n) | At::Again { nonce: n, .. } => n,
+        At::Next => {
             let v = crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(&from)).map_err(NotSent::Send)?;
             tx::hex_qty(&v).ok_or_else(|| NotSent::Nonce(crate::wire::to_core(&v)))?
         }
     };
     let (raw, hash) = sign_at(key, chain_id, form, registry, hashes, calldata_override, fees, nonce).map_err(NotSent::Send)?;
-    land(nonce, &hash).map_err(NotSent::Land)?;
+    land(nonce, &hash, &raw).map_err(NotSent::Land)?;
     submit(ep, &raw, &hash).map_err(|t| NotSent::Broadcast(hash, t))?;
     let confirm = confirm(ep, &hash, wait);
     Ok((Sent { tx: hash, form, confirm }, fees.gas_limit))
+}
+
+pub fn held_or(sent: Result<(), Trouble>) -> Result<(), Trouble> {
+    match sent {
+        Err(t) if crate::said::already_held(&t) => Ok(()),
+        other => other,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1015,6 +1097,24 @@ mod fee_tests {
         let half_read = Value::Obj(vec![("reward".into(), Value::Arr(vec![Value::Arr(vec![Value::Str("0x0".into())]), Value::Arr(vec![Value::Str("0xzz".into())])]))]);
         assert_eq!(tip_of(&half_read), None, "an unreadable entry is unread, zeros or not");
         assert_eq!(Fees::of(Some(10), tip_of(&history(&[0, 0, 0]))).priority, 0, "all zero: no priority fee");
+    }
+
+    #[test]
+    fn one_sent_before_goes_again_as_it_was_unless_what_was_read_says_it_no_longer_can() {
+        let old = Fees { max_fee: 1_000, priority: 100, gas_limit: 45_000, from_chain: true, data: 0 };
+        let now = Fees { max_fee: 2_000, priority: 100, gas_limit: 30_000, from_chain: true, data: 7 };
+        let same = Again::Same(Fees { data: 7, ..old });
+        for (form, base, estimate) in [("atTheCap", Some(1_000), Some(45_000)), ("priceUnread", None, Some(50_000)), ("gasUnread", Some(5_000), None), ("neitherRead", None, None)] {
+            assert_eq!(again(old, base, estimate, now), same, "{form}");
+        }
+        assert_eq!(again(old, Some(1_001), Some(20_000), now), Again::Anew(Fees { max_fee: 2_000, priority: 110, gas_limit: 45_000, from_chain: true, data: 7 }), "one past the cap: the price now, the tip a tenth above");
+        assert_eq!(again(old, Some(10), Some(45_001), Fees { max_fee: 30, gas_limit: 67_502, ..now }), Again::Anew(Fees { max_fee: 1_100, priority: 110, gas_limit: 67_502, from_chain: true, data: 7 }), "too little gas: more of it, each a tenth above though the price fell");
+        let (raw, _) = sign_plain(&[7u8; 32], 1, [0x22; 20], 5_000_000_000_000, &[0xab], old, 3).expect("signed");
+        assert_eq!((Fees::of_raw(&raw), value_of_raw(&raw)), (Some(old), Some(5_000_000_000_000)), "read back from the bytes");
+        assert_eq!((Fees::of_raw(&[]), Fees::of_raw(b"\x02nothing")), (None, None), "bytes that do not read say nothing");
+        for estimate in [1u64, 2, 3, 21_000, 30_001] {
+            assert_eq!(estimate_within(plain_limit_for(estimate)), estimate, "the estimate a limit came of");
+        }
     }
 
     #[test]

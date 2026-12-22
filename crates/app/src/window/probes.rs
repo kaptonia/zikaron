@@ -2544,21 +2544,32 @@ pub enum Float {
     IdMenuBelowLine,
     PickOpen,
     PickFirst,
+    Restored,
 }
 
 impl Float {
-    pub const ALL: [Float; 4] = [Float::IdMenuAboveLine, Float::IdMenuBelowLine, Float::PickOpen, Float::PickFirst];
+    pub const ALL: [Float; 5] = [Float::IdMenuAboveLine, Float::IdMenuBelowLine, Float::PickOpen, Float::PickFirst, Float::Restored];
 }
 
 pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, height: f32) -> (Shell, Option<Picture>) {
     let role = shell.settings.role;
     let picks = matches!(float, Float::PickOpen | Float::PickFirst);
     let mut ux = Ux::default();
-    ux.nav.land(crate::nav::history_of(if picks { Place::View(crate::nav::View::Grants, 0) } else { Place::Home }, role));
+    let place = match float {
+        Float::Restored => Place::View(crate::nav::View::Alerts, 0),
+        _ if picks => Place::View(crate::nav::View::Grants, 0),
+        _ => Place::Home,
+    };
+    ux.nav.land(crate::nav::history_of(place, role));
     ux.wizard_asked = true;
     ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
+    let restored = crate::backup::Restored { summary: crate::backup::Summary::default(), aside: vec![std::path::PathBuf::from("/data/zikaron").join(crate::local::SET_ASIDE)] };
+    let kept_aside = win.shell.set_aside.clone();
+    if float == Float::Restored {
+        win.shell.set_aside = restored.aside.clone();
+    }
     if picks {
         win.grant_form_fresh();
         win.push(Route::NewGrant, 0.0);
@@ -2581,6 +2592,9 @@ pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, 
         let Some(at) = texts_of(&below).iter().find(|d| d.text == t(Key::U3RecentDots)).map(|d| d.rect.center()) else { return (win.shell, None) };
         let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         vec![egui::Event::PointerMoved(at), press(true), press(false)]
+    } else if float == Float::Restored {
+        win.told(Applied::BackupRestored(restored), None, 0.8);
+        Vec::new()
     } else {
         zikaron_ui::menu::set(ctx, menu, true);
         Vec::new()
@@ -2589,7 +2603,7 @@ pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, 
     let mut out = run(&mut win, opening);
     let first = win.recent_addresses().first().map(|a| head_tail(a));
     let on = match float {
-        Float::PickOpen => None,
+        Float::PickOpen | Float::Restored => None,
         Float::IdMenuAboveLine => Some(t(Key::IdImportTitle).to_string()),
         Float::IdMenuBelowLine => Some(t(Key::SetKeys).to_string()),
         Float::PickFirst => first,
@@ -2600,6 +2614,7 @@ pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, 
         out = run(&mut win, vec![egui::Event::PointerMoved(at)]);
     }
     zikaron_ui::menu::set(ctx, menu, false);
+    win.shell.set_aside = kept_aside;
     let ppp = out.pixels_per_point;
     let prims = ctx.tessellate(out.shapes, ppp);
     (win.shell, Some(Picture { prims, textures, ppp }))
@@ -4240,4 +4255,101 @@ pub fn probe_lang_turn(ctx: &egui::Context, shell: Shell, scene: Scene, steps: V
         seen.push(frame(&win, drawn));
     }
     (win.shell, seen)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repicked {
+    pub sheet: &'static str,
+    pub shown: bool,
+    pub after: bool,
+    pub reopened: bool,
+    pub path: String,
+}
+
+pub fn probe_backup_repick(ctx: &egui::Context, shell: Shell, f: &crate::fault::Fault, to: &str, width: f32, height: f32) -> (Shell, Vec<Repicked>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Settings(Section::Data), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut reads = |win: &mut Win| -> bool {
+        let mut seen = false;
+        for _ in 0..8 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| win.draw(ui));
+            seen = texts_of(&out).iter().any(|d| d.text.contains(f.human()));
+        }
+        seen
+    };
+    let mut got = Vec::new();
+    for (sheet, salt, which) in [("peek", "bk-peek", Bk::Peek), ("restore", "bk-restore", Bk::Restore(RestoreFrom::Settings))] {
+        let mut one = Repicked { sheet, ..Default::default() };
+        win.bk_open(which);
+        win.ux.bk_path = "/backups/one.zikaron".into();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        one.shown = reads(&mut win);
+        let pass = zikaron_ui::motion::pass(ctx);
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<PathMail>(path_mail()).answer = Some((egui::Id::new(("zikaron-foot-pick", salt)), to.to_string(), pass)));
+        one.after = reads(&mut win);
+        one.path = win.ux.bk_path.clone();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        win.ux.bk_close();
+        win.bk_open(which);
+        one.reopened = reads(&mut win);
+        win.ux.bk_close();
+        win.shell.failed.remove(&crate::task::Kind::Backup);
+        let _ = reads(&mut win);
+        got.push(one);
+    }
+    (win.shell, got)
+}
+
+pub fn probe_restored_said(ctx: &egui::Context, shell: Shell, done: &crate::backup::Restored, width: f32, height: f32) -> (Shell, String, String) {
+    let mut ux = Ux::default();
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    win.told(Applied::BackupRestored(done.clone()), None, 0.0);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(0.1), ..Default::default() }, |ui| win.draw(ui));
+    let (said, next) = (win.toasts.showing().unwrap_or_default().to_string(), win.toasts.showing_next().unwrap_or_default().to_string());
+    (win.shell, said, next)
+}
+
+pub fn probe_pressed_reconcile(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Vec<crate::task::Kind>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Settings(Section::Data), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
+        clock += 0.1;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+        ctx.run_ui(input, |ui| win.draw(ui))
+    };
+    let mut out = run(&mut win, Vec::new());
+    for _ in 0..8 {
+        out = run(&mut win, Vec::new());
+    }
+    let kinds = [crate::task::Kind::Reconcile, crate::task::Kind::Fetch];
+    let until = std::time::Instant::now() + SETTLE_WAIT;
+    while kinds.iter().any(|k| win.shell.tasks.in_flight(*k)) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        out = run(&mut win, Vec::new());
+    }
+    let before = kinds.map(|k| win.shell.tasks.starts(k));
+    if let Some(at) = texts_of(&out).iter().find(|d| d.text == t(Key::DoReconcile)).map(|d| d.rect.center()) {
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = run(&mut win, vec![egui::Event::PointerMoved(at), press(true), press(false)]);
+        let _ = run(&mut win, Vec::new());
+    }
+    let started = kinds.into_iter().zip(before).filter(|(k, n)| win.shell.tasks.starts(*k) > *n).map(|(k, _)| k).collect();
+    (win.shell, started)
 }

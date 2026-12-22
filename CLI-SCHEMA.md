@@ -173,7 +173,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `anchor-estimate`: the gas anchoring takes; `count`, `gas`.
 - `anchor-resume`: wait on the batch in flight; as `anchor`.
 - `anchor-bump`: resend a transaction in flight at a higher fee; needs `--tx`, `--cap`; as `anchor`.
-- `reconcile`: reconcile the ledger with the chain; `state`, `entries`.
+- `reconcile`: check the ledger once on this machine, without reading the chain; `state`, `entries`.
 - `tail-check`: each role's home against the chain's tail; `homes` (each `role`, `path`, `state` `pass` or `newerElsewhere`, `anchors`, `missing`; or `reason`, `detail`).
 - `self-check`: a self-check; `faces`, `missing`, `sink`, `traceLines`, `marks`.
 - `chain-list`: the home's chains; `chains` (each `chain`, `name`, `standing` `write`, `earlier` or `watch`, `registry`, `nodes`, `logIndexes` as `scheme://host:port`, `logIndexesIdle` those not used now: preset ones on a chain whose nodes are all on this machine or a private network).
