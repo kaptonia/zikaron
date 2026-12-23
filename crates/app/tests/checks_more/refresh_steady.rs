@@ -481,3 +481,70 @@ fn a_measure_pressed_while_the_unlock_counts_is_done_and_unlocking_measures_noth
     assert!(shell.archive_now().is_some_and(|a| a.items > 0 && a.bytes > 0), "victim: one who presses measure right after unlocking and is shown nothing: {:?}", shell.archive);
     assert!(!shell.counting && !shell.measure_next);
 }
+
+fn reads_a_chain(shell: &mut Shell) {
+    shell.commit_settings(|s| {
+        s.put_write(31337, app::key::Address([0x11; 20]), 0, vec!["http://127.0.0.1:9".into()]);
+        (s.audit_every, s.review_every) = (300, 0);
+    }).expect("saved");
+    shell.endpoints = app::chainx::nodes_of(&shell.settings);
+    shell.machine.cli_alone = None;
+    settle(shell);
+}
+
+fn idled(shell: Shell, start: f64, secs: f64) -> (Shell, usize) {
+    let ctx = egui::Context::default();
+    zikaron_ui::skin::dress(&ctx);
+    let (shell, i) = app::window::probe_idle(&ctx, shell, Place::Home, start, secs, false, 1180.0, 760.0);
+    (shell, i.turns)
+}
+
+#[test]
+fn a_home_with_no_ledger_is_not_woken_for_an_audit_that_never_starts() {
+    if super::alone_in(module_path!(), "a_home_with_no_ledger_is_not_woken_for_an_audit_that_never_starts") {
+        return;
+    }
+    super::vault_open();
+    let ctx = egui::Context::default();
+    let mut shell = Shell::boot(zikaron_ui::skin::dress(&ctx));
+    let base = std::env::temp_dir().join(format!("zk-no-ledger-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    super::seated(&mut shell, &base);
+    assert!(matches!(apply(&mut shell, Action::OpenHome { root: base.display().to_string() }), Applied::Homed { .. }));
+    reads_a_chain(&mut shell);
+    shell.machine.auto_lock = false;
+    assert!(!shell.rooted && shell.next_reading_at(0.0).is_none(), "nothing is due where nothing may start");
+    let (shell, _) = idled(shell, 1_000.0, 1.0);
+    let (shell, short) = idled(shell, 1_002.0, 1.0);
+    let (shell, long) = idled(shell, 1_004.0, 4.0);
+    assert!(long <= short + 1, "victim: a User's window left open, drawn twice a second for as long as it stands: {short} turns in one second, {long} in four");
+    assert_eq!(shell.tasks.starts(Kind::Audit), 0);
+    let mut shell = shell;
+    shell.machine.auto_lock = true;
+    shell.machine.auto_lock_secs = 900;
+    assert!(shell.unlocked());
+    let (shell, _) = idled(shell, 899.0, 2.5);
+    assert!(!shell.unlocked(), "with it on, the window is woken to lock at its time; victim: one who left the desk");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it() {
+    if super::alone_in(module_path!(), "an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it") {
+        return;
+    }
+    let mut shell = a_home("on-time");
+    reads_a_chain(&mut shell);
+    shell.rooted = true;
+    land_a_report(&mut shell);
+    let landed = shell.tasks.landed_at(Kind::Audit).expect("landed");
+    assert_eq!(shell.next_reading_at(landed), Some(landed + 300.0), "the wake and the start are one moment");
+    assert!(!shell.audit_due(landed + 299.9, 0.0) && shell.audit_due(landed + 300.0, 0.0));
+    shell.audit_asked = Some(shell.book_mark);
+    let before = shell.tasks.starts(Kind::Audit);
+    let (shell, _) = idled(shell, landed + 298.0, 1.0);
+    assert_eq!(shell.tasks.starts(Kind::Audit), before, "not a second early");
+    let (mut shell, _) = idled(shell, landed + 299.0, 2.5);
+    assert_eq!(shell.tasks.starts(Kind::Audit), before + 1, "victim: one whose ledger is no longer checked while the window stands idle");
+    settle(&mut shell);
+}

@@ -218,13 +218,21 @@ pub fn stands_aside(t: &Trouble) -> bool {
     }
 }
 
+pub fn turns_away(t: &Trouble) -> bool {
+    match t {
+        Trouble::Transport(_) => rpc::status_of(t).is_some_and(|s| s != 429 && !(500..600).contains(&s)),
+        Trouble::Node(_) => crate::said::refusal(t) == Some(crate::said::Refusal::Auth),
+        Trouble::NotServed(_) | Trouble::Contradiction(_) => false,
+    }
+}
+
 pub fn asked_again(method: &str, t: &Trouble) -> bool {
     matches!(t, Trouble::Node(_)) && class_of(t) == Class::Other && !answers_the_question(t) && !lacks_the_method(method, t)
 }
 
 pub fn ask_again_once(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Trouble> {
     match ask(ep, method, params) {
-        Err(t) if asked_again(method, &t) && method != rpc::BROADCAST && ep.asks_a_node() => {
+        Err(t) if asked_again(method, &t) && method != rpc::BROADCAST && ep.asks_a_node() && !crate::endpoints::turned_away(&ep.place()) => {
             crate::action::step_aside(waited(AGAIN_AFTER));
             ask(ep, method, params)
         }

@@ -549,7 +549,11 @@ pub fn idle_due(last: f64, now: f64, secs: u64) -> bool {
 }
 
 pub fn idle_locks(m: &Machine, last: f64, now: f64) -> bool {
-    m.auto_lock && idle_due(last, now, m.auto_lock_secs)
+    locks_at(m, last).is_some() && idle_due(last, now, m.auto_lock_secs)
+}
+
+pub fn locks_at(m: &Machine, last: f64) -> Option<f64> {
+    m.auto_lock.then(|| last + m.auto_lock_secs as f64)
 }
 
 #[cfg(test)]

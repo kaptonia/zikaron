@@ -188,9 +188,8 @@ impl Win {
             self.sheets_clear();
             self.ux.reroot = Default::default();
         }
-        if self.shell.unlocked() {
-            let due = self.ux.last_input + self.shell.machine.auto_lock_secs as f64 - now;
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(due.max(0.5)));
+        if let Some(at) = crate::machine::locks_at(&self.shell.machine, self.ux.last_input).filter(|_| self.shell.unlocked()) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.5)));
         }
         let quiet = self.ux.wizard.is_some();
         let mut rang: Vec<String> = Vec::new();

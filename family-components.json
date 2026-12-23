@@ -4336,7 +4336,23 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_node_that_turns_everything_away_is_tried_with_one_question_and_the_rest_doubles"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
      "name": "a_rest_of_the_whole_node_probes_once_doubles_to_thirty_seconds_and_ends_whole_at_an_answer"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_rest_service_rests_by_chain_and_by_the_key_it_was_asked_with"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_service_that_turns_every_question_away_by_status_rests_whole_and_is_named_with_that_status"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "one_kind_turned_away_a_busy_server_a_batch_refused_whole_and_a_node_alone_rest_nothing"
     },
     {
      "path": "crates/zikaron-send/src/agree.rs",
@@ -8676,6 +8692,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_home_with_no_ledger_is_not_woken_for_an_audit_that_never_starts"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
      "name": "a_ledger_not_moved_has_its_root_and_takes_no_new_entry"
     },
     {
@@ -8693,6 +8713,10 @@
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
      "name": "a_report_is_judged_on_what_it_says_alone_and_never_against_a_newer_ledger"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it"
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",

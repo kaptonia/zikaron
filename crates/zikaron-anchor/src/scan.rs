@@ -1160,11 +1160,14 @@ enum Unindexed {
 fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str, chain: u64, filter: &LogFilter, from: u64, to: u64, kept_from: Option<u64>) -> Result<FromIndex, Unindexed> {
     let mut ep = open(url).ok_or(Unindexed::Missed("", IndexSaid::Unopened))?;
     let said = |method: &'static str| move |t: Trouble| Unindexed::Missed(method, IndexSaid::Trouble(t));
-    let served = ep.call("eth_chainId", &Value::Arr(Vec::new())).map_err(said("eth_chainId"))?;
-    if !endpoint_serves(&served, chain) {
-        return Err(Unindexed::Missed("eth_chainId", IndexSaid::OtherChain(crate::wire::write(&served))));
-    }
     let none = Value::Arr(Vec::new());
+    if !crate::action::answered(url, "eth_chainId", &none).is_some_and(|w| endpoint_serves(&w, chain)) {
+        let served = ep.call("eth_chainId", &none).map_err(said("eth_chainId"))?;
+        if !endpoint_serves(&served, chain) {
+            return Err(Unindexed::Missed("eth_chainId", IndexSaid::OtherChain(crate::wire::write(&served))));
+        }
+        crate::action::note(url, "eth_chainId", &none, &served);
+    }
     let kept = kept_from.and_then(|least| crate::action::answered(url, "eth_blockNumber", &none).and_then(|h| tx::hex_qty(&h)).filter(|h| *h >= least));
     let head = match kept {
         Some(h) => h,

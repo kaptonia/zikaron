@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zikaron::json::Value;
@@ -22,7 +22,7 @@ struct Node {
     at: node::Endpoint,
     url: String,
     asked: Arc<Mutex<Vec<String>>>,
-    limits: Arc<AtomicBool>,
+    refuses: Arc<AtomicU16>,
 }
 
 impl Node {
@@ -34,11 +34,11 @@ impl Node {
 fn serve(chain: u64) -> Node {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
-    let (asked, limits): (Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) = Default::default();
-    let (kept, refuses) = (asked.clone(), limits.clone());
+    let (asked, refuses): (Arc<Mutex<Vec<String>>>, Arc<AtomicU16>) = Default::default();
+    let (kept, with) = (asked.clone(), refuses.clone());
     std::thread::spawn(move || {
         for mut s in l.incoming().flatten() {
-            let (kept, refuses) = (kept.clone(), refuses.clone());
+            let (kept, with) = (kept.clone(), with.clone());
             std::thread::spawn(move || {
                 let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
                 let body = loop {
@@ -57,8 +57,10 @@ fn serve(chain: u64) -> Node {
                 let method = ask.member("method").and_then(|m| m.as_str()).unwrap_or("batch").to_string();
                 let id = if let Some(Value::Int(n)) = ask.member("id") { *n } else { 1 };
                 kept.lock().unwrap().push(method.clone());
-                let (status, body) = if refuses.load(Ordering::SeqCst) {
+                let (status, body) = if with.load(Ordering::SeqCst) == 429 {
                     ("429 Too Many Requests", String::new())
+                } else if with.load(Ordering::SeqCst) == 401 {
+                    ("401 Unauthorized", "no such key".to_string())
                 } else {
                     let said = match method.as_str() {
                         "eth_chainId" => format!("\"0x{chain:x}\""),
@@ -74,7 +76,7 @@ fn serve(chain: u64) -> Node {
             });
         }
     });
-    Node { at: node::Endpoint::at(CHAIN, NodeAddr::new(url.clone())), url, asked, limits }
+    Node { at: node::Endpoint::at(CHAIN, NodeAddr::new(url.clone())), url, asked, refuses }
 }
 
 fn asks() -> [(&'static str, Value); 4] {
@@ -96,7 +98,7 @@ fn a_node_that_limits_everything_rests_whole_beside_another_and_never_where_it_i
     let _action = action::open(None);
     let (kept, _) = node::serving(&eps, CHAIN).expect("both serve");
     assert_eq!(kept.len(), 2);
-    bad.limits.store(true, Ordering::SeqCst);
+    bad.refuses.store(429, Ordering::SeqCst);
     for (m, p) in &asks()[..3] {
         let r = node::ask(&kept, m, p).expect("one answers");
         assert!(r.single_source && r.unanswered.len() == 1, "{m}: the limited one is named, not taken for an answer: {:?}", r.unanswered);
@@ -117,7 +119,7 @@ fn a_node_that_limits_everything_rests_whole_beside_another_and_never_where_it_i
     assert!(whole(&bad), "beside the good one again");
     node::forget_serving();
     assert!(!whole(&bad), "the nodes changed: nothing is known of the table until it is read again");
-    bad.limits.store(false, Ordering::SeqCst);
+    bad.refuses.store(0, Ordering::SeqCst);
     assert!(node::ask(std::slice::from_ref(&bad.at), "eth_gasPrice", &Value::Arr(Vec::new())).is_ok(), "{}: asked alone, it answers", bad.url);
 }
 
@@ -292,4 +294,160 @@ fn a_node_limiting_one_method_or_answering_between_limits_never_rests_whole() {
         *node.limits.lock().unwrap() = true;
         assert!(!whole_rests_now("one-method"), "{m}");
     }
+}
+
+#[test]
+fn a_service_that_turns_every_question_away_by_status_rests_whole_and_is_named_with_that_status() {
+    let _alone = alone();
+    patience::set_waits(Some(Duration::ZERO));
+    endpoints::set_grace(Some(Duration::from_secs(5)));
+    let (good, bad) = (serve(CHAIN), serve(CHAIN));
+    let _action = action::open(None);
+    let (kept, _) = node::serving(&[good.at.clone(), bad.at.clone()], CHAIN).expect("both serve");
+    bad.refuses.store(401, Ordering::SeqCst);
+    for (m, p) in &asks()[..3] {
+        let r = node::ask(&kept, m, p).expect("one answers");
+        assert!(format!("{:?}", r.unanswered).contains("401"), "{m}: {:?}", r.unanswered);
+    }
+    assert!(whole(&bad) && !whole(&good), "three questions turned away with no answer between");
+    let before = bad.posts();
+    let (m, p) = &asks()[3];
+    let said = format!("{:?}", node::ask(&kept, m, p).expect("the other answers").unanswered);
+    assert_eq!(bad.posts(), before, "a fourth is not sent; victim: one whose service's key has run out, asked at every read");
+    assert!(said.contains("401") && !said.contains("429"), "named with the status it gave, neither as limited nor as silent: {said}");
+    let _ = node::ask(&kept, zikaron_anchor::rpc::BROADCAST, &Value::Arr(vec![Value::Str("0x02".into())]));
+    assert!(bad.asked.lock().unwrap().iter().any(|m| m == zikaron_anchor::rpc::BROADCAST), "a transaction is handed to it all the same");
+    bad.refuses.store(0, Ordering::SeqCst);
+    move_limit_clock(Duration::from_secs(3));
+    let mut ep = node::endpoint_at(&bad.url).expect("opens");
+    assert!(patience::ask(ep.as_mut(), "eth_gasPrice", &Value::Arr(Vec::new())).is_ok() && !whole(&bad), "its first answer lets it all go");
+}
+
+#[derive(Clone)]
+struct Turning {
+    place: String,
+    says: Arc<Mutex<Option<Trouble>>>,
+    only: Option<&'static str>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Turning {
+    fn new(place: &str, says: Trouble) -> Turning {
+        Turning { place: place.to_string(), says: Arc::new(Mutex::new(Some(says))), only: None, asked: Default::default() }
+    }
+    fn at(&self, at: &str) -> Box<dyn Endpoint + Send> {
+        remembering(at, Box::new(self.clone()))
+    }
+    fn asked(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Endpoint for Turning {
+    fn call(&mut self, m: &str, _: &Value) -> Result<W, Trouble> {
+        self.asked.lock().unwrap().push(m.to_string());
+        match self.says.lock().unwrap().clone().filter(|_| self.only.is_none_or(|o| o == m)) {
+            Some(t) => Err(t),
+            None => Ok(W::of(Body::Str("0x1".into()))),
+        }
+    }
+    fn call_batch(&mut self, asks: &[zikaron_anchor::rpc::Ask<'_>]) -> Option<Result<zikaron_anchor::rpc::Batched, Trouble>> {
+        self.asked.lock().unwrap().push(format!("batch {}", asks.len()));
+        let refused = self.says.lock().unwrap().clone();
+        Some(match refused {
+            Some(t) => Err(t),
+            None => Ok(asks.iter().map(|_| Some(Ok(W::of(Body::Str("0x1".into()))))).collect()),
+        })
+    }
+    fn name(&self) -> String {
+        self.place.clone()
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+fn status(code: u16) -> Trouble {
+    Trouble::Transport(zikaron_anchor::rpc::Broke::Status { node: "n".into(), code })
+}
+
+#[test]
+fn a_node_that_turns_everything_away_is_tried_with_one_question_and_the_rest_doubles() {
+    let _alone = alone();
+    patience::set_waits(Some(Duration::ZERO));
+    let q = Value::Arr(Vec::new());
+    for (n, says) in [status(401), status(403), status(404), Trouble::Node(r#"{"code":-32002,"message":"invalid project id"}"#.into())].into_iter().enumerate() {
+        let place = format!("turns-{n}");
+        table(910, &[&place, "turns-good"]);
+        let node = Turning::new(&place, says.clone());
+        let mut ep = node.at(&place);
+        for second in 0..540 {
+            assert_eq!(patience::ask(ep.as_mut(), KINDS[second % KINDS.len()], &q), Err(says.clone()), "said as it said it");
+            move_limit_clock(Duration::from_secs(1));
+        }
+        assert!(node.asked() < 30, "{says:?}: victim: an idle window asking a dead service twice a second: {}", node.asked());
+        *node.says.lock().unwrap() = None;
+        move_limit_clock(REST_MOST);
+        assert!(KINDS.iter().all(|m| patience::ask(ep.as_mut(), m, &q).is_ok()), "{says:?}: answered, it is asked everything again");
+    }
+}
+
+#[test]
+fn one_kind_turned_away_a_busy_server_a_batch_refused_whole_and_a_node_alone_rest_nothing() {
+    let _alone = alone();
+    patience::set_waits(Some(Duration::ZERO));
+    let q = Value::Arr(Vec::new());
+    table(911, &["one-kind", "busy", "batch-too-wide", "good"]);
+    let mut one = Turning::new("one-kind", status(404));
+    one.only = Some("eth_getTransactionByHash");
+    let mut ep = one.at("one-kind");
+    for _ in 0..4 {
+        assert!(patience::ask(ep.as_mut(), "eth_getTransactionByHash", &q).is_err());
+        assert!(patience::ask(ep.as_mut(), "eth_getCode", &q).is_ok(), "victim: one asking a service for a transaction it does not have, and losing it for everything");
+    }
+    let busy = Turning::new("busy", status(503));
+    let mut ep = busy.at("busy");
+    for m in KINDS {
+        assert!(patience::ask(ep.as_mut(), m, &q).is_err());
+    }
+    assert!(!whole_rests_now("busy"), "a server's own trouble is tried again as before");
+    let wide = Turning::new("batch-too-wide", status(400));
+    let mut ep = wide.at("batch-too-wide");
+    let asks: Vec<zikaron_anchor::rpc::Ask<'_>> = KINDS.iter().map(|m| (*m, q.clone())).collect();
+    assert!(matches!(ep.call_batch(&asks), Some(Err(_))));
+    assert!(!whole_rests_now("batch-too-wide"), "a batch refused for its size says nothing of the node; victim: one whose node takes three questions at a time");
+    table(912, &["alone-refusing"]);
+    let lone = Turning::new("alone-refusing", status(401));
+    let mut ep = lone.at("alone-refusing");
+    for m in KINDS {
+        assert!(patience::ask(ep.as_mut(), m, &q).is_err());
+    }
+    assert_eq!(lone.asked(), KINDS.len(), "the only node of its table is always asked");
+}
+
+#[test]
+fn a_rest_service_rests_by_chain_and_by_the_key_it_was_asked_with() {
+    let _alone = alone();
+    patience::set_waits(Some(Duration::ZERO));
+    let q = Value::Arr(Vec::new());
+    let base = "https://scan-of-this-test.example/api";
+    let place = endpoints::place_of(&zikaron_anchor::rest::lane(base, 921));
+    table(921, &[&place, "beside-a"]);
+    table(922, &[&place, "beside-b"]);
+    let key = |k: &str| zikaron_anchor::rest::hold_keys(vec![("scan-of-this-test.example".into(), k.into())]);
+    key("old");
+    let service = Turning::new(&place, status(401));
+    let ask = |chain: u64, m: &str| patience::ask(service.at(&zikaron_anchor::rest::lane(base, chain)).as_mut(), m, &q);
+    for m in &KINDS[..WHOLE_AT] {
+        assert!(ask(921, m).is_err());
+    }
+    let before = service.asked();
+    assert_eq!(ask(921, KINDS[5]), Err(status(401)));
+    assert_eq!(service.asked(), before, "it rests on this chain");
+    let _ = ask(922, KINDS[5]);
+    assert_eq!(service.asked(), before + 1, "and not on another; victim: one whose service has no such chain and loses it on the chains it has");
+    *service.says.lock().unwrap() = None;
+    key("new");
+    assert!(ask(921, KINDS[6]).is_ok(), "another key is asked with at once; victim: one who has just put the key right");
+    zikaron_anchor::rest::hold_keys(Vec::new());
 }

@@ -1700,7 +1700,11 @@ impl Shell {
     }
 
     pub fn audit_lags(&self, now: f64) -> bool {
-        self.audit_possible() && self.audit_lag_at().is_some_and(|at| now >= at)
+        self.audit_again_at().is_some_and(|at| now >= at)
+    }
+
+    fn audit_again_at(&self) -> Option<f64> {
+        self.audit_lag_at().filter(|_| self.audit_possible())
     }
 
     pub fn audit_lag_at(&self) -> Option<f64> {
@@ -1740,28 +1744,13 @@ impl Shell {
         }
     }
 
-    pub fn audit_due(&self, now: f64, last_tick: f64) -> bool {
+    pub fn audit_at(&self, last_tick: f64) -> Option<f64> {
         let every = self.settings.audit_every;
-        if every == 0 || self.home.is_none() {
-            return false;
-        }
-        if !self.rooted {
-            return false;
-        }
-        if self.settings.chain_id().is_none()
-            || self.settings.registry().is_none()
-            || self.endpoints.is_empty()
-        {
-            return false;
-        }
-        if self.tasks.in_flight(crate::task::Kind::Audit) {
-            return false;
-        }
-        let last = self
-            .tasks
-            .landed_at(crate::task::Kind::Audit)
-            .unwrap_or(last_tick);
-        now - last >= every as f64
+        (every > 0 && self.audit_possible()).then(|| self.tasks.landed_at(crate::task::Kind::Audit).unwrap_or(last_tick) + every as f64)
+    }
+
+    pub fn audit_due(&self, now: f64, last_tick: f64) -> bool {
+        self.audit_at(last_tick).is_some_and(|at| now >= at)
     }
 
     pub fn writable(&self) -> bool {
@@ -1915,22 +1904,22 @@ impl Shell {
         self.faults.extend(troubles);
     }
 
-    pub fn review_due(&self, now: f64, last_tick: f64) -> bool {
-        if self.vault_changed && self.home.is_some() && !self.tasks.in_flight(crate::task::Kind::Review) {
-            return true;
-        }
+    fn review_possible(&self) -> bool {
+        self.home.is_some() && !self.endpoints.is_empty() && self.settings.chain_id().is_some() && self.settings.registry().is_some() && !self.tasks.in_flight(crate::task::Kind::Review)
+    }
+
+    pub fn review_at(&self, last_tick: f64) -> Option<f64> {
         let every = self.settings.review_every;
-        if every == 0 || self.home.is_none() || self.endpoints.is_empty() {
-            return false;
-        }
-        if self.settings.chain_id().is_none() || self.settings.registry().is_none() {
-            return false;
-        }
-        if self.tasks.in_flight(crate::task::Kind::Review) {
-            return false;
-        }
-        let last = self.tasks.landed_at(crate::task::Kind::Review).unwrap_or(last_tick);
-        now - last >= every as f64
+        (every > 0 && self.review_possible()).then(|| self.tasks.landed_at(crate::task::Kind::Review).unwrap_or(last_tick) + every as f64)
+    }
+
+    pub fn review_due(&self, now: f64, last_tick: f64) -> bool {
+        let changed = self.vault_changed && self.home.is_some() && !self.tasks.in_flight(crate::task::Kind::Review);
+        changed || self.review_at(last_tick).is_some_and(|at| now >= at)
+    }
+
+    pub fn next_reading_at(&self, last_tick: f64) -> Option<f64> {
+        [self.audit_at(last_tick), self.review_at(last_tick), self.audit_again_at()].into_iter().flatten().reduce(f64::min)
     }
 
     pub fn stale_rows(&mut self) {

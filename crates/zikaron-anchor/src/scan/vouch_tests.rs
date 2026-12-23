@@ -705,6 +705,7 @@ fn an_action_asks_the_log_index_its_head_once_for_every_question_it_already_cove
         read(&f, 0, 980);
     }
     assert_eq!((index.asked("eth_blockNumber"), index.asked("eth_getLogs")), (1, 4), "victim: one whose action asks many questions, waiting for the same one before each");
+    assert_eq!(index.asked("eth_chainId"), 1, "and its chain once");
     assert_eq!(read(&topic_only(), 0, 980), 2);
     assert_eq!(index.asked("eth_blockNumber"), 1, "a read with no address too, where the head heard covers it whole");
     read(&filter(REGISTRY), 0, 1_000);
@@ -716,4 +717,5 @@ fn an_action_asks_the_log_index_its_head_once_for_every_question_it_already_cove
     assert!(crate::action::index_misses(CHAIN).is_empty());
     assert_eq!(read(&topic_only(), 0, 1_000), 2, "and one with no address still waits for the index to reach the end");
     assert!(index.asked("eth_blockNumber") > 2);
+    assert_eq!(index.asked("eth_chainId"), 1, "the chain is not asked again while it is waited for");
 }

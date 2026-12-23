@@ -410,6 +410,7 @@ pub const WHOLE_AT: usize = 3;
 
 #[derive(Default)]
 struct Whole {
+    place: String,
     methods: std::collections::BTreeSet<String>,
     rest: Option<(Rest, crate::rpc::Trouble)>,
 }
@@ -446,47 +447,74 @@ fn stands_beside_another(place: &str) -> bool {
     of.peek().is_some() && of.all(|x| x.len() > 1)
 }
 
-fn a_method_rests(place: &str, method: &str, said: &crate::rpc::Trouble, now: std::time::Instant) {
+fn refusing_at(at: &str, place: &str) -> String {
+    let Some((base, _)) = crate::rest::of_lane(at) else { return place.to_string() };
+    let key = crate::rest::service_key(base).and_then(|s| crate::rest::key_of(&s)).unwrap_or_default();
+    let mut h = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&key, &mut h);
+    format!("{at} {:x}", std::hash::Hasher::finish(&h))
+}
+
+pub fn turned_away(place: &str) -> bool {
+    let now = limit_clock();
+    wholes().values().any(|w| w.place == place && w.rest.as_ref().is_some_and(|(r, said)| now < r.until && crate::patience::turns_away(said)))
+}
+
+fn a_method_rests(kept: &str, place: &str, method: &str, said: &crate::rpc::Trouble, now: std::time::Instant) {
     if !stands_beside_another(place) {
         return;
     }
     let mut all = wholes();
-    let w = all.entry(place.to_string()).or_default();
+    let w = all.entry(kept.to_string()).or_default();
+    w.place = place.to_string();
     w.methods.insert(method.to_string());
     if w.rest.is_none() && w.methods.len() >= WHOLE_AT {
         w.rest = Some((Rest { until: now + REST_FIRST, length: REST_FIRST }, said.clone()));
     }
 }
 
-fn whole_rests(place: &str, method: &str, now: std::time::Instant) -> Option<crate::rpc::Trouble> {
+fn whole_rests(kept: &str, place: &str, method: &str, now: std::time::Instant) -> Option<crate::rpc::Trouble> {
     if method == crate::rpc::BROADCAST || !stands_beside_another(place) {
         return None;
     }
-    wholes().get(place).and_then(|w| w.rest.as_ref()).filter(|(r, _)| now < r.until).map(|(_, said)| said.clone())
+    wholes().get(kept).and_then(|w| w.rest.as_ref()).filter(|(r, _)| now < r.until).map(|(_, said)| said.clone())
 }
 
-fn whole_probe(place: &str, now: std::time::Instant) -> Option<Gate> {
+fn whole_probe(kept: &[String], place: &str, now: std::time::Instant) -> Option<Gate> {
     if !stands_beside_another(place) {
         return None;
     }
     let mut all = wholes();
-    let (r, said) = all.get_mut(place)?.rest.as_mut()?;
-    if now < r.until {
-        return Some(Gate::Rests(said.clone()));
+    let resting = |w: &Whole| w.rest.as_ref().filter(|(r, _)| now < r.until).map(|(_, said)| said.clone());
+    if let Some(said) = kept.iter().find_map(|k| all.get(k).and_then(resting)) {
+        return Some(Gate::Rests(said));
     }
-    r.until = now + r.length;
-    Some(Gate::Probe)
+    let mut probe = None;
+    for k in kept {
+        if let Some((r, _)) = all.get_mut(k).and_then(|w| w.rest.as_mut()) {
+            r.until = now + r.length;
+            probe = Some(Gate::Probe);
+        }
+    }
+    probe
 }
 
-fn whole_limited_again(place: &str, now: std::time::Instant) {
-    if let Some((r, _)) = wholes().get_mut(place).and_then(|w| w.rest.as_mut()) {
-        r.length = (r.length * 2).min(REST_MOST);
-        r.until = now + r.length;
-    }
+fn whole_again(kept: &str, said: &crate::rpc::Trouble, now: std::time::Instant) -> bool {
+    let mut all = wholes();
+    let Some((r, was)) = all.get_mut(kept).and_then(|w| w.rest.as_mut()) else { return false };
+    r.length = (r.length * 2).min(REST_MOST);
+    r.until = now + r.length;
+    *was = said.clone();
+    true
 }
 
 fn whole_answered(place: &str) {
     wholes().remove(place);
+}
+
+fn answered_at(at: &str, place: &str) {
+    whole_answered(place);
+    whole_answered(&refusing_at(at, place));
 }
 
 pub fn forget_limits() {
@@ -496,7 +524,7 @@ pub fn forget_limits() {
 
 pub fn forget_limits_of(place: &str) {
     limits().retain(|(p, _), _| p != place);
-    whole_answered(place);
+    wholes().retain(|_, w| w.place != place);
 }
 
 fn key(place: &str, method: &str) -> (String, String) {
@@ -528,7 +556,7 @@ pub fn limited_in_action(place: &str, method: &str) -> bool {
 pub fn resting(place: &str, method: &str) -> Option<crate::rpc::Trouble> {
     let now = limit_clock();
     let own = limits().get(&key(place, method)).filter(|x| x.rest.as_ref().is_some_and(|r| now < r.until)).map(|x| x.said.clone());
-    own.or_else(|| whole_rests(place, method, now))
+    own.or_else(|| whole_rests(place, place, method, now))
 }
 
 pub fn rest(place: &str, method: &str, said: &crate::rpc::Trouble) {
@@ -537,7 +565,7 @@ pub fn rest(place: &str, method: &str, said: &crate::rpc::Trouble) {
     if let Some(x) = limits().get_mut(&key(place, method)) {
         begin_rest(x, now);
     }
-    a_method_rests(place, method, said, now);
+    a_method_rests(place, place, method, said, now);
 }
 
 fn begin_rest(x: &mut Limit, now: std::time::Instant) {
@@ -558,7 +586,9 @@ pub(crate) enum Gate {
     Rests(crate::rpc::Trouble),
 }
 
-pub(crate) fn gate(place: &str, method: &str) -> Gate {
+pub(crate) fn gate(at: &str, place: &str, method: &str) -> Gate {
+    let mut kept = vec![place.to_string(), refusing_at(at, place)];
+    kept.dedup();
     let now = limit_clock();
     let mut l = limits();
     let own = l.get_mut(&key(place, method)).and_then(|x| {
@@ -570,7 +600,7 @@ pub(crate) fn gate(place: &str, method: &str) -> Gate {
             return Gate::Rests(said.clone());
         }
     }
-    let whole = whole_probe(place, now);
+    let whole = whole_probe(&kept, place, now);
     if let Some(Gate::Rests(said)) = whole {
         return Gate::Rests(said);
     }
@@ -583,18 +613,18 @@ pub(crate) fn gate(place: &str, method: &str) -> Gate {
     }
 }
 
-pub(crate) fn heard(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool) {
-    heard_in(place, method, got, probe, true);
+pub(crate) fn heard(at: &str, place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool) {
+    heard_in(at, place, method, got, probe, true);
 }
 
-fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool, in_row: bool) {
+fn heard_in(at: &str, place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool, in_row: bool) {
     match got {
         Ok(_) => {
             if let Some(x) = limits().get_mut(&key(place, method)) {
                 x.rest = None;
                 x.run = None;
             }
-            whole_answered(place);
+            answered_at(at, place);
         }
         Err(t @ crate::rpc::Trouble::Transport(crate::rpc::Broke::Late { deadline, .. })) if !probe && *deadline >= zikaron_net::Limits::from_env().deadline => {
             note_limited(place, method, t);
@@ -611,8 +641,8 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                     r.length = (r.length * 2).min(REST_MOST);
                     r.until = now + r.length;
                 }
-                whole_limited_again(place, now);
-                a_method_rests(place, method, t, now);
+                whole_again(place, t, now);
+                a_method_rests(place, place, method, t, now);
             } else {
                 limited_in_a_row(place, method, t, in_row);
             }
@@ -624,8 +654,16 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                     x.run = None;
                 }
             }
-            if probe || matches!(t, crate::rpc::Trouble::Node(_)) {
-                whole_answered(place);
+            if crate::patience::turns_away(t) {
+                let (now, kept) = (limit_clock(), refusing_at(at, place));
+                if kept != place && probe {
+                    whole_answered(place);
+                }
+                if !(probe && whole_again(&kept, t, now)) && in_row {
+                    a_method_rests(&kept, place, method, t, now);
+                }
+            } else if probe || matches!(t, crate::rpc::Trouble::Node(_)) {
+                answered_at(at, place);
             }
         }
     }
@@ -646,7 +684,7 @@ fn limited_in_a_row(place: &str, method: &str, said: &crate::rpc::Trouble, in_ro
     if limits_rest(count, now.saturating_duration_since(from), &pauses) {
         begin_rest(x, now);
         drop(l);
-        a_method_rests(place, method, said, now);
+        a_method_rests(place, place, method, said, now);
     }
 }
 
@@ -729,14 +767,14 @@ impl Remembering {
         if let Some(w) = crate::action::answer_for(&self.at, method, params) {
             return Ok(w);
         }
-        let probe = match gate(&place, method) {
+        let probe = match gate(&self.at, &place, method) {
             Gate::Rests(t) => return Err(t),
             Gate::Probe => true,
             Gate::Open => false,
         };
         crate::action::give_way();
         let out = ask(self.ep.as_mut());
-        heard(&place, method, &out, probe);
+        heard(&self.at, &place, method, &out, probe);
         match &out {
             Ok(w) => crate::action::note(&self.at, method, params, w),
             Err(crate::rpc::Trouble::Node(said)) if over_blocks_by_code(method, params, said) => {}
@@ -763,7 +801,7 @@ impl crate::rpc::Endpoint for Remembering {
         let mut out: crate::rpc::Batched = asks.iter().map(|(m, p)| crate::action::answered(&self.at, m, p).map(Ok)).collect();
         let mut left: Vec<usize> = (0..asks.len()).filter(|i| out[*i].is_none() && !crate::action::held_ahead(&self.at, asks[*i].0, &asks[*i].1) && asks[*i].0 != crate::rpc::BROADCAST && lacking(&place, asks[*i].0).is_none()).collect();
         let mut probes: Vec<bool> = Vec::new();
-        left.retain(|i| match gate(&place, asks[*i].0) {
+        left.retain(|i| match gate(&self.at, &place, asks[*i].0) {
             Gate::Rests(t) => {
                 out[*i] = Some(Err(t));
                 false
@@ -782,14 +820,14 @@ impl crate::rpc::Endpoint for Remembering {
             Ok(g) => g,
             Err(t) => {
                 for (i, probe) in left.iter().zip(&probes) {
-                    heard_in(&place, asks[*i].0, &Err(t.clone()), *probe, false);
+                    heard_in(&self.at, &place, asks[*i].0, &Err(t.clone()), *probe, false);
                 }
                 return Some(Err(t));
             }
         };
         for ((i, a), probe) in left.into_iter().zip(got).zip(probes) {
             if let Some(answer) = &a {
-                heard_in(&place, asks[i].0, answer, probe, false);
+                heard_in(&self.at, &place, asks[i].0, answer, probe, false);
             }
             if let Some(Ok(w)) = &a {
                 let (method, params) = &asks[i];

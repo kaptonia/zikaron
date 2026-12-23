@@ -597,7 +597,7 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
     };
     let mut got = endpoints::ask_each(nodes, method, params, &enough);
     let had_enough = enough(&viewed(&got));
-    let again: Vec<usize> = if had_enough { Vec::new() } else { got.iter().enumerate().filter(|(_, (_, a))| matches!(a, Some(Err(t)) if asked_again(method, t))).map(|(i, _)| i).collect() };
+    let again: Vec<usize> = if had_enough { Vec::new() } else { got.iter().enumerate().filter(|(_, (u, a))| matches!(a, Some(Err(t)) if asked_again(method, t) && !endpoints::turned_away(&endpoints::place_of(u)))).map(|(i, _)| i).collect() };
     if !again.is_empty() && method != rpc::BROADCAST {
         zikaron_anchor::action::step_aside(zikaron_anchor::patience::waited(AGAIN_AFTER));
         let reopened: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = again.iter().filter_map(|i| open(&got[*i].0).map(|h| (got[*i].0.clone(), one_ask(h)))).collect();
