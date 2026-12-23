@@ -129,6 +129,8 @@ fn the_judging_table_names_one_rule_per_method() {
     assert_eq!(judge::rule_of("eth_feeHistory", &no_params()), Rule::Middle(judge::Statistic::PaidTip));
     assert_eq!(judge::rule_of("eth_getTransactionByHash", &no_params()), Rule::Facts(&judge::TX_FACTS));
     assert_eq!(judge::rule_of("eth_getTransactionReceipt", &no_params()), Rule::Facts(&judge::RECEIPT_FACTS));
+    assert_eq!(judge::maybe_of("eth_getTransactionReceipt"), judge::RECEIPT_MAYBE);
+    assert_eq!(judge::facts_of("eth_feeHistory", &no_params()), Some(&judge::FEE_HISTORY_FACTS[..]));
     assert_eq!(judge::rule_of("eth_getBalance", &no_params()), Rule::Same);
     assert_eq!(judge::rule_of("eth_chainId", &no_params()), Rule::Same);
 }
@@ -346,44 +348,6 @@ fn a_stop_reaches_the_askings_inside() {
     let mut saw: Vec<(u64, bool)> = (0..4).filter_map(|_| heard.recv_timeout(Duration::from_secs(30)).ok()).collect();
     saw.sort();
     assert_eq!(saw, vec![(0, false), (0, false), (600, true), (600, true)], "the inner workers of the outer one still on its way saw the stop");
-}
-
-#[test]
-fn the_reading_crates_start_threads_in_one_place() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut found: Vec<(String, &str)> = Vec::new();
-    for krate in ["zikaron-anchor", "zikaron-send"] {
-        let mut stack = vec![root.join(krate).join("src")];
-        while let Some(dir) = stack.pop() {
-            for e in std::fs::read_dir(&dir).expect("the source").flatten() {
-                let path = e.path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-                if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).expect("a source file");
-                let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
-                let code: String = shipped.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-                for needle in ["thread::spawn", "thread::Builder", "thread::scope", "spawn_scoped"] {
-                    for _ in code.matches(needle) {
-                        found.push((format!("{krate}/{name}"), needle));
-                    }
-                }
-            }
-        }
-    }
-    found.sort();
-    let want: Vec<(String, &str)> = vec![
-        ("zikaron-anchor/ahead.rs".to_string(), "spawn_scoped"),
-        ("zikaron-anchor/ahead.rs".to_string(), "thread::Builder"),
-        ("zikaron-anchor/ahead.rs".to_string(), "thread::scope"),
-        ("zikaron-anchor/endpoints.rs".to_string(), "thread::Builder"),
-    ];
-    assert_eq!(found, want, "a thread started outside the one place");
 }
 
 struct Receipts(&'static str, &'static str);

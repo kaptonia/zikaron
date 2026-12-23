@@ -333,6 +333,16 @@ fn a_batch_on_an_earlier_chain_is_offered_again_to_that_chains_registry() {
     let stuck = shell.stuck.clone().expect("the batch no node holds is offered again");
     assert!(matches!(stuck.offer, app::task::Offer::Unheld { .. }), "{:?}", stuck.offer);
     assert_eq!((stuck.chain, stuck.to), (31337, [0x11; 20]), "offered to the registry of the batch's own chain");
+    let sent = n.raws();
+    shell.commit_settings(|_| ()).expect("the settings written");
+    let home = app::home::Home::bare(shell.home.as_ref().expect("home").root().to_path_buf());
+    app::queue::amend(&home, |q| q.items.iter_mut().for_each(|x| x.chain = 31337)).expect("the row on its own chain");
+    shell.queue = <app::queue::Queue as app::queue::Kept>::read(&home).expect("the queue");
+    assert_eq!((shell.queue.chain, shell.queue.submitted().len()), (31338, 1), "one batch out, on the chain beside the one written to");
+    shell.machine.cli_anchor = app::machine::CliAnchor::Send;
+    assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+    lands(&mut shell);
+    assert!(n.raws().len() == 2 && n.raws()[1] == sent[0], "victim: one whose home reads two chains and whose batch on the other fell out of the pools: answered not in a block every time, and nothing after it goes: {:?}", shell.faults);
     tidy();
 }
 

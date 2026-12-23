@@ -7,6 +7,8 @@ use zikaron_anchor::rpc;
 use zikaron_anchor::send::{Confirm, Fees};
 use zikaron_seal::queue::{Queue, Queued, Step, RESENDS_MAX};
 
+pub(crate) use zikaron_anchor::trouble::with_left;
+
 pub trait Signer {
     fn from(&self) -> Option<[u8; 20]>;
     #[allow(clippy::too_many_arguments)]
@@ -171,18 +173,6 @@ pub(crate) fn serving_eps(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>
     let urls: Vec<NodeAddr> = eps.iter().filter(|e| e.chain == chain).map(|e| e.url.clone()).collect();
     let (kept, left) = serving_urls(&urls, chain)?;
     Ok((kept.into_iter().map(|u| Endpoint::at(chain, u)).collect(), left))
-}
-
-pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
-    if left.is_empty() {
-        return t;
-    }
-    let mut all = match t.why.clone() {
-        Why::Each(xs) => xs,
-        other => vec![other],
-    };
-    all.extend(left.iter().cloned());
-    t.retold(Why::Each(all))
 }
 
 pub fn held_by_the_answered(answered: &[(String, Vec<[u8; 32]>)], hash: &[u8; 32]) -> bool {
@@ -479,10 +469,6 @@ pub fn again_at(l: &Landed, switch: zikaron_seal::machine::CliAnchor) -> Option<
         (Some(stuck @ Stuck { offer: Offer::Unheld { fees, .. }, .. }), zikaron_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), *fees)),
         _ => None,
     }
-}
-
-pub fn out_for(q: &Queue, ids: &[String]) -> Option<(Vec<String>, u64, Vec<String>)> {
-    out_on(q, ids, q.chain)
 }
 
 pub fn out_on(q: &Queue, ids: &[String], chain: u64) -> Option<(Vec<String>, u64, Vec<String>)> {
@@ -1212,7 +1198,7 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn local(answer: fn(&str) -> &'static str) -> NodeAddr {
@@ -1346,52 +1332,61 @@ mod tests {
             let _ = q.push(&id(n), n as u64);
         }
         let _ = q.push_on(&id(4), 8, 4);
-        assert_eq!(out_for(&q, &[id(1), id(2)]), None, "nothing out");
+        assert_eq!(out_on(&q, &[id(1), id(2)], 7), None, "nothing out");
         q.mark(&[id(2), id(3)], Step::Submitted { tx: tx(1), chain: 7, nonce: Some(0) });
         q.mark_on(&[id(4)], 8, Step::Submitted { tx: tx(1), chain: 8, nonce: Some(0) });
-        assert_eq!(out_for(&q, &[id(1), id(2)]), Some((vec![tx(1)], 7, vec![id(2), id(3)])), "the batch out, every entry of it");
+        assert_eq!(out_on(&q, &[id(1), id(2)], 7), Some((vec![tx(1)], 7, vec![id(2), id(3)])), "the batch out, every entry of it");
         q.mark(&[id(5)], Step::Resent { txs: vec![tx(2), tx(3)], chain: 7, nonce: Some(1) });
-        assert_eq!(out_for(&q, &[id(5)]), Some((vec![tx(2), tx(3)], 7, vec![id(5)])), "a resent batch, all its transactions");
+        assert_eq!(out_on(&q, &[id(5)], 7), Some((vec![tx(2), tx(3)], 7, vec![id(5)])), "a resent batch, all its transactions");
         assert_eq!(out_on(&q, &[id(4)], 8), Some((vec![tx(1)], 8, vec![id(4)])), "the same transaction on another chain is another batch");
-        assert_eq!(out_for(&q, &[id(4)]), None, "not out on the anchoring chain");
+        assert_eq!(out_on(&q, &[id(4)], 7), None, "not out on the anchoring chain");
     }
 
     struct Mem(std::cell::RefCell<Queue>);
 
-    impl From<zikaron_seal::Trouble> for Trouble {
-        fn from(t: zikaron_seal::Trouble) -> Trouble {
-            Trouble::text(Code::SettingsShape, format!("{:?} {}", t.code, t.tail))
+    #[derive(Debug)]
+    pub(crate) struct Told(pub(crate) Trouble);
+
+    impl From<Trouble> for Told {
+        fn from(t: Trouble) -> Told {
+            Told(t)
+        }
+    }
+
+    impl From<zikaron_seal::Trouble> for Told {
+        fn from(t: zikaron_seal::Trouble) -> Told {
+            Told(Trouble::text(Code::SettingsShape, format!("{:?} {}", t.code, t.tail)))
         }
     }
 
     impl End for Mem {
-        type Fail = Trouble;
-        fn code_of(f: &Trouble) -> Option<String> {
-            Some(f.code.as_str().to_string())
+        type Fail = Told;
+        fn code_of(f: &Told) -> Option<String> {
+            Some(f.0.code.as_str().to_string())
         }
-        fn read_queue(&self) -> Result<Queue, Trouble> {
+        fn read_queue(&self) -> Result<Queue, Told> {
             Ok(self.0.borrow().clone())
         }
-        fn write_queue(&self, q: &Queue) -> Result<(), Trouble> {
+        fn write_queue(&self, q: &Queue) -> Result<(), Told> {
             *self.0.borrow_mut() = q.clone();
             Ok(())
         }
-        fn pile(&self) -> Result<Vec<Vec<u8>>, Trouble> {
+        fn pile(&self) -> Result<Vec<Vec<u8>>, Told> {
             Ok(Vec::new())
         }
-        fn behind(&self, lacks: &[String]) -> Trouble {
-            Trouble::text(Code::NewerElsewhere, lacks.len().to_string())
+        fn behind(&self, lacks: &[String]) -> Told {
+            Told(Trouble::text(Code::NewerElsewhere, lacks.len().to_string()))
         }
-        fn unread(&self, f: Trouble) -> Trouble {
+        fn unread(&self, f: Told) -> Told {
             f
         }
-        fn mark(&self) -> Result<Option<zikaron_seal::unfetched::State>, Trouble> {
+        fn mark(&self) -> Result<Option<zikaron_seal::unfetched::State>, Told> {
             Ok(None)
         }
-        fn lift(&self) -> Result<(), Trouble> {
+        fn lift(&self) -> Result<(), Told> {
             Ok(())
         }
-        fn machine(&self) -> Result<std::path::PathBuf, Trouble> {
+        fn machine(&self) -> Result<std::path::PathBuf, Told> {
             Ok(std::path::PathBuf::new())
         }
     }

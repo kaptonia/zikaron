@@ -141,11 +141,11 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/zikaron-face` | zikaron.face/1 的核：名字、五形、钥之同意、带原文的锚、面输入与面表 |
 | `crates/zikaron-store` | 账本的盘上存储（只用标准库） |
 | `crates/zikaron-net` | 传输：到节点、REST API 与远端档的一趟 HTTP/HTTPS 问答（TLS 配置只此一处），设了代理时经代理，以及系统的代理配置脚本 |
-| `crates/zikaron-anchor` | 链访问：扫描锚、JSON-RPC、REST API（Etherscan、Blockscout）译成同一套问答、发送锚定交易 |
+| `crates/zikaron-anchor` | 链访问：一问同时问多个节点并比对各家的答、链头与区块时刻、日志、证明、扫描锚，JSON-RPC 与 REST API（Etherscan、Blockscout）译成同一套问答，发送锚定交易 |
 | `crates/zikaron-cli` | 命令行 `zikaron` 的动词、答与 MCP（库；可执行件由 `crates/app` 编出） |
 | `crates/zikaron-glue` | 披露包与授权文件的读写、账本镜像，以及应用与命令行共用的约定 |
 | `crates/zikaron-seal` | 应用与命令行共用的封存层：每个本机文件的加封、密钥库、数据目录里加封的账本、命令行的凭据 |
-| `crates/zikaron-send` | 发件：读链、出口闸、待上链队列的锁与各步、签发一批并等回执、凭地址在链上找记录包接收方的公钥（应用与命令行共用） |
+| `crates/zikaron-send` | 发件：出口闸、待上链队列的锁与各步、签发一批并等回执、凭地址在链上找记录包接收方的公钥（应用与命令行共用） |
 | `crates/zikaron-together` | 各链同时读：每条链在自己的线程上读、各有时限，读完一条交回一条（只用标准库） |
 | `crates/zikaron-os` | 随操作系统而异的几样：系统随机数、只本人可读写的文件、落盘同步、替换式改名、系统代理设置、机器目录的位置、「启用 zikaron 命令」、应用与命令行之间的本机通道 |
 | `crates/zikaron-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的构建与排布、Windows 安装包与它的安装自检、AppImage 运行时的核对 |

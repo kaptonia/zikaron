@@ -657,6 +657,8 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             let kept = crate::rotatex::settled_of(&shell.settings.swept, &id);
             let prior = shell.rotation.clone().unwrap_or_default();
             let wait = std::time::Duration::from_secs(60);
+            let sweeping = std::sync::Arc::new(std::sync::Mutex::new(value));
+            let moved = sweeping.clone();
             let started = spawn(
                 shell,
                 Box::new(move || {
@@ -686,7 +688,12 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                         }
                     };
                     let pass = crate::exitgate::pass(&ask)?;
-                    let fell = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &crate::home::machine_dir()?, &urls, &call, &secret, fees, wait).map_err(its)?;
+                    let machine = crate::home::machine_dir()?;
+                    let told = zikaron_send::one::send(zikaron_send::one::Through::Gate(&pass), &machine, &urls, &call, &secret, fees, wait).map_err(its);
+                    let tx = told.as_ref().map_or_else(|f| f.tail().to_string(), |fell| fell.tx.clone());
+                    let (fees, value) = zikaron_send::one::as_sent(&machine, &call, &secret, &tx).unwrap_or((fees, value));
+                    *moved.lock().unwrap_or_else(|e| e.into_inner()) = value;
+                    let fell = told?;
                     let reverted = reverted_of(chain, "sweep", &fell, fees.gas_limit);
                     let mut settled = Vec::new();
                     if fell.status == 1 {
@@ -705,7 +712,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
             );
             if started == Applied::Started(Kind::Rotate) {
                 shell.rot_sending = Some(chain);
-                shell.rot_sweep_out = Some((chain, value));
+                shell.rot_sweep_out = Some((chain, sweeping));
             }
             Ok(started)
         }

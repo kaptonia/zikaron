@@ -84,6 +84,10 @@ pub fn raw_at(dir: &Path, seal: &Seal, nonce: u64) -> Result<Option<Vec<u8>>, St
     Ok(last.and_then(|tx| f.raws.into_iter().find(|(x, _)| *x == tx)).map(|(_, raw)| raw))
 }
 
+pub fn raw_of(dir: &Path, seal: &Seal, tx: &str) -> Result<Option<Vec<u8>>, String> {
+    Ok(files(dir, seal)?.raws.into_iter().find(|(x, _)| zikaron::hexfmt::encode(x).eq_ignore_ascii_case(tx)).map(|(_, raw)| raw))
+}
+
 struct Files {
     sends: Vec<(u64, [u8; 32])>,
     raws: Vec<([u8; 32], Vec<u8>)>,

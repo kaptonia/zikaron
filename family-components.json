@@ -40,6 +40,7 @@
     "crates/zikaron-net/tests/fixtures/tls/localhost.crt.der",
     "crates/zikaron-net/tests/fixtures/tls/localhost.key.der",
     "crates/zikaron-net/tests/headed.rs",
+    "crates/zikaron-net/tests/host.rs",
     "crates/zikaron-net/tests/loopback_only.rs",
     "crates/zikaron-net/tests/proxy.rs",
     "crates/zikaron-net/tests/pull.rs",
@@ -495,12 +496,12 @@
      "name": "without_headers_the_request_is_the_one_pull_always_sent"
     },
     {
-     "path": "crates/zikaron-net/tests/loopback_only.rs",
-     "name": "a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go"
+     "path": "crates/zikaron-net/tests/host.rs",
+     "name": "a_host_named_once_is_what_every_request_and_every_limit_goes_by"
     },
     {
      "path": "crates/zikaron-net/tests/loopback_only.rs",
-     "name": "every_program_cargo_starts_here_is_held_to_loopback"
+     "name": "a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go"
     },
     {
      "path": "crates/zikaron-net/tests/proxy.rs",
@@ -646,6 +647,7 @@
     "crates/zikaron-anchor/src/ahead.rs",
     "crates/zikaron-anchor/src/ahead/sepolia.json",
     "crates/zikaron-anchor/src/ahead/tests.rs",
+    "crates/zikaron-anchor/src/node.rs",
     "crates/zikaron-anchor/src/oneread.rs",
     "crates/zikaron-anchor/src/proofs.rs",
     "crates/zikaron-anchor/src/proofs/tests.rs",
@@ -653,6 +655,7 @@
     "crates/zikaron-anchor/src/rpc.rs",
     "crates/zikaron-anchor/src/said.rs",
     "crates/zikaron-anchor/src/trie.rs",
+    "crates/zikaron-anchor/src/trouble.rs",
     "crates/zikaron-anchor/src/wire.rs",
     "crates/zikaron-anchor/tests/a8_unread_members.rs",
     "crates/zikaron-anchor/tests/anchoring.rs",
@@ -939,6 +942,106 @@
     {
      "path": "crates/zikaron-anchor/src/ahead/tests.rs",
      "name": "two_nodes_bear_a_share_each_of_the_blocks_and_proofs_and_each_is_asked_its_receipts"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_late_answer_is_kept_nowhere"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_question_holds_its_bound"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
     },
     {
      "path": "crates/zikaron-anchor/src/oneread.rs",
@@ -1434,111 +1537,11 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_late_answer_is_kept_nowhere"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_question_holds_its_bound"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
      "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
      "name": "a_seeded_log_index_node_is_read_while_the_chain_reads_a_public_node_and_one_added_by_hand_always"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
     },
     {
      "path": "crates/zikaron-send/tests/asks_out.rs",
@@ -2215,6 +2218,7 @@
     "crates/zikaron-anchor/src/lib.rs",
     "crates/zikaron-anchor/src/rlp.rs",
     "crates/zikaron-anchor/src/send.rs",
+    "crates/zikaron-anchor/src/trouble.rs",
     "crates/zikaron-anchor/src/tx.rs",
     "crates/zikaron-anchor/tests/anchoring.rs",
     "crates/zikaron-anchor/tests/answers.rs",
@@ -3076,10 +3080,6 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
-     "name": "the_reading_crates_start_threads_in_one_place"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "two_against_two_and_two_unlike_in_a_table_of_two_differ"
     },
     {
@@ -3311,10 +3311,6 @@
      "name": "the_sender_depends_on_no_third_party_crate"
     },
     {
-     "path": "crates/zikaron-send/tests/closure.rs",
-     "name": "the_senders_closure_is_the_anchoring_crates_and_the_sealed_layers"
-    },
-    {
      "path": "crates/zikaron-send/tests/data_fee.rs",
      "name": "a_chain_that_charges_for_data_is_asked_its_charge_for_the_very_transfer"
     },
@@ -3410,17 +3406,24 @@
     "crates/zikaron-anchor/src/endpoints.rs",
     "crates/zikaron-anchor/src/endpoints/limit_tests.rs",
     "crates/zikaron-anchor/src/judge.rs",
+    "crates/zikaron-anchor/src/node.rs",
     "crates/zikaron-anchor/src/oneread.rs",
     "crates/zikaron-anchor/src/patience.rs",
+    "crates/zikaron-anchor/src/trouble.rs",
     "crates/zikaron-anchor/tests/anchoring.rs",
     "crates/zikaron-anchor/tests/asking.rs",
+    "crates/zikaron-anchor/tests/fact_tables.rs",
     "crates/zikaron-anchor/tests/fee_lower_median.rs",
     "crates/zikaron-anchor/tests/gaps.rs",
     "crates/zikaron-anchor/tests/log_index_default.rs",
     "crates/zikaron-anchor/tests/named_facts.rs",
     "crates/zikaron-anchor/tests/places.rs",
+    "crates/zikaron-anchor/tests/reading.rs",
     "crates/zikaron-send/src/agree.rs",
     "crates/zikaron-send/src/node.rs",
+    "crates/zikaron-send/tests/names_kept.rs",
+    "crates/zikaron-send/tests/open_nodes.rs",
+    "crates/zikaron-send/tests/own_open.rs",
     "crates/zikaron-send/tests/r30b1_send_nodes.rs",
     "crates/zikaron-send/tests/rest_rows.rs"
    ],
@@ -3771,23 +3774,11 @@
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
-     "name": "every_read_of_logs_by_several_nodes_goes_through_the_one_entry"
-    },
-    {
-     "path": "crates/zikaron-anchor/src/action.rs",
-     "name": "every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors"
-    },
-    {
-     "path": "crates/zikaron-anchor/src/action.rs",
      "name": "only_a_transaction_rebuilt_to_the_asked_hash_is_every_rounds"
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
      "name": "the_cap_on_questions_is_one_to_a_thousand_and_an_action_may_hold_its_own"
-    },
-    {
-     "path": "crates/zikaron-anchor/src/action.rs",
-     "name": "the_file_of_the_two_doors_is_known_by_its_parts_whichever_way_a_system_writes_a_path"
     },
     {
      "path": "crates/zikaron-anchor/src/action.rs",
@@ -3832,6 +3823,106 @@
     {
      "path": "crates/zikaron-anchor/src/endpoints/limit_tests.rs",
      "name": "limits_in_a_row_rest_at_the_count_and_span_of_the_table"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_late_answer_is_kept_nowhere"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_table_question_holds_its_bound"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
     },
     {
      "path": "crates/zikaron-anchor/src/oneread.rs",
@@ -4055,10 +4146,6 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
-     "name": "the_reading_crates_start_threads_in_one_place"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "two_against_two_and_two_unlike_in_a_table_of_two_differ"
     },
     {
@@ -4076,6 +4163,10 @@
     {
      "path": "crates/zikaron-anchor/tests/asking.rs",
      "name": "work_on_every_item_at_once_keeps_order_and_survives_a_worker_that_panics"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/fact_tables.rs",
+     "name": "tables_given_once_are_what_every_answer_is_compared_by_and_one_left_empty_is_this_products_own"
     },
     {
      "path": "crates/zikaron-anchor/tests/fee_lower_median.rs",
@@ -4158,6 +4249,14 @@
      "name": "two_nodes_on_one_host_share_a_name_and_are_two_places"
     },
     {
+     "path": "crates/zikaron-anchor/tests/reading.rs",
+     "name": "every_node_is_opened_in_the_one_place_a_given_way_reaches"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/reading.rs",
+     "name": "the_chain_is_read_through_this_crate_alone"
+    },
+    {
      "path": "crates/zikaron-send/src/agree.rs",
      "name": "a_reading_with_one_node_apart_and_another_chain_on_one_node_is_whole_on_both_roads"
     },
@@ -4187,66 +4286,6 @@
     },
     {
      "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_late_answer_is_kept_nowhere"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_table_question_holds_its_bound"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
      "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
     {
@@ -4254,44 +4293,28 @@
      "name": "a_seeded_log_index_node_is_read_while_the_chain_reads_a_public_node_and_one_added_by_hand_always"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+     "path": "crates/zikaron-send/tests/names_kept.rs",
+     "name": "a_program_written_to_the_senders_names_reads_through_the_same_types_and_the_same_one_registration"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+     "path": "crates/zikaron-send/tests/open_nodes.rs",
+     "name": "a_heavy_read_is_given_the_time_its_caller_names_and_a_light_one_five_seconds"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+     "path": "crates/zikaron-send/tests/open_nodes.rs",
+     "name": "a_way_to_open_nodes_given_once_opens_every_node_the_process_asks_and_is_never_replaced"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
+     "path": "crates/zikaron-send/tests/open_nodes.rs",
+     "name": "the_sender_opens_no_node_past_the_one_place_a_given_way_reaches"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+     "path": "crates/zikaron-send/tests/own_open.rs",
+     "name": "the_time_a_caller_names_is_the_time_the_node_is_given"
     },
     {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "the_scans_per_anchor_question_honours_what_the_node_said_it_lacks"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
-    },
-    {
-     "path": "crates/zikaron-send/src/node.rs",
-     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
+     "path": "crates/zikaron-send/tests/own_open.rs",
+     "name": "with_no_way_given_the_table_is_dialled_and_each_node_is_opened_once_beside_its_address"
     },
     {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",

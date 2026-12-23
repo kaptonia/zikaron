@@ -21,7 +21,7 @@ pub enum Statistic {
 impl Statistic {
     pub fn facts(self) -> &'static [&'static str] {
         match self {
-            Statistic::PaidTip => &FEE_HISTORY_FACTS,
+            Statistic::PaidTip => compared(|t| t.fee_history, &FEE_HISTORY_FACTS),
         }
     }
 
@@ -37,6 +37,25 @@ pub const FEE_HISTORY_FACTS: [&str; 1] = ["reward"];
 pub const TX_FACTS: [&str; 3] = ["blockNumber", "from", "input"];
 pub const RECEIPT_FACTS: [&str; 2] = ["blockNumber", "status"];
 pub const RECEIPT_MAYBE: [&str; 1] = ["l1Fee"];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct FactTables {
+    pub block: &'static [&'static str],
+    pub fee_history: &'static [&'static str],
+    pub tx: &'static [&'static str],
+    pub receipt: &'static [&'static str],
+    pub receipt_maybe: &'static [&'static str],
+}
+
+static TABLES: std::sync::OnceLock<FactTables> = std::sync::OnceLock::new();
+
+pub fn compare_by(tables: FactTables) -> bool {
+    TABLES.set(tables).is_ok()
+}
+
+fn compared(of: fn(&FactTables) -> Facts, own: Facts) -> Facts {
+    TABLES.get().map(of).filter(|t| !t.is_empty()).unwrap_or(own)
+}
 
 pub const NOT_YET_METHODS: [&str; 2] = ["eth_getTransactionByHash", "eth_getTransactionReceipt"];
 
@@ -63,7 +82,7 @@ pub fn reached<T: AsRef<str>, H: Ord + Copy>(heights: &[(T, H)]) -> Option<(usiz
 
 pub fn maybe_of(method: &str) -> &'static [&'static str] {
     match method {
-        "eth_getTransactionReceipt" => &RECEIPT_MAYBE,
+        "eth_getTransactionReceipt" => compared(|t| t.receipt_maybe, &RECEIPT_MAYBE),
         _ => &[],
     }
 }
@@ -131,7 +150,7 @@ pub fn rule_of(method: &str, params: &Value) -> Rule {
         Value::Arr(a) => a.first(),
         _ => None,
     };
-    match method {
+    let own = match method {
         "eth_blockNumber" => Rule::Reached,
         "eth_getTransactionCount" => Rule::Most(None),
         "eth_estimateGas" => Rule::Most(None),
@@ -141,6 +160,12 @@ pub fn rule_of(method: &str, params: &Value) -> Rule {
         "eth_getTransactionByHash" => Rule::Facts(&TX_FACTS),
         "eth_getTransactionReceipt" => Rule::Facts(&RECEIPT_FACTS),
         _ => Rule::Same,
+    };
+    match (own, method) {
+        (Rule::Facts(own), "eth_getBlockByNumber") => Rule::Facts(compared(|t| t.block, own)),
+        (Rule::Facts(own), "eth_getTransactionByHash") => Rule::Facts(compared(|t| t.tx, own)),
+        (Rule::Facts(own), "eth_getTransactionReceipt") => Rule::Facts(compared(|t| t.receipt, own)),
+        (own, _) => own,
     }
 }
 

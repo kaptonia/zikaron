@@ -4,6 +4,9 @@ use zikaron::json::Value;
 use zikaron_anchor::rpc;
 use zikaron_anchor::scan;
 
+pub use zikaron_anchor::node::node_list;
+pub use zikaron_anchor::trouble::scan_tail;
+
 pub struct Agreed {
     pub fragment: Value,
     pub unanswered: Vec<Why>,
@@ -238,10 +241,6 @@ fn answered_empty(runs: &[(String, Value)], places: &[Vec<(u64, String)>]) -> Ve
     out
 }
 
-pub fn node_list(eps: &[Endpoint], chain: u64) -> String {
-    zikaron_anchor::settled::nodes_of(zikaron_anchor::endpoints::places_of(eps.iter().filter(|e| e.chain == chain).map(|e| e.url.for_transport())).iter().map(String::as_str))
-}
-
 pub fn rounds(eps: &[Endpoint]) -> usize {
     let mut n = 1;
     for e in eps {
@@ -261,10 +260,6 @@ pub fn nth_for(eps: &[Endpoint], chain: u64, k: usize) -> Option<String> {
 
 pub fn open_nth(eps: &[Endpoint], chain: u64, k: usize) -> Option<Box<dyn rpc::Endpoint + Send>> {
     endpoint_at(&nth_for(eps, chain, k)?)
-}
-
-pub fn scan_tail(r: &scan::Refusal) -> String {
-    format!("{}:{}", r.code(), r.detail())
 }
 
 fn round_refused(used: &[(u64, String)], r: &scan::Refusal) -> Why {

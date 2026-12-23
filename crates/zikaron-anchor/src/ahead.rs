@@ -33,7 +33,7 @@ pub const HEADER_FIELDS: [&str; 23] = [
 
 pub const HEADER_REQUIRED: usize = 15;
 
-const HEADER_SCALARS: [&str; 9] = ["difficulty", "number", "gasLimit", "gasUsed", "timestamp", "baseFeePerGas", "blobGasUsed", "excessBlobGas", "slotNumber"];
+pub const HEADER_SCALARS: [&str; 9] = ["difficulty", "number", "gasLimit", "gasUsed", "timestamp", "baseFeePerGas", "blobGasUsed", "excessBlobGas", "slotNumber"];
 
 const RECEIPT: &str = "eth_getTransactionReceipt";
 const BLOCK: &str = "eth_getBlockByHash";
@@ -269,7 +269,7 @@ fn next_of(child: &crate::rlp::Item) -> Result<Next, ()> {
     }
 }
 
-pub(crate) fn verify(root: &[u8; 32], key: &[u8], proof: &[Vec<u8>]) -> Result<Option<Vec<u8>>, ()> {
+pub fn verify(root: &[u8; 32], key: &[u8], proof: &[Vec<u8>]) -> Result<Option<Vec<u8>>, ()> {
     let nibbles: Vec<u8> = key.iter().flat_map(|b| [b >> 4, b & 0x0f]).collect();
     let mut at = 0usize;
     let mut next = Next::Hash(*root);
@@ -1071,7 +1071,7 @@ thread_local! {
     static AT: std::cell::Cell<Option<[u8; 32]>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn reading_at(hash: Option<[u8; 32]>) -> impl Drop {
+pub fn reading_at(hash: Option<[u8; 32]>) -> impl Drop {
     struct Clear;
     impl Drop for Clear {
         fn drop(&mut self) {
@@ -1094,12 +1094,12 @@ pub fn fact_proved(key: &crate::scan::FactKey) -> bool {
     crate::action::ahead(|held| held.facts_proved.contains(key)).unwrap_or(false)
 }
 
-pub(crate) fn time_at(chain: u64, number: u64) -> Option<u64> {
+pub fn time_at(chain: u64, number: u64) -> Option<u64> {
     let at = AT.with(|a| a.get())?;
     crate::action::ahead(|held| held.headers.get(&(chain, at)).filter(|h| h.number == number).map(|h| h.timestamp)).flatten()
 }
 
-pub(crate) fn code_at(chain: u64, who: &[u8; 20], number: u64) -> Option<bool> {
+pub fn code_at(chain: u64, who: &[u8; 20], number: u64) -> Option<bool> {
     let at = AT.with(|a| a.get())?;
     crate::action::ahead(|held| {
         let h = held.headers.get(&(chain, at))?;

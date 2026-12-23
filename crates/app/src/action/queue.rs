@@ -143,7 +143,7 @@ pub fn resume(shell: &mut Shell) -> Result<(), crate::fault::Fault> {
     }
     let wait = shell.anchor_wait;
     let backoff = shell.receipt_backoff.clone();
-    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
+    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids, chain));
     let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
     let carry = carry_of(shell, &ids, chain);
     match shell.tasks.spawn_turnless(Kind::Anchor, move || {
@@ -177,8 +177,8 @@ fn sender_of(shell: &Shell, chain: u64) -> Option<zikaron_send::batch::Sender> {
     Some(zikaron_send::batch::Sender { from: shell.anchor?.0, registry: registry_on(shell, chain).ok()?.0 })
 }
 
-fn batch_nonce(shell: &Shell, ids: &[String]) -> Option<u64> {
-    ids.first().and_then(|id| shell.queue.step_of(id)).and_then(crate::queue::Step::nonce)
+fn batch_nonce(shell: &Shell, ids: &[String], chain: u64) -> Option<u64> {
+    ids.first().and_then(|id| shell.queue.step_on(id, chain)).and_then(crate::queue::Step::nonce)
 }
 
 pub(super) fn catch_up(shell: &mut Shell) -> Applied {
@@ -210,8 +210,8 @@ pub fn wait_submitted(shell: &mut Shell, tx: String, chain: u64, url: crate::cha
     let urls = receipt_urls(shell, chain, Some(&url));
     let wait = shell.anchor_wait;
     let backoff = shell.receipt_backoff.clone();
-    let txs = ids.first().and_then(|id| shell.queue.step_of(id)).and_then(|s| s.awaited()).map(|(t, _)| t).unwrap_or_else(|| vec![tx]);
-    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
+    let txs = ids.first().and_then(|id| shell.queue.step_on(id, chain)).and_then(|s| s.awaited()).map(|(t, _)| t).unwrap_or_else(|| vec![tx]);
+    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids, chain));
     let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
     let carry = carry_of(shell, &ids, chain);
     let _ = shell.tasks.spawn_turnless(Kind::Anchor, move || {
@@ -290,9 +290,9 @@ pub(super) fn anchor_batch(
     ask: crate::exitgate::Ask,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    let ids = b.ids.clone();
+    let (ids, chain) = (b.ids.clone(), b.chain);
     zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| {
-        match zikaron_send::keep::read(&desk).ok().and_then(|q| zikaron_send::batch::out_for(&q, &ids)).and_then(|(txs, _, _)| txs.last().cloned()) {
+        match zikaron_send::keep::read(&desk).ok().and_then(|q| zikaron_send::batch::out_on(&q, &ids, chain)).and_then(|(txs, _, _)| txs.last().cloned()) {
             Some(tx) => f.sent_out(tx),
             None => f,
         }
@@ -355,7 +355,7 @@ fn bump_after_wait(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, cra
     let ask = crate::exitgate::ask_of(shell)?;
     let wait = shell.anchor_wait;
     let backoff = shell.receipt_backoff.clone();
-    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
+    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids, chain));
     let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
     let carry = carry_of(shell, &ids, chain);
     let tx = tx.to_string();
@@ -364,7 +364,7 @@ fn bump_after_wait(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, cra
         let l = settled_wait(hand, &root, urls, chain, txs, ids.clone(), None, wait, &backoff, sender, nonce, carried)?;
         let Some(stuck) = l.stuck.clone().filter(|_| !l.confirmed && !l.voided) else { return Ok(with_whole(anchored(l), &root)) };
         match resend_fees(&stuck, &tx, cap) {
-            Ok(fees) if zikaron_send::batch::out_for(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => resend_batch(b, stuck, fees, secret, root, ask),
+            Ok(fees) if zikaron_send::batch::out_on(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids, chain).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => resend_batch(b, stuck, fees, secret, root, ask),
             Ok(_) => Ok(with_whole(anchored(l), &root)),
             Err(f) => {
                 let mut d = with_whole(anchored(l), &root);
@@ -474,14 +474,14 @@ pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
     };
     let wait = shell.anchor_wait;
     let backoff = shell.receipt_backoff.clone();
-    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids));
+    let (sender, nonce) = (sender_of(shell, chain), batch_nonce(shell, &ids, chain));
     let hand = shell.lock.as_ref().map(crate::lock::Lock::hand);
     let carry = carry_of(shell, &ids, chain);
     Ok(shell.tasks.spawn_turnless(Kind::Anchor, move || {
         let carried = carried_from(&root, &carry, &ids, chain);
         let l = settled_wait(hand, &root, urls, chain, txs, ids.clone(), None, wait, &backoff, sender, nonce, carried)?;
         match (zikaron_send::batch::again_at(&l, switch), again) {
-            (Some((stuck, fees)), Some((b, secret, ask))) if zikaron_send::batch::out_for(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
+            (Some((stuck, fees)), Some((b, secret, ask))) if zikaron_send::batch::out_on(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids, chain).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
                 let desk = crate::sendx::Desk::open(&root)?;
                 zikaron_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(submitted)
             }

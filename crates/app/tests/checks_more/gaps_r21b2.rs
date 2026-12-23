@@ -210,8 +210,8 @@ fn a_node_address_is_said_without_its_key() {
 
 #[test]
 fn a_node_address_gives_its_written_form_to_nobody_outside() {
-    let read = |f: &str| super::code_only(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-send/src").join(f)).expect("sender source"));
-    let node = read("node.rs");
+    let read = |c: &str, f: &str| super::code_only(&super::read_crate_file(c, f).expect("sender and reader source"));
+    let node = read("zikaron-anchor", "node.rs");
     assert!(node.contains("pub struct NodeAddr(String);"), "the written form is a private field");
     let at = node.find("impl NodeAddr {").expect("impl");
     let body = &node[at..at + node[at..].find("\n}\n").expect("end")];
@@ -230,11 +230,11 @@ fn a_node_address_gives_its_written_form_to_nobody_outside() {
     );
     assert!(node.contains("pub url: NodeAddr,"), "an endpoint's address is the type, not a string");
     let readers = [".for_transport()", ".spec()", ".place()"];
-    let sender_ok = ["node.rs", "agree.rs", "batch.rs"];
-    for f in ["lib.rs", "node.rs", "agree.rs", "gate.rs", "keep.rs", "batch.rs", "sent.rs"] {
-        let code = read(f);
+    let written_ok = [("zikaron-anchor", "node.rs"), ("zikaron-send", "node.rs"), ("zikaron-send", "agree.rs"), ("zikaron-send", "batch.rs")];
+    for (c, f) in super::SENDER_AND_READER {
+        let code = read(c, f);
         if readers.iter().any(|r| code.contains(r)) {
-            assert!(sender_ok.contains(&f), "{f} reads a node's written form");
+            assert!(written_ok.contains(&(c, f)), "{c}/{f} reads a node's written form");
         }
     }
     let app_ok = ["archive.rs", "check.rs", "audit.rs", "deploy.rs"];

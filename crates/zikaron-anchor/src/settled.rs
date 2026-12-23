@@ -540,9 +540,9 @@ pub fn served_single(runs: &[Vec<Settling>]) -> Vec<u64> {
     out
 }
 
-pub(crate) const LOG_FACTS: [&str; 8] = ["address", "blockHash", "blockNumber", "data", "logIndex", "topics", "transactionHash", "transactionIndex"];
+pub const LOG_FACTS: [&str; 8] = ["address", "blockHash", "blockNumber", "data", "logIndex", "topics", "transactionHash", "transactionIndex"];
 
-pub(crate) fn same_logs(a: &[W], b: &[W]) -> bool {
+pub fn same_logs(a: &[W], b: &[W]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| crate::wire::write(&crate::wire::project(x, &LOG_FACTS)) == crate::wire::write(&crate::wire::project(y, &LOG_FACTS)))
 }
 

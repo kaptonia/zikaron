@@ -17,7 +17,8 @@ pub use route::{excepted, follow_the_system, follow_the_terminal, script_trouble
 pub const USER_AGENT: &str = "ZIKARON";
 
 pub(crate) fn request_head(method: &str, target: &str, host: &str, lines: &str) -> String {
-    format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\n{lines}\r\n")
+    let agent = hosted(|h| h.user_agent, USER_AGENT);
+    format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {agent}\r\n{lines}\r\n")
 }
 
 pub const SLICE: Duration = Duration::from_millis(250);
@@ -26,6 +27,25 @@ pub mod env {
     pub const TIMEOUT_SECS: &str = "ZKA_TIMEOUT_SECS";
     pub const TIMEOUT_MS: &str = "ZKA_TIMEOUT_MS";
     pub const MAX_ANSWER_BYTES: &str = "ZKA_MAX_ANSWER_BYTES";
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Host {
+    pub user_agent: &'static str,
+    pub timeout_secs: &'static str,
+    pub timeout_ms: &'static str,
+    pub max_answer_bytes: &'static str,
+}
+
+static HOST: std::sync::OnceLock<Host> = std::sync::OnceLock::new();
+
+pub fn host_is(host: Host) -> bool {
+    let sendable = host.user_agent.trim() == host.user_agent && !host.user_agent.chars().any(char::is_control);
+    sendable && HOST.set(host).is_ok()
+}
+
+fn hosted(of: fn(&Host) -> &'static str, own: &'static str) -> &'static str {
+    HOST.get().map(of).filter(|name| !name.is_empty()).unwrap_or(own)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,12 +60,12 @@ impl Limits {
     }
 
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Limits {
-        let secs: u64 = var(env::TIMEOUT_SECS).and_then(|x| x.parse().ok()).unwrap_or(30);
-        let deadline = match var(env::TIMEOUT_MS).and_then(|x| x.parse::<u64>().ok()) {
+        let secs: u64 = var(hosted(|h| h.timeout_secs, env::TIMEOUT_SECS)).and_then(|x| x.parse().ok()).unwrap_or(30);
+        let deadline = match var(hosted(|h| h.timeout_ms, env::TIMEOUT_MS)).and_then(|x| x.parse::<u64>().ok()) {
             Some(ms) => std::time::Duration::from_millis(ms),
             None => std::time::Duration::from_secs(secs),
         };
-        let max: usize = var(env::MAX_ANSWER_BYTES).and_then(|x| x.parse().ok()).unwrap_or(64 << 20);
+        let max: usize = var(hosted(|h| h.max_answer_bytes, env::MAX_ANSWER_BYTES)).and_then(|x| x.parse().ok()).unwrap_or(64 << 20);
         Limits { deadline, max_answer: max }
     }
 }

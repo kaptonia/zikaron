@@ -178,11 +178,11 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` and makes `dist/ZIKARON-<ver
 | `crates/zikaron-face` | The zikaron.face/1 core: names, the five shapes, a key's consent, entries carried with their anchors, the face input and table |
 | `crates/zikaron-store` | Ledger storage on disk (standard library only) |
 | `crates/zikaron-net` | Transport: one HTTP or HTTPS exchange with a node, a REST API or a remote file (TLS set up in one place), through a proxy when one is set, and the system's proxy configuration script |
-| `crates/zikaron-anchor` | Chain access: scanning anchors, JSON-RPC, REST APIs (Etherscan, Blockscout) read as the same questions, sending anchoring transactions |
+| `crates/zikaron-anchor` | Chain access: one question put to several nodes at once and their answers compared, heads and block times, logs, proofs, scanning anchors; JSON-RPC and REST APIs (Etherscan, Blockscout) read as the same questions; sending anchoring transactions |
 | `crates/zikaron-cli` | The verbs, answers and MCP of the `zikaron` command line (a library; `crates/app` builds the program) |
 | `crates/zikaron-glue` | Reading and writing disclosure kits and grant files, ledger mirrors, and conventions the app and the command line share |
 | `crates/zikaron-seal` | The sealed layer the app and the command line share: the envelope every local file is sealed in, the key vault, a data folder's sealed ledger, the command line's credential |
-| `crates/zikaron-send` | The sender: chain reads, the exit gate, the queue's lock and steps, signing a batch and waiting for its receipt, finding a record package recipient's key from an address on chain (shared by the app and the command line) |
+| `crates/zikaron-send` | The sender: the exit gate, the queue's lock and steps, signing a batch and waiting for its receipt, finding a record package recipient's key from an address on chain (shared by the app and the command line) |
 | `crates/zikaron-together` | Reading every chain at once: each chain read on its own thread within its own time, each handed back as it is read (standard library only) |
 | `crates/zikaron-os` | What differs by operating system: system randomness, owner-only files, syncing to disk, a rename that replaces, system proxy settings, where the machine directory is, "Enable the zikaron command", the local channel between the app and the command line |
 | `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |

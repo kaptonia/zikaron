@@ -357,7 +357,7 @@ pub struct Shell {
     pub rot_written: Option<(String, String)>,
     pub rot_sending: Option<u64>,
     pub rot_home: Option<std::path::PathBuf>,
-    pub rot_sweep_out: Option<(u64, u128)>,
+    pub rot_sweep_out: Option<(u64, std::sync::Arc<std::sync::Mutex<u128>>)>,
     pub rot_sweep_held: Option<(u64, u128, String)>,
     pub rot_short: Option<crate::rotatex::Short>,
     pub rot_fresh: Vec<(u64, u128)>,
@@ -2380,9 +2380,9 @@ impl Shell {
                     }
                     continue;
                 }
-                if let (Some((chain, value)), Err(f)) = (sweep, &o.result) {
+                if let (Some((chain, moved)), Err(f)) = (&sweep, &o.result) {
                     if f.which() == Some(crate::fault::Known::NotIncluded) {
-                        self.rot_sweep_held = Some((chain, value, f.tail().to_string()));
+                        self.rot_sweep_held = Some((*chain, *moved.lock().unwrap_or_else(|e| e.into_inner()), f.tail().to_string()));
                     }
                 }
                 if sending.is_some() && sweep.is_none() {

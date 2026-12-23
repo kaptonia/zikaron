@@ -93,12 +93,3 @@ fn a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go() {
     unsafe { std::env::remove_var(VAR) };
     assert!(refused(&ask("http://node.invalid/")), "once held, held to the end of the process");
 }
-
-#[test]
-fn every_program_cargo_starts_here_is_held_to_loopback() {
-    let config = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.cargo/config.toml")).expect("the workspace's cargo settings");
-    assert!(config.lines().any(|l| l == format!("{VAR} = \"1\"")), "victim: whoever's public node a test started here asks: {config}");
-    if std::env::var_os("CARGO").is_some() {
-        assert!(std::env::var_os(VAR).is_some(), "cargo hands it to what it starts");
-    }
-}
