@@ -46,6 +46,8 @@ fn the_pending_card_says_all_on_chain_only_when_the_ledger_has_nothing_unqueued(
     shell.settings.role = app::roles::Role::Author;
     let home = app::home::Home::bare(shell.home.as_ref().expect("a home").root().to_path_buf());
     settle(&mut shell);
+    let nodes = std::mem::take(&mut shell.endpoints);
+    shell.audit = None;
     let (_, q) = app::queue::amend(&home, |q| q.items.clear()).expect("the queue");
     shell.queue = q;
     read_rows(&mut shell);
@@ -55,6 +57,7 @@ fn the_pending_card_says_all_on_chain_only_when_the_ledger_has_nothing_unqueued(
     assert!(texts.iter().any(|x| *x == fill1(Key::GapUnanchored, &unqueued.to_string())), "the alerts page's count: {texts:?}");
     assert!(!texts.iter().any(|x| x == t(Key::SendAllDone)), "never all on chain: {texts:?}");
     settle(&mut shell);
+    shell.endpoints = nodes;
     let ids: Vec<String> = shell.rows.as_ref().map(|(r, _)| r.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
     let (_, q) = app::queue::amend(&home, |q| {
         q.items.clear();
