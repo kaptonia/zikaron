@@ -20,13 +20,16 @@ struct Node {
     rises: u64,
     widest: Option<u64>,
     says: Option<&'static str>,
+    prunes: bool,
+    tampers: bool,
+    early: Arc<std::sync::atomic::AtomicUsize>,
     spans: Arc<Mutex<Vec<(u64, u64)>>>,
     asked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Node {
     fn new(place: &str, blocks: &[u64]) -> Node {
-        Node { place: place.to_string(), head: Arc::new(std::sync::atomic::AtomicU64::new(1_000)), blocks: Arc::new(Mutex::new(blocks.to_vec())), refuses_for: None, tx_less: false, rises: 0, widest: None, says: None, spans: Default::default(), asked: Default::default() }
+        Node { place: place.to_string(), head: Arc::new(std::sync::atomic::AtomicU64::new(1_000)), blocks: Arc::new(Mutex::new(blocks.to_vec())), refuses_for: None, tx_less: false, rises: 0, widest: None, says: None, prunes: false, tampers: false, early: Default::default(), spans: Default::default(), asked: Default::default() }
     }
     fn receipts(&self) -> Vec<String> {
         let mut r: Vec<String> = self.asked.lock().unwrap().iter().filter(|(m, _)| m == "eth_getTransactionReceipt").map(|(_, p)| p.clone()).collect();
@@ -64,12 +67,16 @@ impl Endpoint for Node {
                         None => format!(r#"{{"code":-32005,"message":"at most {w} blocks per request"}}"#),
                     }));
                 }
-                let shown = |b: u64| if self.tx_less { log(&at, b).replace(&format!(r#","transactionHash":"0x{b:064x}""#), "") } else { log(&at, b) };
+                let shown = |b: u64| if self.tampers { log(&at, b).replace(r#""data":"0x""#, r#""data":"0x01""#) } else if self.tx_less { log(&at, b).replace(&format!(r#","transactionHash":"0x{b:064x}""#), "") } else { log(&at, b) };
                 format!("[{}]", blocks.iter().filter(|b| (from..=to).contains(*b)).map(|b| shown(*b)).collect::<Vec<_>>().join(","))
             }
             "eth_getTransactionReceipt" => {
                 let b = n(Some(&first));
-                if blocks.contains(&b) {
+                if blocks.contains(&b) && self.early.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+                    let early = format!("0x{:064x}", 0xeeee_0000 + b);
+                    let of = format!(r#""blockHash":"0x{b:064x}""#);
+                    format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, log(&REGISTRY, b)).replace(&of, &format!(r#""blockHash":"{early}""#))
+                } else if blocks.contains(&b) && !self.prunes {
                     format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, log(&REGISTRY, b))
                 } else {
                     "null".to_string()
@@ -77,7 +84,12 @@ impl Endpoint for Node {
             }
             "eth_getBlockByNumber" => {
                 let b = n(Some(&first));
-                format!(r#"{{"hash":"0x{b:064x}","number":"0x{b:x}"}}"#)
+                if b > self.head.load(std::sync::atomic::Ordering::SeqCst) {
+                    "null".to_string()
+                } else {
+                    let txs = if blocks.contains(&b) { format!("\"0x{b:064x}\"") } else { String::new() };
+                    format!(r#"{{"hash":"0x{b:064x}","number":"0x{b:x}","transactions":[{txs}]}}"#)
+                }
             }
             _ => "null".to_string(),
         };
@@ -202,6 +214,41 @@ fn a_log_no_node_holds_makes_each_node_read_its_own_and_the_index_is_named() {
 }
 
 #[test]
+fn a_node_that_no_longer_keeps_a_receipt_leaves_the_read_and_the_index_is_not_doubted() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    for first in [true, false] {
+        let _action = crate::action::open(None);
+        let index = Node::new(INDEX_URL, &[7, 300]);
+        indexed_by(&index);
+        let keeps = Node::new("keeps-a", &[7, 300]);
+        let mut prunes = Node::new("prunes-b", &[7, 300]);
+        prunes.prunes = true;
+        let got = if first { agreed(&[&prunes, &keeps]) } else { agreed(&[&keeps, &prunes]) };
+        assert_eq!(got.logs.len(), 2, "victim: a reader whose anchors are not read for one node that keeps no old receipts: {got:?}");
+        assert!(got.refused.iter().any(|(p, r)| p == &prunes.place && matches!(r, Refusal::Unanswered { asked: Asked::NoReceipt(_), .. })), "that node is named, and what it lacked: {got:?}");
+        assert!(got.refused.iter().all(|(p, _)| p != &keeps.place) && !got.agreed, "one node alone gives it: {got:?}");
+        assert_eq!((keeps.asked("eth_getLogs"), prunes.asked("eth_getLogs")), (0, 0), "an empty answer is no evidence against the index: no node reads the range itself");
+        assert!(crate::action::index_misses(CHAIN).is_empty(), "the index is not said to lack anything");
+        assert_eq!(alone(&keeps, 1_000).len(), 2);
+        assert_eq!(keeps.asked("eth_getLogs"), 0, "read again in the same task, still through the index");
+    }
+}
+
+#[test]
+fn an_index_doubted_on_one_node_still_serves_another() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let index = Node::new(INDEX_URL, &[7, 300]);
+    indexed_by(&index);
+    let lacks = Node::new("doubts-a", &[7]);
+    let holds = Node::new("trusts-b", &[7, 300]);
+    assert_eq!(alone(&lacks, 1_000).len(), 1, "its own block does not list the transaction: it reads its own");
+    assert!(lacks.asked("eth_getLogs") > 0);
+    assert_eq!(alone(&holds, 1_000).len(), 2);
+    assert_eq!(holds.asked("eth_getLogs"), 0, "the other node's receipts hold the index's logs");
+}
+
+#[test]
 fn a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let _action = crate::action::open(None);
@@ -209,9 +256,74 @@ fn a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse() {
     indexed_by(&index);
     let a = Node::new("ahead-a", &[7, 300]);
     let behind = Node::new("behind-b", &[7]);
+    behind.head.store(299, std::sync::atomic::Ordering::SeqCst);
     let got = agreed(&[&a, &behind]);
     assert!(got.refused.iter().all(|(p, _)| p != &behind.place), "the node behind is not said to refuse: {:?}", got.refused);
-    assert!(behind.asked("eth_getLogs") > 0, "it read the range itself");
+    let spans = behind.spans.lock().unwrap().clone();
+    assert!(!spans.is_empty() && spans.iter().all(|(from, _)| *from == 300), "it is asked from the block it could not check, never the range over again: {spans:?}");
+    assert!(crate::action::index_misses(CHAIN).is_empty(), "and the index is not said to lack anything");
+}
+
+fn remembered(n: &Node) -> Box<dyn Endpoint + Send> {
+    crate::endpoints::remembering(&n.place, Box::new(n.clone()))
+}
+
+fn receipt_of(n: &Node, b: u64) -> W {
+    remembered(n).call("eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(tx(b))])).expect("a receipt")
+}
+
+#[test]
+fn a_receipt_taken_before_its_block_was_sealed_is_asked_anew_before_the_index_is_doubted() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let index = Node::new(INDEX_URL, &[7, 300]);
+    indexed_by(&index);
+    let (a, b) = (Node::new("early-a", &[7, 300]), Node::new("early-b", &[7, 300]));
+    for n in [&a, &b] {
+        n.early.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert_ne!(receipt_of(n, 300).member("blockHash").and_then(W::as_str), Some(tx(300).as_str()), "a hash of a block not sealed yet");
+    }
+    b.early.store(2, std::sync::atomic::Ordering::SeqCst);
+    let read = |n: &Node| logs_over_window(&mut *remembered(n), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read").len();
+    assert_eq!(read(&a), 2, "victim: one who sends and reads the ledger in one action");
+    assert_eq!(a.asked("eth_getLogs"), 0, "the index gave it all");
+    assert_eq!(receipt_of(&a, 300).member("blockHash").and_then(W::as_str), Some(tx(300).as_str()), "the action keeps the receipt of the sealed block");
+    let refused = logs_over_window(&mut *remembered(&b), CHAIN, &filter(REGISTRY), 0, 1_000);
+    assert!(matches!(refused, Err(Refusal::Unanswered { asked: Asked::NoReceipt(_), .. })), "a receipt that does not fit the node's own block is that node's: {refused:?}");
+    assert_eq!(read(&b), 2, "and once it has turned, that node reads through the index too");
+    assert!(crate::action::index_misses(CHAIN).is_empty(), "the index was never doubted");
+}
+
+#[test]
+fn a_receipt_whose_block_the_node_has_not_sealed_leaves_only_the_tail_to_the_node() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let index = Node::new(INDEX_URL, &[7, 300]);
+    indexed_by(&index);
+    let a = Node::new("unsealed-a", &[7, 300]);
+    a.early.store(9, std::sync::atomic::Ordering::SeqCst);
+    a.head.store(299, std::sync::atomic::Ordering::SeqCst);
+    index.blocks.lock().unwrap().retain(|b| *b != 7);
+    a.blocks.lock().unwrap().retain(|b| *b != 7);
+    let _ = logs_over_window(&mut *remembered(&a), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read");
+    let spans = a.spans.lock().unwrap().clone();
+    assert!(!spans.is_empty() && spans.iter().all(|(from, _)| *from == 300), "{spans:?}");
+    assert!(crate::action::index_misses(CHAIN).is_empty());
+}
+
+#[test]
+fn a_log_the_receipt_of_a_sealed_block_does_not_hold_still_doubts_the_index() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let mut index = Node::new(INDEX_URL, &[7, 300]);
+    index.tampers = true;
+    indexed_by(&index);
+    let a = Node::new("sealed-a", &[7, 300]);
+    let logs = logs_over_window(&mut *remembered(&a), CHAIN, &filter(REGISTRY), 0, 1_000).expect("read");
+    assert!(logs.len() == 2 && logs.iter().all(|l| l.member("data").and_then(W::as_str) == Some("0x")), "the node's own logs, not the index's: {logs:?}");
+    assert!(a.spans.lock().unwrap().iter().any(|(from, _)| *from == 0), "on proof, the whole range is read again");
+    let said: Vec<String> = crate::action::index_misses(CHAIN).iter().map(IndexMiss::evidence).collect();
+    assert!(said.iter().any(|s| s.contains("LOG_NOT_IN_RECEIPT")), "{said:?}");
 }
 
 #[test]

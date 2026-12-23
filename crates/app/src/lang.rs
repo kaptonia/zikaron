@@ -2270,6 +2270,7 @@ pub enum Key {
     TailRestNotServed,
     TailRestLogsBehind,
     TailHeadBehind,
+    TailReceiptNotKept,
     FaultWhatNoNoticeVenue,
     FaultWhatNoticeContract,
     FaultWhatRootNotInBook,
@@ -2666,7 +2667,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 2552] = [
+    pub const ALL: [Key; 2553] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -4826,6 +4827,7 @@ impl Key {
         Key::TailRestNotServed,
         Key::TailRestLogsBehind,
         Key::TailHeadBehind,
+        Key::TailReceiptNotKept,
         Key::FaultWhatNoNoticeVenue,
         Key::FaultWhatNoticeContract,
         Key::FaultWhatRootNotInBook,
@@ -5222,7 +5224,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 2552] = [
+pub const TABLE: [(Key, &str, &str); 2553] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
@@ -7397,6 +7399,7 @@ pub const TABLE: [(Key, &str, &str); 2552] = [
     (Key::TailRestNotServed, "该服务不支持此类请求", "the service does not serve this request"),
     (Key::TailRestLogsBehind, "该服务的日志尚未收录到这些区块", "the service's logs have not reached these blocks yet"),
     (Key::TailHeadBehind, "区块高度尚未到达要读取的区块", "its head has not reached the block to be read yet"),
+    (Key::TailReceiptNotKept, "未保存这笔交易的回执", "it no longer keeps this transaction's receipt"),
     (Key::FaultWhatNoNoticeVenue, "该链无撤销合约。", "This chain has no revocation contract."),
     (Key::FaultWhatNoticeContract, "无法读取撤销合约,或其代码不符。", "The revocation contract doesn't read, or holds other code."),
     (Key::FaultWhatRootNotInBook, "此身份的根钥不在换钥簿中。", "This identity's root key is not in the succession book."),

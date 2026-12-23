@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use zikaron::audit::Outcome;
 use zikaron::json::Value;
@@ -47,17 +48,28 @@ pub fn first_anchors(outcome: &Outcome, fragment: &Value) -> Vec<(String, FirstA
             .collect(),
         _ => Vec::new(),
     };
+    let mut held: BTreeMap<(String, u64), Vec<&FirstAnchor>> = BTreeMap::new();
+    for r in &rows {
+        held.entry((r.hash.to_ascii_lowercase(), r.block_timestamp)).or_default().push(r);
+    }
+    let mut order: Vec<(usize, &FirstAnchor)> = Vec::new();
+    for a in &outcome.counted {
+        let Some(p) = lines.position(&a.hash) else { continue };
+        order.extend(held.get(&(a.hash.to_ascii_lowercase(), a.block_timestamp)).into_iter().flatten().map(|r| (p, *r)));
+    }
+    let when = |r: &FirstAnchor| (r.block_timestamp, r.chain_id, r.block_number);
+    order.sort_by(|(_, x), (_, y)| (when(x), &x.tx).cmp(&(when(y), &y.tx)));
+    let mut firsts: Vec<Option<&FirstAnchor>> = vec![None; outcome.ledger.len()];
+    for (from, r) in order {
+        let mut cur = Some(from);
+        while let Some(i) = cur.filter(|i| firsts[*i].is_none()) {
+            firsts[i] = Some(r);
+            cur = outcome.ledger[i].prev.as_deref().and_then(|p| lines.position(p));
+        }
+    }
     let mut out = Vec::new();
-    for (i, t) in bounds.iter().enumerate() {
-        let Some(t) = *t else { continue };
-        let first = outcome
-            .counted
-            .iter()
-            .filter(|a| a.block_timestamp == t)
-            .filter(|a| lines.position(&a.hash).map(|p| zikaron_kit::reading::reachable_at(&outcome.ledger, &lines, p, i)).unwrap_or(false))
-            .flat_map(|a| rows.iter().filter(move |r| r.hash.eq_ignore_ascii_case(&a.hash) && r.block_timestamp == a.block_timestamp))
-            .min_by(|x, y| (x.chain_id, x.block_number, &x.tx).cmp(&(y.chain_id, y.block_number, &y.tx)));
-        if let Some(f) = first {
+    for (i, (t, first)) in bounds.iter().zip(firsts).enumerate() {
+        if let Some(f) = first.filter(|f| Some(f.block_timestamp) == *t) {
             out.push((lines.id(i).to_string(), f.clone()));
         }
     }

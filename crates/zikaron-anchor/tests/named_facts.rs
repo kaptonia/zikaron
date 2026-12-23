@@ -72,3 +72,19 @@ fn a_named_fact_no_node_carries_is_left_out_and_an_answer_that_cannot_be_read_is
         other => panic!("no node read: {:?}", other.map(|j| j.value)),
     }
 }
+
+#[test]
+fn an_empty_answer_beside_one_given_is_not_yet_and_no_difference() {
+    let facts = ["blockNumber", "value"];
+    match judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://b", "null")])) {
+        Err(NoReading::NotYet { has, not_yet }) => assert_eq!((has, not_yet), (vec!["http://a".to_string()], vec!["http://b".to_string()])),
+        x => panic!("victim: one whose bridge record is read while a node is a beat behind: {x:?}"),
+    }
+    let pending = "{\"blockNumber\":null,\"value\":\"0x64\"}";
+    assert!(matches!(judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://b", pending)])), Err(NoReading::NotYet { .. })), "a transaction in no block yet");
+    let j = judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://b", TX_B), ("http://c", "null")])).expect("two alike");
+    assert!(!j.single_source && j.sources.len() == 2);
+    assert!(matches!(judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://c", TX_C), ("http://b", "null")])), Err(NoReading::Differ(_))), "two that differ still differ");
+    let j = judge::judge_named(&facts, answers(&[("http://a", "null"), ("http://b", "null")])).expect("none has it");
+    assert_eq!((j.value, j.single_source), (zikaron::json::Value::Null, false));
+}

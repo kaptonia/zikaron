@@ -78,9 +78,10 @@ pub fn unrecorded(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<u8
 
 pub fn unrecorded_said(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<u8>], noticed: &[crate::checked::Notice]) -> (Vec<crate::checked::Notice>, Vec<u64>) {
     let mut wanted: Vec<(u64, [u8; 32], Vec<u8>)> = Vec::new();
+    let all = std::cell::OnceCell::new();
     for e in pile.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).filter(|e| e.kind == zikaron_glue::book::Kind::Revocation) {
         let Some(named) = e.body.member("grant").and_then(Value::as_str) else { continue };
-        let Some(p) = pair(pile, named) else { continue };
+        let Some(p) = all.get_or_init(|| Linked::of(pile)).pair(named) else { continue };
         let id = zikaron::cryptox::sha256(&p.grant);
         if noticed.iter().any(|n| n.grant == id && n.chain == p.member.chain) || wanted.iter().any(|w| w.1 == id) {
             continue;
@@ -131,9 +132,10 @@ pub fn read_back<E>(eps: &[Endpoint], sites: &dyn Fn(u64) -> Sites, pile: &[Vec<
 }
 
 fn on_chain(pile: &[Vec<u8>], chain: u64) -> Vec<Vec<u8>> {
+    let all = std::cell::OnceCell::new();
     pile.iter()
         .filter(|b| match zikaron_glue::book::check(b) {
-            Ok(e) if e.kind == zikaron_glue::book::Kind::Revocation => e.body.member("grant").and_then(Value::as_str).and_then(|g| pair(pile, g)).is_none_or(|p| p.member.chain == chain),
+            Ok(e) if e.kind == zikaron_glue::book::Kind::Revocation => e.body.member("grant").and_then(Value::as_str).and_then(|g| all.get_or_init(|| Linked::of(pile)).pair(g)).is_none_or(|p| p.member.chain == chain),
             _ => true,
         })
         .cloned()
@@ -220,9 +222,29 @@ pub fn link_of<'a>(links: &'a [Link], grant: &str) -> Option<&'a Link> {
 pub fn pair(pile: &[Vec<u8>], grant: &str) -> Option<Pair> {
     let want = grant.trim().to_ascii_lowercase();
     pile.iter().find(|b| zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b)) == want)?;
-    let all = links(pile);
-    let l = link_of(&all, &want)?;
+    paired(pile, &links(pile), want)
+}
+
+fn paired(pile: &[Vec<u8>], all: &[Link], want: String) -> Option<Pair> {
+    let l = link_of(all, &want)?;
     Some(Pair { member: l.member, grant: pile[l.at].clone(), old: if l.grant == want { l.old.clone() } else { Some(want) } })
+}
+
+struct Linked<'a> {
+    pile: &'a [Vec<u8>],
+    held: std::collections::BTreeSet<String>,
+    links: Vec<Link>,
+}
+
+impl<'a> Linked<'a> {
+    fn of(pile: &'a [Vec<u8>]) -> Linked<'a> {
+        Linked { pile, held: pile.iter().map(|b| zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b))).collect(), links: links(pile) }
+    }
+
+    fn pair(&self, grant: &str) -> Option<Pair> {
+        let want = grant.trim().to_ascii_lowercase();
+        self.held.contains(&want).then(|| paired(self.pile, &self.links, want))?
+    }
 }
 
 pub fn written(pile: &[Vec<u8>], grant: &str) -> Option<String> {

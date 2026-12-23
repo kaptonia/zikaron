@@ -106,11 +106,35 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
 pub(super) fn remeasure(shell: &mut Shell) -> Option<crate::task::Spawned> {
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf())?;
     let mark = shell.book_mark;
+    if shell.counting && shell.tasks.in_flight(Kind::Archive) {
+        shell.measure_next = true;
+        shell.archive_mark = Some(mark);
+        return Some(crate::task::Spawned::Started);
+    }
     let spawned = shell.tasks.spawn(Kind::Archive, move || measure(&root, mark));
     if matches!(spawned, crate::task::Spawned::Started) {
         shell.archive_mark = Some(mark);
     }
     Some(spawned)
+}
+
+pub(super) fn count_unbacked(shell: &mut Shell) {
+    if matches!(shell.tasks.spawn(Kind::Archive, || Ok(Done::Unbacked(unbacked()))), crate::task::Spawned::Started) {
+        shell.counting = true;
+    }
+}
+
+pub fn count_turn(shell: &mut Shell) {
+    if shell.counting && !shell.tasks.in_flight(Kind::Archive) {
+        shell.counting = false;
+        if std::mem::take(&mut shell.measure_next) {
+            let _ = remeasure(shell);
+        }
+    }
+}
+
+fn unbacked() -> Result<u64, crate::fault::Fault> {
+    crate::machine::read().and_then(|m| crate::backup::measured(m.backup.as_ref()))
 }
 
 pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::fault::Fault> {
@@ -126,7 +150,7 @@ pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::
         }
         Err(_) => (0, 0, 0),
     };
-    let machine_items = crate::machine::read().and_then(|m| crate::backup::measured(m.backup.as_ref()));
+    let machine_items = unbacked();
     let rec = crate::settings::Settings::read(&home)?.mirror;
     let mirror = crate::mirror::status(rec.as_ref());
     let backed = crate::backup::content_now().ok();

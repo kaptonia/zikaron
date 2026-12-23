@@ -56,7 +56,46 @@ pub fn recover_pubkey(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], recid: u8) 
 }
 
 pub fn recover_address(digest: &[u8; 32], r: &[u8; 32], s: &[u8; 32], recid: u8) -> Option<[u8; 20]> {
-    recover_pubkey(digest, r, s, recid).map(|k| address_of_pubkey(&k))
+    let mut asked = [0u8; 97];
+    asked[..32].copy_from_slice(digest);
+    asked[32..64].copy_from_slice(r);
+    asked[64..96].copy_from_slice(s);
+    asked[96] = recid;
+    if let Some(a) = RECOVERED.lock().unwrap_or_else(|e| e.into_inner()).get(&asked) {
+        return Some(a);
+    }
+    let a = recover_pubkey(digest, r, s, recid).map(|k| address_of_pubkey(&k))?;
+    RECOVERED.lock().unwrap_or_else(|e| e.into_inner()).put(asked, a);
+    Some(a)
+}
+
+type Asked = [u8; 97];
+
+struct Recovered {
+    now: std::collections::BTreeMap<Asked, [u8; 20]>,
+    before: std::collections::BTreeMap<Asked, [u8; 20]>,
+}
+
+static RECOVERED: std::sync::Mutex<Recovered> = std::sync::Mutex::new(Recovered { now: std::collections::BTreeMap::new(), before: std::collections::BTreeMap::new() });
+
+const RECOVERED_HELD: usize = 32_768;
+
+impl Recovered {
+    fn get(&mut self, asked: &Asked) -> Option<[u8; 20]> {
+        if let Some(a) = self.now.get(asked) {
+            return Some(*a);
+        }
+        let a = self.before.get(asked).copied()?;
+        self.put(*asked, a);
+        Some(a)
+    }
+
+    fn put(&mut self, asked: Asked, a: [u8; 20]) {
+        if self.now.len() >= RECOVERED_HELD {
+            self.before = std::mem::take(&mut self.now);
+        }
+        self.now.insert(asked, a);
+    }
 }
 
 pub fn sign_digest(privkey: &[u8; 32], digest: &[u8; 32]) -> Option<([u8; 32], [u8; 32], u8)> {
@@ -88,7 +127,27 @@ mod tests {
         assert_eq!(pubkey[0], 4);
         assert_eq!(Some(address_of_pubkey(&pubkey)), address_of_privkey(&key));
         assert_eq!(recover_address(&digest, &r, &s, recid), address_of_privkey(&key));
+        assert_eq!(recover_address(&digest, &r, &s, recid), address_of_privkey(&key), "asked again, the same answer");
+        assert_ne!(recover_address(&keccak256(b"another payload"), &r, &s, recid), address_of_privkey(&key), "another digest is another question");
+        assert_ne!(recover_address(&digest, &r, &s, recid ^ 1), address_of_privkey(&key), "another parity is another question");
         let other = recover_pubkey(&keccak256(b"another payload"), &r, &s, recid);
         assert_ne!(other.map(|k| address_of_pubkey(&k)), address_of_privkey(&key));
+    }
+
+    #[test]
+    fn what_is_held_of_the_recoveries_is_bounded_and_the_last_used_stays() {
+        let mut held = Recovered { now: Default::default(), before: Default::default() };
+        let asked = |n: usize| -> Asked {
+            let mut a = [0u8; 97];
+            a[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            a
+        };
+        held.put(asked(0), [7; 20]);
+        for n in 1..=3 * RECOVERED_HELD {
+            held.put(asked(n), [1; 20]);
+            assert_eq!(held.get(&asked(0)), Some([7; 20]), "asked all along, it stays");
+            assert!(held.now.len() + held.before.len() <= 2 * RECOVERED_HELD);
+        }
+        assert_eq!(held.get(&asked(1)), None, "not asked since, it went");
     }
 }

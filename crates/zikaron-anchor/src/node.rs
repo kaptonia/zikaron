@@ -519,33 +519,8 @@ pub fn ask_named_within(eps: &[Endpoint], method: &str, params: &Value, facts: &
 }
 
 fn named_with(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str], open: &Open<'_>) -> Result<Reading, Trouble> {
-    use zikaron_anchor::judge::{self, NoReading};
     let _read = OneRead::open();
-    if eps.is_empty() {
-        return Err(Trouble::text(Code::NoEndpoint, method));
-    }
-    let (answers, unread) = ask_all_with(eps, method, params, open, None, false);
-    let asked = answers.len() + unread.len();
-    match judge::judge_named(facts, answers) {
-        Ok(r) => {
-            let unanswered: Vec<Why> = unread.iter().cloned().chain(r.missing.iter().map(|(u, m)| missing_said(u, m))).collect();
-            let differed: Vec<Why> = r.differed.iter().map(|u| Why::Differs { node: zikaron_net::sayable(u) }).collect();
-            Ok(Reading { value: r.value, sources: r.sources.len(), single_source: r.single_source, unanswered, differed })
-        }
-        Err(NoReading::Differ(d)) => Err(Trouble::new(Code::Disagree, Why::Differ { count: d.sources.len(), sources: sayable_all(&d.sources) })),
-        Err(NoReading::NotYet { has, not_yet }) => Err(Trouble::new(Code::Disagree, Why::NotYetAt { has: sayable_all(&has), not_yet: sayable_all(&not_yet) })),
-        Err(NoReading::NoneAnswered(missing)) => {
-            let first = missing.iter().find_map(|(u, m)| match m {
-                judge::Missing::Trouble(t) => Some((u, t)),
-                _ => None,
-            });
-            let refused: Vec<Why> = unread.iter().cloned().chain(missing.iter().map(|(u, m)| missing_said(u, m))).collect();
-            if unread.len() == asked {
-                return Err(no_address_reads(refused));
-            }
-            Err(none_answered(first.map(|(u, t)| said_trouble(u, t)), missing.iter().any(|(_, m)| shapeless(m, false)), refused))
-        }
-    }
+    ask_with_open(eps, method, params, false, open, Some(facts)).map_err(|(t, _)| t)
 }
 
 pub const TX_FACTS: [&str; 3] = zikaron_anchor::judge::TX_FACTS;
@@ -682,10 +657,29 @@ fn missing_said(url: &str, m: &zikaron_anchor::judge::Missing) -> Why {
 }
 
 fn ask_with(eps: &[Endpoint], method: &str, params: &Value, call_asked: bool) -> Result<Reading, (Trouble, bool)> {
-    ask_with_open(eps, method, params, call_asked, &endpoint_at)
+    ask_with_open(eps, method, params, call_asked, &endpoint_at, None)
 }
 
-fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: bool, open: &Open<'_>) -> Result<Reading, (Trouble, bool)> {
+type Came = (String, Result<wire::W, zikaron_anchor::judge::Missing>);
+
+fn receipts_not_kept(eps: &[Endpoint], method: &str, answers: &mut [Came], not_yet: &[String], open: &Open<'_>) -> bool {
+    use zikaron_anchor::judge::Missing;
+    if method != "eth_getTransactionReceipt" {
+        return false;
+    }
+    let Some(block) = answers.iter().filter_map(|(_, a)| a.as_ref().ok()?.member("blockNumber").and_then(zikaron_anchor::tx::hex_qty)).max() else { return false };
+    let mut any = false;
+    for (url, a) in answers.iter_mut().filter(|(u, a)| not_yet.contains(u) && matches!(a, Ok(w) if w.is_null())) {
+        let Some(e) = eps.iter().find(|e| e.url.for_transport() == url.as_str()) else { continue };
+        if open(url).is_some_and(|mut ep| zikaron_anchor::patience::well_past(&mut *ep, block, zikaron_anchor::settled::margin_of(e.chain))) {
+            *a = Err(Missing::Trouble(rpc::Trouble::Transport(rpc::Broke::ReceiptNotKept { node: zikaron_net::sayable(url), block })));
+            any = true;
+        }
+    }
+    any
+}
+
+fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: bool, open: &Open<'_>, facts: Option<&[&str]>) -> Result<Reading, (Trouble, bool)> {
     use zikaron_anchor::judge::{self, NoReading};
     if eps.is_empty() {
         return Err((Trouble::text(Code::NoEndpoint, method), false));
@@ -694,11 +688,22 @@ fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: boo
     let mut round = 0usize;
     let mut last = false;
     loop {
-        let (answers, unread) = ask_all_with(eps, method, params, open, None, false);
+        let (mut answers, unread) = ask_all_with(eps, method, params, open, None, false);
         let asked = answers.len() + unread.len();
-        let mut judged = judge::judge_read(method, params, answers.clone());
+        let judge_now = |answers: &[Came]| match facts {
+            Some(facts) => judge::judge_named(facts, answers.to_vec()),
+            None => judge::judge_read(method, params, answers.to_vec()),
+        };
+        let mut judged = judge_now(&answers);
         if let Err(NoReading::NotYet { not_yet, .. }) = &judged {
-            if !judge::NOT_YET_METHODS.contains(&method) {
+            let not_yet = not_yet.clone();
+            if judge::NOT_YET_METHODS.contains(&method) {
+                if receipts_not_kept(eps, method, &mut answers, &not_yet, open) {
+                    judged = judge_now(&answers);
+                }
+            } else if facts.is_some() {
+                round = pauses.len();
+            } else {
                 if last || round >= pauses.len() {
                     judged = judge::judge_settled(method, params, answers);
                 } else if not_yet.iter().all(|u| !behind_of(&answers, u) && open(u).is_some_and(|mut ep| zikaron_anchor::patience::past_it(&mut *ep, method, params))) {
@@ -1775,14 +1780,14 @@ mod tests {
         };
         let code = Value::Arr(Vec::new());
         let (eps, asked, open) = chans(&["up-a", "up-b", row], answer);
-        let r = ask_with_open(&eps, "eth_getCode", &code, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getCode", &code, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         let code_asked = who_asked(&asked, "eth_getCode");
         for n in ["up-a", "up-b"] {
             assert_eq!(code_asked.iter().filter(|x| *x == n).count(), 1, "{n}: asked once: {code_asked:?}");
         }
         assert!(code_asked.iter().filter(|x| *x == row).count() <= 1 && code_asked.len() <= 3, "{code_asked:?}");
         assert_eq!((r.sources, r.single_source, r.unanswered.len()), (2, false, 0), "two places alike, the row not waited for: {:?}", r.unanswered);
-        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         let ranges: Vec<String> = asked.lock().unwrap().iter().filter(|l| l.contains(" eth_getLogs ")).cloned().collect();
         for n in ["up-a", "up-b"] {
             assert_eq!(ranges.iter().filter(|l| **l == format!("{n} eth_getLogs 0..1000")).count(), 1, "{n}: the whole range, one question: {ranges:?}");
@@ -1791,7 +1796,7 @@ mod tests {
         assert_eq!(r.sources, 2);
         for (silent, form) in [("down-c", "a node silent"), ("odd-c", "a node out of shape")] {
             let (eps, _, open) = chans(&[silent, "up-d", row], answer);
-            let r = ask_with_open(&eps, "eth_blockNumber", &code, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+            let r = ask_with_open(&eps, "eth_blockNumber", &code, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
             assert_eq!((r.sources, r.single_source), (2, false), "{form}: the row and the other bear it: {:?}", r.unanswered);
             assert!(r.unanswered.is_empty(), "{form}: a reading two places made names nobody (A10): {:?}", r.unanswered);
         }
@@ -2121,11 +2126,11 @@ mod tests {
         let row = "https://lane.example.test/api#rest=1";
         let answer = |name: &str, _: &str, from: u64, to: u64| if name.contains("#rest=") || name.starts_with("short") { Ok(logs_at(from, to.min(998))) } else { Ok(logs_at(from, to)) };
         let (eps, _, open) = chans(&["full-a", "full-b", row], answer);
-        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!((r.sources, r.single_source), (2, false), "{:?}", r.unanswered);
         assert!(r.unanswered.is_empty(), "two places alike make the reading and name nobody, the row not yet there among them (A10): {:?}", r.unanswered);
         let (eps, _, open) = chans(&["full-c", "short-d"], answer);
-        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open).map_err(|(t, _)| format!("{t:?}"));
+        let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open, None).map_err(|(t, _)| format!("{t:?}"));
         assert!(r.is_err_and(|t| t.contains("Disagree")), "a JSON-RPC node short of the other still disagrees");
     }
 
@@ -2144,17 +2149,17 @@ mod tests {
         let q = Value::Arr(Vec::new());
         let (eps, _, open) = chans(&["up-a", "up-b", "hung-c"], answer);
         let t = std::time::Instant::now();
-        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert!(t.elapsed() < std::time::Duration::from_millis(1500), "waited for the hung one: {:?}", t.elapsed());
         assert_eq!((r.sources, r.single_source, r.unanswered.len(), r.differed.len()), (2, false, 0, 0));
         let (eps, _, open) = chans(&["up-d", "other-e", "late-f"], answer);
-        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!((r.value.clone(), r.sources, r.differed.len()), (Value::Str("0x5".into()), 2, 0));
         let (eps, _, open) = chans(&["up-g", "down-h", "down-i"], answer);
-        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!((r.sources, r.single_source, r.unanswered.len()), (1, true, 2));
         let (eps, _, open) = chans(&["up-j"], answer);
-        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getBalance", &q, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!((r.sources, r.single_source), (1, true));
     }
 
@@ -2177,7 +2182,7 @@ mod tests {
         let pinned = Value::Arr(vec![Value::Str("0x10".into()), Value::Bool(false)]);
         let read = |names: &[&str]| {
             let (eps, asked, open) = chans(names, answer);
-            let r = ask_with_open(&eps, "eth_getBlockByNumber", &pinned, false, &*open).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+            let r = ask_with_open(&eps, "eth_getBlockByNumber", &pinned, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
             let blocks = who_asked(&asked, "eth_getBlockByNumber").iter().filter(|n| *n == names[1]).count();
             (r.sources, r.single_source, blocks)
         };
@@ -2188,6 +2193,47 @@ mod tests {
     }
 
     #[test]
+    fn an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for() {
+        zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
+        const AT: u64 = 0x10;
+        const MARGIN: u64 = 64;
+        assert_eq!(zikaron_anchor::settled::margin_of(1), MARGIN);
+        let answer = |name: &str, method: &str, _: u64, _: u64| {
+            let receipt = |status: &str| format!("{{\"blockNumber\":\"0x10\",\"status\":\"{status}\"}}");
+            match method {
+                "eth_getTransactionReceipt" | "eth_getTransactionByHash" if name.starts_with("has") => Ok(receipt("0x1")),
+                "eth_getTransactionReceipt" if name.starts_with("other") => Ok(receipt("0x0")),
+                "eth_blockNumber" if name.starts_with("pruned") => Ok(format!("\"0x{:x}\"", AT + MARGIN + 1)),
+                "eth_blockNumber" if name.starts_with("fresh") => Ok(format!("\"0x{:x}\"", AT + MARGIN)),
+                "eth_blockNumber" => Err(rpc::Trouble::Node("busy".into())),
+                _ => Ok("null".to_string()),
+            }
+        };
+        let hash = Value::Arr(vec![Value::Str(format!("0x{}", "01".repeat(32)))]);
+        let rounds = 1 + zikaron_anchor::judge::NOT_YET_PAUSES.len();
+        let read = |method: &str, names: &[&str], facts: Option<&[&str]>| {
+            let (eps, asked, open) = chans(names, answer);
+            let r = ask_with_open(&eps, method, &hash, false, &*open, facts).map_err(|(t, _)| t.why);
+            (r, who_asked(&asked, method).iter().filter(|n| *n == names[1]).count())
+        };
+        for facts in [None, Some(&["blockNumber", "status"][..])] {
+            let (r, asked) = read("eth_getTransactionReceipt", &["has-a", "pruned-b"], facts);
+            let r = r.unwrap_or_else(|w| panic!("victim: a reader of an old receipt, one of whose nodes keeps none so old: {w:?}"));
+            assert_eq!((r.sources, r.single_source, asked), (1, true, 1), "read from the one that has it, at once");
+            assert!(matches!(&r.unanswered[..], [Why::Node { trouble: rpc::Trouble::Transport(rpc::Broke::ReceiptNotKept { block: AT, .. }), .. }]), "the node without it is named: {:?}", r.unanswered);
+            for beside in ["fresh-c", "silent-d"] {
+                let (r, asked) = read("eth_getTransactionReceipt", &["has-e", beside], facts);
+                assert!(matches!(r, Err(Why::NotYetAt { .. })), "{beside}: not deep on that node's own head, or its head not read: refused after the waits, {:?}", r.map(|r| r.sources));
+                assert_eq!(asked, rounds, "{beside}: waited for as before");
+            }
+            let (r, _) = read("eth_getTransactionReceipt", &["has-f", "other-g", "pruned-h"], facts);
+            assert!(matches!(r, Err(Why::Differ { count: 2, .. })), "two that differ are said to differ: {:?}", r.map(|r| r.sources));
+            let (r, asked) = read("eth_getTransactionByHash", &["has-i", "pruned-j"], facts);
+            assert!(matches!(r, Err(Why::NotYetAt { .. })) && asked == rounds, "a transaction is waited for as before: {asked}");
+        }
+    }
+
+    #[test]
     fn a_late_answer_is_kept_nowhere() {
         zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
         let answer = |name: &str, _: &str, _: u64, _: u64| if name.contains("late") { Ok("{\"baseFeePerGas\":\"0x9\"}".to_string()) } else { Ok("{\"baseFeePerGas\":\"0x7\"}".to_string()) };
@@ -2195,7 +2241,7 @@ mod tests {
         let remembered = move |u: &str| open(u).map(|ep| zikaron_anchor::endpoints::remembering(u, ep));
         let _action = zikaron_anchor::action::open(None);
         let pinned = Value::Arr(vec![Value::Str("0x10".into()), Value::Bool(false)]);
-        let r = ask_with_open(&eps, "eth_getBlockByNumber", &pinned, false, &remembered).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
+        let r = ask_with_open(&eps, "eth_getBlockByNumber", &pinned, false, &remembered, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!(r.value.member("baseFeePerGas"), Some(&Value::Str("0x7".into())));
         std::thread::sleep(std::time::Duration::from_millis(600));
         assert!(zikaron_anchor::action::answered("up-k", "eth_getBlockByNumber", &pinned).is_some(), "an answer that counted is the action's");

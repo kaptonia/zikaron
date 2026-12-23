@@ -7,6 +7,10 @@ const STATE_W: f32 = 160.0;
 const DROP_ROW_H: f32 = 84.0;
 
 impl Win {
+    pub(super) fn work_lines_kept(&self, ctx: &egui::Context) -> std::sync::Arc<Vec<WorkLine>> {
+        kept(ctx, self.shell.moved, "work-lines", self.shell.chain_now(), || self.work_lines()).0
+    }
+
     pub(super) fn work_lines(&self) -> Vec<WorkLine> {
         let chain_now = self.shell.chain_now();
         let Some((rows, _)) = self.shell.rows.as_ref() else { return Vec::new() };
@@ -170,7 +174,7 @@ impl Win {
 
     pub(super) fn work_detail(&mut self, ui: &mut egui::Ui, id: &str, now: f64) {
         self.ensure_rows(now);
-        let Some(w) = self.work_lines().into_iter().find(|w| w.id.eq_ignore_ascii_case(id)) else {
+        let Some(w) = self.work_lines_kept(ui.ctx()).iter().find(|w| w.id.eq_ignore_ascii_case(id)).cloned() else {
             states::empty(ui, Glyph::File, t(if self.shell.rows.is_some() { Key::DetailGone } else { Key::WbNotRead }));
             return;
         };

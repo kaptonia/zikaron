@@ -73,6 +73,10 @@ pub fn past_it(ep: &mut dyn Endpoint, method: &str, params: &Value) -> bool {
     block_asked(method, params).is_some() && head_of(ep).is_some_and(|h| !short_of(method, params, h))
 }
 
+pub fn well_past(ep: &mut dyn Endpoint, block: u64, margin: u64) -> bool {
+    head_of(ep).is_some_and(|h| h.checked_sub(block).is_some_and(|deep| deep > margin))
+}
+
 fn head_of(ep: &mut dyn Endpoint) -> Option<u64> {
     let w = ask(ep, "eth_blockNumber", &Value::Arr(Vec::new())).ok()?;
     crate::wire::to_core(&w)?.as_str()?.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok())
@@ -157,7 +161,7 @@ pub fn ask(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Tro
     }
     let mut taken: Vec<(Class, usize)> = Vec::new();
     loop {
-        if crate::endpoints::stopped() {
+        if crate::endpoints::stopped() || crate::action::unwanted() {
             return Err(Trouble::Transport(rpc::Broke::Short));
         }
         let t = match ep.call(method, params) {

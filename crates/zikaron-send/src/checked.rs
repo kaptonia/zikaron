@@ -180,23 +180,29 @@ impl Sealed {
 }
 
 pub fn facts<R: Room + ?Sized>(room: &R) -> Known {
-    zikaron_anchor::action::facts("agreed", || on_disk(room).agreed)
+    let [agreed] = zikaron_anchor::action::facts([AGREED], || kinds_of(&on_disk(room)));
+    agreed
 }
 
 pub fn facts_proved<R: Room + ?Sized>(room: &R) -> Known {
-    zikaron_anchor::action::facts("proved", || {
-        let h = on_disk(room);
-        Known(h.single.0.into_iter().filter(|(k, _)| h.proved.contains(k)).collect(), Default::default())
-    })
+    let [proved] = zikaron_anchor::action::facts([PROVED], || kinds_of(&on_disk(room)));
+    proved
 }
 
 pub fn facts_single<R: Room + ?Sized>(room: &R) -> Known {
-    zikaron_anchor::action::facts("single", || {
-        let h = on_disk(room);
-        let mut all = h.single;
-        all.0.extend(h.agreed.0);
-        all
-    })
+    let [single] = zikaron_anchor::action::facts([SINGLE], || kinds_of(&on_disk(room)));
+    single
+}
+
+const AGREED: &str = "agreed";
+const PROVED: &str = "proved";
+const SINGLE: &str = "single";
+
+fn kinds_of(h: &Held) -> zikaron_anchor::action::FactKinds {
+    let mut single = h.single.clone();
+    single.0.extend(h.agreed.0.iter().map(|(k, f)| (*k, *f)));
+    let proved = Known(h.single.0.iter().filter(|(k, _)| h.proved.contains(*k)).map(|(k, f)| (*k, *f)).collect(), Default::default());
+    [(AGREED, h.agreed.clone()), (PROVED, proved), (SINGLE, single)].into_iter().collect()
 }
 
 fn on_disk<R: Room + ?Sized>(room: &R) -> Held {
@@ -259,7 +265,7 @@ fn put_in<R: Room + ?Sized>(room: &R, new: &[(FactKey, Fact)], agreed: bool) -> 
     if held != was {
         room.put(FILE, &render(&held))?;
     }
-    zikaron_anchor::action::facts_now();
+    zikaron_anchor::action::facts_now(|| kinds_of(&held));
     Ok(added)
 }
 
@@ -396,7 +402,8 @@ pub struct Record<R: Room>(pub R);
 
 impl<R: Room> crate::Facts for Record<R> {
     fn known(&self) -> Known {
-        Known(facts(&self.0).0, facts_proved(&self.0).0)
+        let [agreed, proved] = zikaron_anchor::action::facts([AGREED, PROVED], || kinds_of(&on_disk(&self.0)));
+        Known(agreed.0, proved.0)
     }
 
     fn known_single(&self) -> Known {
@@ -511,6 +518,46 @@ mod tests {
         assert_eq!(agreed(&runs, &[]), vec![(k(1, 0), fact(10))]);
         assert!(agreed(&runs, &[1]).is_empty(), "a chain one place answered gives no fact");
         assert!(agreed(&runs[..1], &[]).is_empty(), "one run is one source");
+    }
+
+    #[derive(Default)]
+    struct Counted {
+        file: std::sync::Mutex<Option<Vec<u8>>>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Room for Counted {
+        type Fail = zikaron_seal::Trouble;
+        fn read(&self, _: &str) -> Option<Vec<u8>> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.file.lock().unwrap().clone()
+        }
+        fn put(&self, _: &str, plain: &[u8]) -> Result<(), zikaron_seal::Trouble> {
+            *self.file.lock().unwrap() = Some(plain.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn one_task_reads_the_record_once_and_sees_what_it_adds_and_what_another_wrote() {
+        let k = |i: u64| (1, [3; 32], [4; 32], i);
+        let mut h = Held::default();
+        h.agreed.0.insert(k(1), fact(1));
+        h.single.0.insert(k(2), fact(2));
+        h.proved.insert(k(2));
+        let room = Counted::default();
+        room.put(FILE, &render(&h)).unwrap();
+        let reads = || room.reads.load(std::sync::atomic::Ordering::SeqCst);
+        let _task = zikaron_anchor::action::open(None);
+        assert_eq!((facts(&room).0.len(), facts_proved(&room).0.len(), facts_single(&room).0.len()), (1, 1, 2));
+        assert_eq!(reads(), 1, "every kind from one read");
+        h.agreed.0.insert(k(9), fact(9));
+        room.put(FILE, &render(&h)).unwrap();
+        assert_eq!(add(&room, &[(k(3), fact(3))]).unwrap(), 1);
+        assert_eq!(reads(), 2, "adding reads the record under its lock, once");
+        assert_eq!(facts(&room).0.keys().copied().collect::<Vec<_>>(), vec![k(1), k(3), k(9)], "its own fact and another writer's");
+        assert_eq!(add(&room, &[(k(3), fact(3))]).unwrap(), 0);
+        assert_eq!((facts_single(&room).0.len(), reads()), (4, 3), "adding nothing new leaves nothing to read again");
     }
 
     #[test]

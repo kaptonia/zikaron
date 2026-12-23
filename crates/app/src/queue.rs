@@ -4,10 +4,13 @@ pub use zikaron_seal::queue::{member, state, Block, Place, Pushed, Queue, Queued
 
 pub fn place_in<'a>(rows: Option<&'a [crate::ledgerx::Row]>, seats: &'a std::collections::BTreeMap<String, u64>) -> impl Fn(&str) -> Option<Place> + 'a {
     move |id: &str| {
-        let r = rows?.iter().find(|r| r.id.eq_ignore_ascii_case(id))?;
-        let carried_on = (r.kind == zikaron_glue::book::Kind::Face).then(|| seats.get(&r.id.to_ascii_lowercase()).copied()).flatten();
-        Some(Place { law: r.law, seq: r.seq, alone: r.kind.goes_alone(), carried_on })
+        rows?.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| place_of(r, seats))
     }
+}
+
+pub fn place_of(r: &crate::ledgerx::Row, seats: &std::collections::BTreeMap<String, u64>) -> Place {
+    let carried_on = (r.kind == zikaron_glue::book::Kind::Face).then(|| seats.get(&r.id.to_ascii_lowercase()).copied()).flatten();
+    Place { law: r.law, seq: r.seq, alone: r.kind.goes_alone(), carried_on }
 }
 
 pub trait Kept: Sized {

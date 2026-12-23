@@ -128,3 +128,91 @@ fn an_audit_worked_out_again_here_without_the_chain_moves_neither_the_last_sync_
     let asked = landed(&mut tasks, Kind::Audit, Ok(audited(false)));
     assert!(app::landing::chain_answered(asked.result.as_ref().unwrap()) && app::landing::rereads_gas(&asked, &tasks), "an audit that asked the chain moves the last sync and reads the balance again");
 }
+
+#[derive(Clone, Default)]
+struct Slow(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl zikaron_anchor::rpc::Endpoint for Slow {
+    fn call(&mut self, _: &str, _: &zikaron::json::Value) -> Result<zikaron_anchor::wire::W, zikaron_anchor::rpc::Trouble> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Ok(zikaron_anchor::wire::parse(b"\"0x1\"").expect("json"))
+    }
+    fn asks_a_node(&self) -> bool {
+        true
+    }
+    fn name(&self) -> String {
+        "slow".into()
+    }
+    fn place(&self) -> String {
+        "slow".into()
+    }
+}
+
+fn asking(t: &mut Tasks, kind: Kind) -> (std::sync::Arc<std::sync::atomic::AtomicUsize>, std::sync::mpsc::Receiver<usize>) {
+    let ep = Slow::default();
+    let (asked, (done, ends)) = (ep.0.clone(), std::sync::mpsc::channel());
+    let _ = t.spawn(kind, move || {
+        let action = zikaron_anchor::action::current().expect("the task's own");
+        let mut ep = ep;
+        let n = std::thread::spawn(move || {
+            let _in = zikaron_anchor::action::enter(action);
+            (0..400).take_while(|_| zikaron_anchor::patience::ask(&mut ep, "eth_blockNumber", &zikaron::json::Value::Null).is_ok()).count()
+        });
+        let _ = done.send(n.join().expect("asked"));
+        Err(Fault::known(Known::Unreachable, String::new()))
+    });
+    while asked.load(std::sync::atomic::Ordering::SeqCst) < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    (asked, ends)
+}
+
+#[test]
+fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
+    let wait = std::time::Duration::from_secs(30);
+    let mut t = Tasks::new();
+    let (_, ends) = asking(&mut t, Kind::Audit);
+    t.nodes_moved();
+    assert!(ends.recv_timeout(wait).expect("it ended") < 400, "the nodes changed; victim: one who changed them three times, with three old readings still asking");
+    let (_, ends) = asking(&mut t, Kind::Review);
+    t.nodes_moved();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    t.new_epoch();
+    let n = ends.recv_timeout(wait).expect("it ended");
+    assert!(n > 5 && n < 400, "a reading the nodes' change does not drop goes on until the home is left: {n}");
+    let (_, ends) = asking(&mut t, Kind::Kit);
+    t.nodes_moved();
+    t.new_epoch();
+    assert_eq!(ends.recv_timeout(wait).expect("it ended"), 400, "a task whose answer still lands asks to its end");
+}
+
+#[test]
+fn a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does() {
+    let root = std::env::temp_dir().join(format!("zk-still-look-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("a folder");
+    let blank = app::shell::Base { r#gen: 0, entries: None, queue: None, pens: None, rooted: false };
+    let first = app::shell::look(&root, blank);
+    let base = app::shell::Base { entries: Some(first.now.entries), queue: Some(first.now.queue), pens: first.pens, ..blank };
+    let mut t = Tasks::new();
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rung = woken.clone();
+    t.wake_with(Some(std::sync::Arc::new(move || {
+        rung.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    })));
+    let rung = || woken.load(std::sync::atomic::Ordering::SeqCst);
+    let (at, seen) = (root.clone(), base);
+    let _ = t.spawn(Kind::Look, move || Ok(Done::Looked(Box::new(app::shell::look(&at, seen)))));
+    land(&mut t, Kind::Look);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert_eq!(rung(), 0, "nothing moved on disk: no frame for it");
+    let at = root.clone();
+    let _ = t.spawn(Kind::Look, move || Ok(Done::Looked(Box::new(app::shell::look(&at, app::shell::Base { entries: Some(9), ..base })))));
+    land(&mut t, Kind::Look);
+    let _ = t.spawn(Kind::Chain, || Err(Fault::known(Known::Unreachable, String::new())));
+    land(&mut t, Kind::Chain);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert_eq!(rung(), 2, "what moved, and a landing of any other kind, wake the window");
+    assert!(!t.polled(), "a window that is woken does not poll");
+    let _ = std::fs::remove_dir_all(&root);
+}

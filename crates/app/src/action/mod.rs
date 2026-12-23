@@ -1846,25 +1846,30 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             let mine = shell.anchor;
             let r#gen = shell.rows_gen;
             let fragment = shell.audit.as_ref().map(|a| a.fragment.clone());
+            let rows_of = (queue.clone(), mine);
             match shell.tasks.spawn(Kind::Ledger, move || {
                 let home = crate::home::Home::open(&root)?;
-                let mut t = crate::ledgerx::table_remembering(&home, report.as_ref(), &queue, remembered.as_ref(), wall)?;
-                let pile = home
-                    .ledger()?
-                    .pile()?;
-                let handed = crate::succeedx::handed_over(&pile.items, mine);
-                let office = crate::rotatex::office_of(&pile.items);
+                let ledger = home.ledger()?;
+                let survey = ledger.survey()?;
+                let mut t = crate::ledgerx::table_remembering(&survey, report.as_ref(), &queue, remembered.as_ref(), wall)?;
+                let pile = ledger.pile_of(survey)?;
+                let alone = zikaron_glue::book::read(&pile.items, &zikaron_glue::book::empty_fragment()).ok();
+                let handed = alone.as_ref().and_then(|read| crate::succeedx::handed_over_in(read, mine));
+                let office = alone.as_ref().and_then(crate::rotatex::office_of);
                 let upgrade = crate::upgradex::stage(&pile.items, fragment.as_ref(), mine.map(|a| a.hex()).as_deref(), &queue);
                 let upgrade_read = fragment.is_some();
                 if let Some(f) = &fragment {
-                    crate::ledgerx::stamp(&mut t.rows, &pile.items, f);
+                    crate::ledgerx::stamp(&mut t.rows, crate::auditx::read(&pile.items, f).ok().as_ref());
                 }
                 let seats = zikaron_glue::face::seat_chains(&pile.items);
                 let faces = rotate::faces_in(&pile.items);
                 let places = zikaron_seal::queue::places_of(&pile.items);
                 Ok(Done::Ledger { rows: t.rows, strays: t.strays, handed, office, upgrade, upgrade_read, seats, faces, places, r#gen })
             }) {
-                Spawned::Started => Applied::Started(Kind::Ledger),
+                Spawned::Started => {
+                    shell.rows_of = Some(rows_of);
+                    Applied::Started(Kind::Ledger)
+                }
                 Spawned::InFlight => Applied::Refused(Kind::Ledger),
             }
         }
@@ -2550,6 +2555,7 @@ pub use crate::identity::{seat_ledger, SeatLedger};
 use self::delivery::*;
 use self::diligence::*;
 use self::genesis::*;
+pub use self::genesis::count_turn;
 use self::grant::*;
 use self::issue::{grant_first, migrate_first, revoke_first};
 pub use self::issue::{issued, migratable, withdrew, Notice};

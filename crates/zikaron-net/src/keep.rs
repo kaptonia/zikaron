@@ -130,8 +130,11 @@ pub(crate) fn put(live: Live) {
         return;
     }
     let mut idle = idle();
+    idle.retain(|_, kept| {
+        kept.retain(|(since, _)| since.elapsed() < IDLE_KEEP);
+        !kept.is_empty()
+    });
     let kept = idle.entry(conn.place.clone()).or_default();
-    kept.retain(|(since, _)| since.elapsed() < IDLE_KEEP);
     kept.push((Instant::now(), conn));
     while kept.len() > PER_PLACE {
         kept.remove(0);

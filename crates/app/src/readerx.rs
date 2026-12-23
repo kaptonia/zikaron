@@ -608,7 +608,7 @@ pub fn read_scanned_with(
         }
     }
     timeline.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
-    crate::ledgerx::stamp(&mut timeline, bytes, &scanned.fragment);
+    crate::ledgerx::stamp(&mut timeline, crate::auditx::read(bytes, &scanned.fragment).ok().as_ref());
     grants.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
     Ok(Book {
         latest,

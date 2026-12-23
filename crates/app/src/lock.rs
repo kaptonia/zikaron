@@ -42,9 +42,17 @@ impl Mode {
 struct Held {
     file: Option<zikaron_os::LockFile>,
     writes: bool,
+    here: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-struct Kept(std::sync::Arc<std::sync::Mutex<Held>>);
+impl Held {
+    fn set(&mut self, file: Option<zikaron_os::LockFile>) {
+        self.here.store(file.is_some(), std::sync::atomic::Ordering::SeqCst);
+        self.file = file;
+    }
+}
+
+struct Kept(std::sync::Arc<std::sync::Mutex<Held>>, std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Kept {
     fn get(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -126,17 +134,17 @@ pub fn regain_behind(hand: &Hand, home: &std::path::Path, stop: &std::sync::atom
             let t = writer::take(home, &crate::home::machine_dir()?)?;
             match t.took {
                 Took::Writer => {
-                    slot.file = Some(t.held);
+                    slot.set(Some(t.held));
                     return Ok(Regained::Took);
                 }
                 Took::Busy { .. } => {}
                 Took::OtherMachine => {
-                    slot.file = Some(t.held);
+                    slot.set(Some(t.held));
                     slot.writes = false;
                     return Ok(Regained::OtherMachine);
                 }
                 Took::Unread(tr) => {
-                    slot.file = Some(t.held);
+                    slot.set(Some(t.held));
                     slot.writes = false;
                     return Ok(Regained::Unread(Fault::from(tr)));
                 }
@@ -161,12 +169,13 @@ impl Lock {
         if let Some(w) = &window {
             writer::stamp(w);
         }
-        let held = std::sync::Arc::new(std::sync::Mutex::new(Held { file, writes: mode.writable() }));
+        let here = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(file.is_some()));
+        let held = std::sync::Arc::new(std::sync::Mutex::new(Held { file, writes: mode.writable(), here: here.clone() }));
         let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         all.retain(|(_, w)| w.strong_count() > 0);
         all.push((path.clone(), std::sync::Arc::downgrade(&held)));
         drop(all);
-        Lock { file: Kept(held), _window: window, mode, path, holder, trouble }
+        Lock { file: Kept(held, here), _window: window, mode, path, holder, trouble }
     }
 
     pub fn mode(&self) -> Mode {
@@ -186,11 +195,11 @@ impl Lock {
     }
 
     pub fn held(&self) -> bool {
-        self.file.get().file.is_some()
+        self.file.1.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn release(&mut self) {
-        self.file.get().file = None;
+        self.file.get().set(None);
     }
 
     pub fn hand(&self) -> Hand {
@@ -206,12 +215,12 @@ impl Lock {
         let t = writer::take(home.root(), &crate::home::machine_dir()?)?;
         match t.took {
             Took::Writer => {
-                slot.file = Some(t.held);
+                slot.set(Some(t.held));
                 Ok(true)
             }
             Took::Busy { .. } => Ok(false),
             Took::OtherMachine => {
-                slot.file = Some(t.held);
+                slot.set(Some(t.held));
                 slot.writes = false;
                 self.mode = Mode::OtherMachine;
                 self.holder = crate::lang::filln(crate::lang::Key::TailOtherMachine, &[&mark_path(home).display().to_string()]);
@@ -219,7 +228,7 @@ impl Lock {
             }
             Took::Unread(tr) => {
                 let f = Fault::from(tr);
-                slot.file = Some(t.held);
+                slot.set(Some(t.held));
                 slot.writes = false;
                 self.mode = Mode::OtherMachine;
                 self.holder = f.evidence();

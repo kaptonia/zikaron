@@ -271,7 +271,7 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         super::chain::fill_test_set(shell);
         super::chain::fill_log_indexes(shell);
     }
-    let _ = remeasure(shell);
+    count_unbacked(shell);
     shell.held = None;
     shell.tasks.forget(Kind::Held);
     let _ = list_held(shell);

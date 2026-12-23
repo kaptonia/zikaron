@@ -37,32 +37,49 @@ pub struct View {
     findings: HashMap<String, BTreeSet<String>>,
     retired: HashSet<String>,
     pub continued: bool,
-    bounds: HashMap<String, u64>,
+    firsts: HashMap<String, usize>,
     unproven_reach: HashSet<String>,
     counted: Vec<AnchorRec>,
-    cont: HashSet<String>,
     anchors: Vec<AnchorRec>,
     spine: bool,
 }
 
-fn reach(from: usize, ledger: &[Row], by_id: &HashMap<String, usize>, cont: &HashSet<String>) -> HashSet<String> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut stack = vec![from];
-    while let Some(i) = stack.pop() {
-        let cur = &ledger[i];
-        if !seen.insert(cur.id.clone()) {
-            continue;
-        }
-        if let Some(n) = cur.prev.as_ref().and_then(|p| by_id.get(p)) {
-            stack.push(*n);
-        }
-        if cont.contains(&cur.id) {
-            if let Some(n) = cur.body.member("continues").and_then(|c| c.member("entry_id")).and_then(Value::as_str).and_then(|x| by_id.get(x)) {
-                stack.push(*n);
+struct Up<'a> {
+    ledger: &'a [Row],
+    by_id: &'a HashMap<String, usize>,
+    cont: &'a HashSet<String>,
+}
+
+impl Up<'_> {
+    fn sweep<T: Copy>(&self, starts: impl IntoIterator<Item = (usize, T)>) -> HashMap<String, T> {
+        let mut out: HashMap<String, T> = HashMap::new();
+        for (from, mark) in starts {
+            let mut stack = vec![from];
+            while let Some(i) = stack.pop() {
+                let cur = &self.ledger[i];
+                if out.contains_key(&cur.id) {
+                    continue;
+                }
+                out.insert(cur.id.clone(), mark);
+                if let Some(n) = cur.prev.as_ref().and_then(|p| self.by_id.get(p)) {
+                    stack.push(*n);
+                }
+                if self.cont.contains(&cur.id) {
+                    if let Some(n) = cur.body.member("continues").and_then(|c| c.member("entry_id")).and_then(Value::as_str).and_then(|x| self.by_id.get(x)) {
+                        stack.push(*n);
+                    }
+                }
             }
         }
+        out
     }
-    seen
+}
+
+fn firsts_of(counted: &[AnchorRec], up: &Up<'_>) -> HashMap<String, usize> {
+    let mut order: Vec<(usize, usize)> = counted.iter().enumerate().filter_map(|(n, a)| Some((*up.by_id.get(&a.hash)?, n))).collect();
+    let when = |n: usize| (counted[n].block_timestamp, counted[n].chain_id, counted[n].block_number, counted[n].tx.as_bytes());
+    order.sort_by(|x, y| when(x.1).cmp(&when(y.1)));
+    up.sweep(order)
 }
 
 fn finding_ids(report: &Value, out: &mut HashMap<String, BTreeSet<String>>) {
@@ -165,23 +182,10 @@ pub fn view_of(res: &a2::Outcome) -> View {
         .filter_map(|r| r.member("entry_id").and_then(Value::as_str).map(str::to_string))
         .collect();
 
-    let mut bounds: HashMap<String, u64> = HashMap::new();
-    let mut cache: HashMap<&str, HashSet<String>> = HashMap::new();
-    for a in &counted {
-        let Some(&f) = by_id.get(&a.hash) else { continue };
-        let r = cache.entry(a.hash.as_str()).or_insert_with(|| reach(f, &ledger, &by_id, &cont));
-        for id in r.iter() {
-            let b = bounds.entry(id.clone()).or_insert(a.block_timestamp);
-            *b = (*b).min(a.block_timestamp);
-        }
-    }
-    let mut unproven_reach: HashSet<String> = HashSet::new();
-    for a in &unproven {
-        if let Some(&f) = by_id.get(&a.hash) {
-            unproven_reach.extend(reach(f, &ledger, &by_id, &cont));
-        }
-    }
-    let counted = counted.into_iter().cloned().collect();
+    let counted: Vec<AnchorRec> = counted.into_iter().cloned().collect();
+    let up = Up { ledger: &ledger, by_id: &by_id, cont: &cont };
+    let firsts = firsts_of(&counted, &up);
+    let unproven_reach: HashSet<String> = up.sweep(unproven.iter().filter_map(|a| Some((*by_id.get(&a.hash)?, ())))).into_keys().collect();
     View {
         root: res.root.clone(),
         basis: res.basis.clone(),
@@ -192,10 +196,9 @@ pub fn view_of(res: &a2::Outcome) -> View {
         findings,
         retired,
         continued: res.continuation.is_some(),
-        bounds,
+        firsts,
         unproven_reach,
         counted,
-        cont,
         anchors: Vec::new(),
         spine: false,
     }
@@ -203,22 +206,12 @@ pub fn view_of(res: &a2::Outcome) -> View {
 
 impl View {
     pub fn bound(&self, id: &str) -> Option<u64> {
-        self.bounds.get(id).copied()
+        self.first_anchor(id).map(|a| a.block_timestamp)
     }
 
     pub fn first_anchor(&self, id: &str) -> Option<&AnchorRec> {
-        let t = self.bound(id)?;
-        self.counted
-            .iter()
-            .filter(|a| a.block_timestamp == t)
-            .filter(|a| {
-                self.by_id
-                    .get(&a.hash)
-                    .is_some_and(|&f| reach(f, &self.ledger, &self.by_id, &self.cont).contains(id))
-            })
-            .min_by(|x, y| (x.chain_id, x.block_number, x.tx.as_bytes()).cmp(&(y.chain_id, y.block_number, y.tx.as_bytes())))
+        self.firsts.get(id).map(|n| &self.counted[*n])
     }
-
 
     fn has(&self, id: &str) -> bool {
         self.by_id.contains_key(id)
@@ -522,7 +515,7 @@ pub fn grant_check(g: &[u8], view: Option<&View>, notices: Option<&Notices>, now
         states[3] = match view {
             None => State::Unknown,
             Some(_) if c2_fail || gate46 => State::Unknown,
-            Some(v) if v.bounds.contains_key(&id) => State::Pass,
+            Some(v) if v.bound(&id).is_some() => State::Pass,
             Some(v) if !v.covering() => State::Unknown,
             Some(v) if v.unproven_reach.contains(&id) => State::Unknown,
             Some(v) if v.label == Label::Complete => State::Fail,
@@ -644,4 +637,57 @@ pub fn chain_check(hops: &[Hop], now: Option<u64>) -> Value {
         (Key::Token, failing.and_then(|f| f.2).map(|t| s(t.as_str())).unwrap_or(Value::Null)),
         (Key::Failing, failing.map(|f| failing_value(f.0, f.1)).unwrap_or(Value::Null)),
     ])
+}
+
+#[cfg(test)]
+mod first_tests {
+    use super::*;
+
+    fn reached(from: usize, up: &Up<'_>) -> HashSet<String> {
+        up.sweep([(from, ())]).into_keys().collect()
+    }
+
+    fn one_by_one<'a>(id: &str, counted: &'a [AnchorRec], up: &Up<'_>) -> Option<&'a AnchorRec> {
+        let over: Vec<&AnchorRec> = counted.iter().filter(|a| up.by_id.get(&a.hash).is_some_and(|f| reached(*f, up).contains(id))).collect();
+        let t = over.iter().map(|a| a.block_timestamp).min()?;
+        over.into_iter().filter(|a| a.block_timestamp == t).min_by(|x, y| (x.chain_id, x.block_number, x.tx.as_bytes()).cmp(&(y.chain_id, y.block_number, y.tx.as_bytes())))
+    }
+
+    #[test]
+    fn every_entrys_first_anchor_is_the_one_found_by_asking_each_anchor_in_turn() {
+        let mut seed = 7u64;
+        let mut roll = move |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut found = 0;
+        for _ in 0..60 {
+            let n = 2 + roll(24) as usize;
+            let name = |i: usize| format!("e{i}");
+            let mut cont = HashSet::new();
+            let ledger: Vec<Row> = (0..n)
+                .map(|i| {
+                    let prev = (i > 0 && roll(8) > 0).then(|| name(if roll(5) == 0 { roll(i as u64) as usize } else { i - 1 }));
+                    let mut body = Value::Null;
+                    if i > 0 && roll(6) == 0 {
+                        cont.insert(name(i));
+                        body = Value::Obj(vec![("continues".into(), Value::Obj(vec![("entry_id".into(), Value::Str(name(roll(i as u64) as usize)))]))]);
+                    }
+                    Row { id: name(i), seq: i as u64, prev, entry_type: "history".into(), body }
+                })
+                .collect();
+            let by_id: HashMap<String, usize> = ledger.iter().enumerate().map(|(i, r)| (r.id.clone(), i)).collect();
+            let counted: Vec<AnchorRec> = (0..roll(20))
+                .map(|_| AnchorRec { chain_id: 1 + roll(2), block_number: roll(3), block_timestamp: roll(3), tx: format!("t{}", roll(3)), hash: name(roll(n as u64 + 2) as usize), sender: String::new(), verdict: Verdict::Counted })
+                .collect();
+            let up = Up { ledger: &ledger, by_id: &by_id, cont: &cont };
+            let firsts = firsts_of(&counted, &up);
+            for r in &ledger {
+                let (a, b) = (firsts.get(&r.id).map(|n| &counted[*n]), one_by_one(&r.id, &counted, &up));
+                assert_eq!(a.map(std::ptr::from_ref), b.map(std::ptr::from_ref), "{}: {a:?} {b:?}", r.id);
+                found += usize::from(a.is_some());
+            }
+        }
+        assert!(found > 200, "the forms held anchors: {found}");
+    }
 }

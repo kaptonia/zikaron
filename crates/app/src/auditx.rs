@@ -87,9 +87,21 @@ pub fn items(report: &Value) -> Vec<Item> {
 }
 
 pub fn rows_of(report: &Value, k: Key) -> Vec<Value> {
+    rows_in(report, k).to_vec()
+}
+
+pub fn rows_in(report: &Value, k: Key) -> &[Value] {
     match member(report, k.as_str()) {
-        Some(Value::Arr(a)) => a.clone(),
-        _ => Vec::new(),
+        Some(Value::Arr(a)) => a,
+        _ => &[],
+    }
+}
+
+pub fn same_but_height(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Obj(x), Value::Obj(y)) => x.len() == y.len() && x.iter().zip(y).all(|((k, v), (l, w))| k == l && (k == "toBlock" || same_but_height(v, w))),
+        (Value::Arr(x), Value::Arr(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_but_height(v, w)),
+        _ => a == b,
     }
 }
 
@@ -108,7 +120,7 @@ pub fn unknown_of(report: &Value, rows: &[crate::ledgerx::Row]) -> Unknown {
 }
 
 pub fn entry_ids(report: &Value, k: Key) -> std::collections::BTreeSet<String> {
-    rows_of(report, k)
+    rows_in(report, k)
         .iter()
         .filter_map(|r| match r {
             Value::Str(id) => Some(id.to_ascii_lowercase()),

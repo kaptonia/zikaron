@@ -308,13 +308,18 @@ fn with_evidence(said: &str, evidence: &str, zh: bool) -> String {
     }
 }
 
+const ACCEPT_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
+
 fn wait_at(door: zikaron_os::door::Listener, asked: Sender<Asked>, wake: Option<Waker>, came: std::sync::Arc<std::sync::atomic::AtomicUsize>, in_hand: InHand) {
     use zikaron_glue::door::{put, take, Unread};
     loop {
         let mut s = match door.accept() {
             Ok(Some(s)) => s,
             Ok(None) => return,
-            Err(_) => continue,
+            Err(_) => {
+                std::thread::sleep(ACCEPT_AGAIN);
+                continue;
+            }
         };
         let _ = s.set_read_deadline(Some(REQUEST_WAIT));
         let reply = match take(&mut s) {

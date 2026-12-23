@@ -49,7 +49,7 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(seen, vec![(1, false), (2, true)], "the new table's reading lands first, the old one after and dropped");
+    assert_eq!(seen, vec![(1, false), (0, true)], "the new table's reading lands first; the old one stops asking, lands after and is dropped");
     assert!(matches!(shell.chain, Some(Done::Chain { sources: 1, .. })), "the reading held is the table's as it is: {:?}", shell.chain);
     assert!(!shell.tasks.in_flight(Kind::Chain), "nothing left in flight");
     tidy();

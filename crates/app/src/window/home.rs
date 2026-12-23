@@ -109,7 +109,7 @@ impl Win {
             Some(crate::shell::Verdict::Abnormal) => (t(Key::V2Abnormal).to_string(), Some(Mark::Bad), total.map(|n| fill1(Key::U3EntriesTotal, &n.to_string())).unwrap_or_default()),
             None => (dash.clone(), Some(Mark::Todo), t(Key::WbNotRead).to_string()),
         };
-        let works = self.work_lines();
+        let works = self.work_lines_kept(ui.ctx());
         let live: Vec<&WorkLine> = works.iter().filter(|w| w.deleted.is_none()).collect();
         let (works_fig, works_sub) = if self.shell.rows.is_some() {
             (live.len().to_string(), live.first().map(|w| w.name.clone()).unwrap_or_default())

@@ -312,6 +312,13 @@ impl Ledger {
         Ok(self.inner.survey(&zikaron_seal::ledger::Keys { local: &local, names: &names, owner })?)
     }
 
+    pub fn pile_of(&self, survey: Survey) -> Result<Pile, Fault> {
+        if survey.skipped.iter().all(|s| s.why == zikaron_store::Why::SystemSide) {
+            return Ok(Pile { items: survey.items });
+        }
+        self.pile()
+    }
+
     pub fn read_named(&self, file: &str) -> Result<Vec<u8>, Fault> {
         let (local, names) = (crate::keybox::local_key()?, crate::names::key()?);
         let owner = home_owner(&self.inner.home_root())?;

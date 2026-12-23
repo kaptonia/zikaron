@@ -162,9 +162,10 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         let mut items = Vec::with_capacity(picked.len());
         let mut from = Vec::with_capacity(picked.len());
         let mut kept = Vec::with_capacity(picked.len());
+        let mut packs = crate::supplyx::Packs::default();
         for (i, h) in picked.iter().enumerate() {
             crate::task::count(Kind::Review, i as u64, picked.len() as u64);
-            let found = crate::supplyx::find(&shelf, crate::supplyx::Want::Hop(&h.bytes), 0);
+            let found = crate::supplyx::find_among(&mut packs, &shelf, crate::supplyx::Want::Hop(&h.bytes), 0);
             let up: Vec<Vec<u8>> = found.supply.as_ref().map(|s| s.items.clone()).unwrap_or_default();
             from.push((found.supply.as_ref().map(|s| (s.level, s.place.clone())), found.misses.first().map(|(_, f)| f.evidence())));
             kept.push(found.supply.as_ref().is_none_or(|s| s.kept));
@@ -187,6 +188,7 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
             c.chain_unread = no_chain;
         }
         let home = crate::home::Home::open(&root).ok();
+        packs.forget();
         for (card, ((level, miss), ((h, up), kept))) in cards.iter_mut().zip(from.into_iter().zip(items.iter().zip(kept.into_iter()))) {
             card.from = level;
             if card.said.is_empty() && up.is_empty() {
@@ -195,7 +197,7 @@ fn review_start(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
                 }
             }
             if let (Some(home), false) = (home.as_ref(), kept) {
-                if let Err(f) = crate::vaultx::keep_newer(home, h, up) {
+                if let Err(f) = crate::vaultx::keep_newer_among(&mut packs, home, h, up) {
                     if card.said.is_empty() {
                         card.said = f.evidence();
                     }

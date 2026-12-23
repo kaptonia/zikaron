@@ -128,8 +128,11 @@ pub fn judge_named(facts: &[&str], answers: Vec<(String, Result<W, Missing>)>) -
     if runs.is_empty() {
         return Err(NoReading::NoneAnswered(missing));
     }
+    let (later, has): (Vec<Named>, Vec<Named>) = runs.into_iter().partition(|(_, v)| matches!(v, Value::Null) || matches!(v.member("blockNumber"), Some(Value::Null)));
+    let (runs, later) = if has.is_empty() { (later, Vec::new()) } else { (has, later) };
     let names: Vec<String> = runs.iter().map(|(n, _)| n.clone()).collect();
     match endpoints::agree(runs) {
+        Ok(r) if !later.is_empty() && distinct_places(r.sources.iter().map(String::as_str)) < 2 => Err(NoReading::NotYet { has: r.sources, not_yet: later.into_iter().map(|(n, _)| n).collect() }),
         Ok(r) => {
             let differed = endpoints::left_out(&names, &r);
             Ok(stood(Judged { value: r.fragment, single_source: r.single_source, sources: r.sources, missing, differed }))

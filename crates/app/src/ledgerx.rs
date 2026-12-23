@@ -1,7 +1,8 @@
 use crate::fault::{Fault, Known};
 use crate::home::Home;
+use std::collections::BTreeMap;
 use zikaron::json::Value;
-use zikaron_glue::book::Kind as EntryType;
+use zikaron_glue::book::{self, Kind as EntryType};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lamp {
@@ -327,11 +328,20 @@ pub fn seqs_of(home: &Home, ids: &[String]) -> Vec<Option<u64>> {
     ids.iter().map(|id| entries.iter().find(|e| e.id_hex().eq_ignore_ascii_case(id)).map(|e| e.seq)).collect()
 }
 
-pub fn stamp(rows: &mut [Row], items: &[Vec<u8>], fragment: &Value) {
-    let Some(at) = crate::auditx::first_anchored(items, fragment) else { return };
+pub fn stamp(rows: &mut [Row], first: Option<&book::Ledger>) {
+    let Some(read) = first else { return };
+    let at: BTreeMap<String, u64> = read.first.iter().map(|(id, f)| (id.to_ascii_lowercase(), f.block_timestamp)).collect();
     for r in rows.iter_mut() {
-        r.anchored_at = at.iter().find(|(h, _)| h.eq_ignore_ascii_case(&r.id)).map(|(_, t)| *t);
+        r.anchored_at = at.get(&r.id.to_ascii_lowercase()).copied();
     }
+}
+
+fn first_of<K: Ord, V>(pairs: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+    let mut out = BTreeMap::new();
+    for (k, v) in pairs {
+        out.entry(k).or_insert(v);
+    }
+    out
 }
 
 pub struct Table {
@@ -348,27 +358,26 @@ pub fn table(home: &Home, report: Option<&Value>, queued: &[String]) -> Result<T
 }
 
 pub fn table_with(home: &Home, report: Option<&Value>, queue: &crate::queue::Queue) -> Result<Table, Fault> {
-    table_remembering(home, report, queue, None, 0)
+    table_remembering(&home.ledger()?.survey()?, report, queue, None, 0)
 }
 
 pub fn table_remembering(
-    home: &Home,
+    survey: &zikaron_store::Survey,
     report: Option<&Value>,
     queue: &crate::queue::Queue,
     remembered: Option<&crate::lastread::Anchored>,
     now: u64,
 ) -> Result<Table, Fault> {
     let stale = remembered.map(|r| crate::lastread::stale(r.at, now)).unwrap_or(false);
-    let ledger = home.ledger()?;
-    let survey = ledger
-        .survey()?;
     let anchored = report.map(anchored_of).unwrap_or_default();
+    let landed: BTreeMap<&str, &(u64, String)> = first_of(anchored.iter().map(|(h, t)| (h.as_str(), t)));
+    let known: BTreeMap<String, &(u64, String)> = first_of(remembered.iter().flat_map(|r| r.rows.iter().map(|(h, t)| (h.to_ascii_lowercase(), t))));
     let mut rows: Vec<Row> = Vec::new();
     for b in &survey.items {
         let Ok(e) = zikaron_glue::book::check(b) else { continue };
         let id = zikaron::hexfmt::encode(&e.id);
-        let tx = anchored.iter().find(|(h, _)| *h == id).map(|(_, t)| t.clone());
-        let recalled = if tx.is_none() { remembered.and_then(|r| r.rows.iter().find(|(h, _)| h.eq_ignore_ascii_case(&id)).map(|(_, t)| t.clone())) } else { None };
+        let tx = landed.get(id.as_str()).map(|t| (*t).clone());
+        let recalled = if tx.is_none() { known.get(&id.to_ascii_lowercase()).map(|t| (*t).clone()) } else { None };
         let lamp = match (tx.is_some(), recalled.is_some()) {
             (false, true) if stale => Lamp::RememberedStale,
             (false, true) => Lamp::Remembered,
@@ -397,8 +406,9 @@ pub fn table_remembering(
         });
     }
     if let Ok(index) = crate::home::machine_dir().and_then(|m| crate::recordsx::read(&m)) {
+        let named: BTreeMap<String, &String> = first_of(index.iter().map(|x| (x.id.to_ascii_lowercase(), &x.name)));
         for r in rows.iter_mut().filter(|r| r.kind == EntryType::History) {
-            r.facts.file = index.iter().find(|x| x.id.eq_ignore_ascii_case(&r.id)).map(|x| x.name.clone()).filter(|n| !n.is_empty());
+            r.facts.file = named.get(&r.id.to_ascii_lowercase()).map(|n| n.to_string()).filter(|n| !n.is_empty());
         }
     }
     let report_ids: Vec<String> = anchored

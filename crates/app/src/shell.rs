@@ -332,6 +332,9 @@ pub struct Shell {
     pub seat_chains: std::collections::BTreeMap<String, u64>,
     pub places_read: crate::reads::Cell<(u64, u64, Option<std::path::PathBuf>), std::collections::BTreeMap<String, zikaron_seal::queue::Place>>,
     pub rows_wanted: std::sync::atomic::AtomicBool,
+    pub rows_of: Option<(crate::queue::Queue, Option<Address>)>,
+    pub counting: bool,
+    pub measure_next: bool,
     pub grants_gen: u64,
     pub grants_at: u64,
     pub ledger_ok: Option<bool>,
@@ -557,6 +560,9 @@ impl Shell {
             seat_chains: std::collections::BTreeMap::new(),
             places_read: crate::reads::Cell::new(),
             rows_wanted: std::sync::atomic::AtomicBool::new(false),
+            rows_of: None,
+            counting: false,
+            measure_next: false,
             grants_gen: 0,
             grants_at: 0,
             ledger_ok: None,
@@ -941,6 +947,7 @@ impl Shell {
     }
 
     pub fn after_lock(&mut self) {
+        crate::machine::forget_face();
         self.reread_vault();
         self.backup_peek = None;
         self.anchor = None;
@@ -1092,9 +1099,22 @@ impl Shell {
         self.next_lane(usize::MAX).is_none() && !self.queue.items.is_empty() && !self.placed_now() && !self.failed.contains_key(&crate::task::Kind::Ledger)
     }
 
+    fn queue_places(&self) -> impl Fn(&str) -> Option<crate::queue::Place> + use<> {
+        let mut held = std::collections::BTreeMap::new();
+        if !self.queue.items.is_empty() {
+            let asked: std::collections::BTreeSet<String> = self.queue.items.iter().map(|q| q.id.to_ascii_lowercase()).collect();
+            for r in self.rows.iter().flat_map(|(rows, _)| rows) {
+                let id = r.id.to_ascii_lowercase();
+                if asked.contains(&id) && !held.contains_key(&id) {
+                    held.insert(id, crate::queue::place_of(r, &self.seat_chains));
+                }
+            }
+        }
+        move |id: &str| held.get(&id.to_ascii_lowercase()).copied()
+    }
+
     fn placed_now(&self) -> bool {
-        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
-        let placed = crate::queue::place_in(rows, &self.seat_chains);
+        let placed = self.queue_places();
         self.queue.items.iter().all(|q| placed(&q.id).is_some()) || self.places_read.get(&(self.book_mark, self.rows_gen, self.home.as_ref().map(|h| h.root().to_path_buf()))).is_some()
     }
 
@@ -1123,8 +1143,7 @@ impl Shell {
     }
 
     pub fn next_lane(&self, n: usize) -> Option<(u64, Vec<String>)> {
-        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
-        let placed = crate::queue::place_in(rows, &self.seat_chains);
+        let placed = self.queue_places();
         let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id().unwrap_or(0) } else { c }, ids);
         if self.queue.items.iter().all(|q| placed(&q.id).is_some()) {
             return self.queue.next_batch(n, placed).map(anchoring);
@@ -1138,8 +1157,7 @@ impl Shell {
     }
 
     pub fn batches_through(&self, own: &str) -> Option<usize> {
-        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
-        let placed = crate::queue::place_in(rows, &self.seat_chains);
+        let placed = self.queue_places();
         let key = (self.book_mark, self.rows_gen, self.home.as_ref().map(|h| h.root().to_path_buf()));
         let places = self.places_read.get(&key);
         let by_rows = self.queue.items.iter().all(|q| placed(&q.id).is_some());
@@ -1302,6 +1320,36 @@ impl Shell {
             return Banner::Unfetched(s.clone());
         }
         Banner::None
+    }
+
+    fn count_unbacked(&mut self, n: &Result<u64, Fault>) {
+        match n {
+            Ok(n) => self.items_now = Some(*n),
+            Err(f) => {
+                self.items_now = None;
+                if !self.faults.iter().any(|x| x.said() == f.said()) {
+                    self.faults.push(f.clone());
+                }
+            }
+        }
+    }
+
+    pub fn bound_faults(&mut self, told: usize) -> usize {
+        let over = self.faults.len().saturating_sub(FAULTS_HELD);
+        self.faults.drain(..over);
+        if told == usize::MAX { told } else { told.saturating_sub(over) }
+    }
+
+    fn rows_stand_on(&self, before: &AuditRead) -> bool {
+        let Some(now) = self.audit.as_ref() else { return false };
+        self.rows_current()
+            && self.rows_of.as_ref().is_some_and(|(q, mine)| *q == self.queue && *mine == self.anchor)
+            && (before.rows_gen, before.mark) == (self.rows_gen, now.mark)
+            && (&before.label, before.complete, before.broken, before.entries, before.single_source) == (&now.label, now.complete, now.broken, now.entries, now.single_source)
+            && before.nodes == now.nodes
+            && before.unanswered == now.unanswered
+            && crate::auditx::same_but_height(&before.report, &now.report)
+            && crate::auditx::same_but_height(&before.fragment, &now.fragment)
     }
 
     pub fn book_changed(&mut self) {
@@ -2110,6 +2158,9 @@ impl Shell {
             seat_chains: _,
             places_read: _,
             rows_wanted: _,
+            rows_of,
+            counting: _,
+            measure_next,
             grants_gen,
             grants_at: _,
             ledger_ok,
@@ -2217,6 +2268,8 @@ impl Shell {
         *audit_asked = None;
         *audit_lag_since = None;
         *tail_asked = None;
+        *rows_of = None;
+        *measure_next = false;
         *tail_wanted = false;
         *tail_again = false;
         *sent = None;
@@ -2547,16 +2600,9 @@ impl Shell {
                         backed: *backed,
                         mark: *mark,
                     });
-                    match machine_items {
-                        Ok(n) => self.items_now = Some(*n),
-                        Err(f) => {
-                            self.items_now = None;
-                            if !self.faults.iter().any(|x| x.said() == f.said()) {
-                                self.faults.push(f.clone());
-                            }
-                        }
-                    }
+                    self.count_unbacked(machine_items);
                 }
+                Ok(Done::Unbacked(n)) => self.count_unbacked(n),
                 Ok(Done::ChainTime(t)) => self.note_chain_time(*t),
                 Ok(d @ Done::Chain { .. }) => {
                     if let Done::Chain { head_time: Some(t), .. } = d {
@@ -2581,6 +2627,7 @@ impl Shell {
                         (Some(before), true) => before.at,
                         _ => now,
                     };
+                    let before = self.audit.take();
                     self.audit = Some(AuditRead {
                         label: label.clone(),
                         complete: *complete,
@@ -2608,7 +2655,8 @@ impl Shell {
                     self.reconciled = Some((label.clone(), *complete, *entries));
                     self.pen = if *complete { Pen::Granted } else { Pen::Held };
                     let lacks = label == zikaron::v2::tokens::Label::Unproven.as_str() || !crate::auditx::rows_of(report, zikaron::v2::tokens::Key::Missing).is_empty();
-                    if lacks {
+                    let asked_of = |a: &AuditRead| a.mark == self.book_mark && a.label == *label && a.report == *report && a.nodes == self.endpoints;
+                    if lacks && !(!self.tail_wanted && self.tail_asked == Some(self.book_mark) && before.as_ref().is_some_and(asked_of)) {
                         self.tail_wanted = true;
                         self.tail_asked = None;
                     }
@@ -2616,10 +2664,17 @@ impl Shell {
                         self.tail_asked = None;
                         self.tail_again = true;
                     }
-                    self.reread(Reread::Landed);
+                    let stands = before.as_ref().is_some_and(|b| self.rows_stand_on(b));
+                    if !stands {
+                        self.reread(Reread::Landed);
+                    }
                     let r#gen = self.rows_gen;
                     if let Some(a) = self.audit.as_mut() {
                         a.rows_gen = r#gen;
+                    }
+                    if stands {
+                        self.seal_rows();
+                        self.queue_follows_ledger();
                     }
                     self.judge_ledger();
                 }
@@ -2731,12 +2786,13 @@ impl Shell {
                     }
                 }
                 Ok(d @ Done::Anchored { .. }) => {
+                    let mut was = matches!(d, Done::Anchored { confirmed: false, voided: false, whole: Some((Ok(_), _)), .. }).then(|| self.queue.clone());
                     if let Done::Anchored { queue, whole, .. } = d {
                         let root = self.home.as_ref().map(|h| h.root().to_path_buf());
                         match whole {
                             Some((Ok(q), at)) => {
-                                if let Some(root) = root {
-                                    self.take_queue(&root, &Ok(q.clone()), *at);
+                                if !root.is_some_and(|root| self.take_queue(&root, &Ok(q.clone()), *at)) {
+                                    was = None;
                                 }
                             }
                             Some((Err(f), _)) => {
@@ -2760,8 +2816,10 @@ impl Shell {
                         self.faults.push(crate::fault::Fault::known(crate::fault::Known::BatchVoided, tx.clone()));
                     }
                     self.sent = Some(d.clone());
-                    self.reread(Reread::Landed);
-                    self.book_changed();
+                    if was.as_ref() != Some(&self.queue) {
+                        self.reread(Reread::Landed);
+                        self.book_changed();
+                    }
                     if matches!(d, Done::Anchored { confirmed: true, .. }) {
                         crate::action::audit_after_send(self, d);
                     }
@@ -2896,7 +2954,7 @@ impl Shell {
                 }
             }
         }
-        if !got.is_empty() {
+        if got.iter().any(|o| !matches!(&o.result, Ok(Done::Looked(l)) if l.still())) {
             self.sweep();
         }
         if self.lock_pending && !self.tasks.flying().into_iter().any(|k| k.writes_local()) {
@@ -2909,6 +2967,7 @@ impl Shell {
             self.tasks.forget(crate::task::Kind::Held);
             let _ = crate::action::apply(self, crate::action::Action::ListHeld);
         }
+        crate::action::count_turn(self);
         self.turn_sync();
         self.follow_disk(now);
         if audited {
@@ -2956,27 +3015,12 @@ impl Shell {
 
     pub fn chain_now(&self) -> Option<u64> {
         let vault = self.cards.as_ref().and_then(|(_, n)| *n);
+        use zikaron::v2::tokens::Key as T;
         let ledger = self.audit.as_ref().and_then(|a| {
-            crate::auditx::rows_of(&a.report, zikaron::v2::tokens::Key::Anchored)
+            crate::auditx::rows_in(&a.report, T::Anchored)
                 .iter()
-                .filter_map(|r| match r {
-                    zikaron::json::Value::Obj(m) => m
-                        .iter()
-                        .find(|(k, _)| k == zikaron::v2::tokens::Key::Anchors.as_str())
-                        .and_then(|(_, x)| match x {
-                            zikaron::json::Value::Arr(a) => a.first().cloned(),
-                            _ => None,
-                        }),
-                    _ => None,
-                })
-                .filter_map(|one| match &one {
-                    zikaron::json::Value::Obj(m) => m
-                        .iter()
-                        .find(|(k, _)| k == zikaron::v2::tokens::Key::BlockTimestamp.as_str())
-                        .and_then(|(_, x)| match x {
-                            zikaron::json::Value::Int(n) => Some(*n),
-                            _ => None,
-                        }),
+                .filter_map(|r| match r.member(T::Anchors.as_str()) {
+                    Some(zikaron::json::Value::Arr(all)) => all.first()?.member(T::BlockTimestamp.as_str())?.as_int(),
                     _ => None,
                 })
                 .max()
@@ -3090,6 +3134,8 @@ fn gas_source(s: &Settings) -> (Option<u64>, Option<crate::key::Address>, std::c
 }
 
 pub const FOLLOW_EVERY: f64 = 1.0;
+
+pub const FAULTS_HELD: usize = 512;
 
 pub const AUDIT_LAG_AGAIN: f64 = 15.0;
 
@@ -3337,6 +3383,12 @@ pub struct Files {
     pub queue: Result<crate::queue::Queue, Fault>,
     pub settings: Result<Settings, Fault>,
     pub mark: Result<(Option<crate::restorex::State>, bool), Fault>,
+}
+
+impl Looked {
+    pub fn still(&self) -> bool {
+        self.handed.is_none() && self.files.is_none() && self.queue.is_none()
+    }
 }
 
 pub fn look(root: &std::path::Path, base: Base) -> Looked {

@@ -357,3 +357,57 @@ fn a_continues_without_its_members_is_a_body_fault() {
     let bad = entry("zikaron/2", 1, "genesis", 0, None, obj(vec![("statement_md", s("")), ("continues", obj(vec![("root", s(&addr(1)))]))]));
     assert_eq!(v2::check(&bad).err(), Some(Token::BodyField));
 }
+
+#[test]
+fn an_entry_is_timely_by_the_earliest_anchor_over_it_however_the_anchors_come() {
+    use zikaron::json::Value;
+    use zikaron::v2::audit::{timely_set, AnchorRec, Retirement};
+    use zikaron::v2::entry::Entry;
+    use zikaron::v2::tokens::EntryType;
+    let mut seed = 11u64;
+    let mut roll = move |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let (mut kept, mut cut) = (0, 0);
+    for _ in 0..80 {
+        let n = 1 + roll(20) as usize;
+        let name = |i: usize| format!("e{i}");
+        let entries: Vec<Entry> = (0..n)
+            .map(|i| Entry {
+                bytes: vec![i as u8],
+                id: [i as u8; 32],
+                id_hex: name(i),
+                value: Value::Null,
+                entry_type: "history".into(),
+                kind: EntryType::History,
+                author: format!("k{}", roll(2)),
+                seq: i as u64,
+                prev: (i > 0).then(|| name(if roll(4) == 0 { roll(i as u64) as usize } else { i - 1 })),
+                body: Value::Null,
+            })
+            .collect();
+        let anchors: Vec<AnchorRec> = (0..roll(12))
+            .map(|_| AnchorRec { chain_id: 1, block_number: 1, block_timestamp: roll(6), tx: String::new(), sender: String::new(), hash: name(roll(n as u64 + 2) as usize), verdict: zikaron::tokens::Verdict::Counted })
+            .collect();
+        let ret = std::collections::HashMap::from([("k0".to_string(), Retirement { at: roll(6), seq: roll(n as u64) })]);
+        let over = |from: &str, id: &str| {
+            let mut cur = entries.iter().find(|e| e.id_hex == from);
+            while let Some(e) = cur {
+                if e.id_hex == id {
+                    return true;
+                }
+                cur = entries.iter().find(|x| Some(&x.id_hex) == e.prev.as_ref());
+            }
+            false
+        };
+        let told = timely_set(&entries, &anchors, &ret);
+        for e in &entries {
+            let bound = anchors.iter().filter(|a| over(&a.hash, &e.id_hex)).map(|a| a.block_timestamp).min();
+            let want = ret.get(&e.author).is_none_or(|r| bound.is_some_and(|b| b < r.at || (b == r.at && e.seq <= r.seq)));
+            assert_eq!(told.contains(&e.id_hex), want, "{}: {bound:?} {ret:?}", e.id_hex);
+            if want { kept += 1 } else { cut += 1 }
+        }
+    }
+    assert!(kept > 100 && cut > 100, "both sides came up: {kept} {cut}");
+}

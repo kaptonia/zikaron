@@ -90,11 +90,15 @@ pub fn taken(f: Fault, what: crate::lang::Key) -> Fault {
 }
 
 pub fn handed_over(items: &[Vec<u8>], mine: Option<Address>) -> Option<String> {
+    mine?;
+    handed_over_in(&zikaron_glue::book::read(items, &zikaron_glue::book::empty_fragment()).ok()?, mine)
+}
+
+pub fn handed_over_in(read: &zikaron_glue::book::Ledger, mine: Option<Address>) -> Option<String> {
     let me = mine?.hex();
-    let read = zikaron_glue::book::read(items, &zikaron_glue::book::empty_fragment()).ok()?;
     let wrote = read.successions().any(|e| e.author.eq_ignore_ascii_case(&me) && e.to().is_some_and(|to| !to.eq_ignore_ascii_case(&me)));
     if !wrote {
         return None;
     }
-    read.office.filter(|o| !o.eq_ignore_ascii_case(&me))
+    read.office.clone().filter(|o| !o.eq_ignore_ascii_case(&me))
 }

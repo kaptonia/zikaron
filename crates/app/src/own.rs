@@ -35,7 +35,7 @@ pub fn owed(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(S
 }
 
 pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
-    let Some(a) = shell.audit.as_ref() else { return Vec::new() };
+    let Some(a) = shell.audit.as_ref().filter(|_| !shell.queue.blocks.is_empty()) else { return Vec::new() };
     let unanchored = crate::auditx::entry_ids(&a.report, zikaron::v2::tokens::Key::Unanchored);
     let mut ids: Vec<String> = shell.queue.blocks.iter().map(|b| b.id.to_ascii_lowercase()).filter(|id| unanchored.contains(id)).collect();
     ids.sort();

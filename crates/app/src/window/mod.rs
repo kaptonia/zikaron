@@ -149,6 +149,7 @@ impl Win {
         let _logic = zikaron_ui::motion::Logic::begin(ctx);
         let _road = crate::reads::Road::begin();
         let now = zikaron_ui::motion::now(ctx);
+        self.faults_told = self.shell.bound_faults(self.faults_told);
         self.land(ctx, now);
         if self.shell.rows_wanted.swap(false, std::sync::atomic::Ordering::Relaxed) {
             self.ensure_rows(now);
@@ -220,8 +221,8 @@ impl Win {
     }
 
     fn keep_draining(&self, ctx: &egui::Context) {
-        if self.shell.tasks.polled() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        if self.shell.tasks.polled() || crate::task::rang_lately() {
+            ctx.request_repaint_after(crate::task::RING_EVERY);
         }
     }
 
@@ -336,7 +337,7 @@ impl eframe::App for Win {
 
     fn ui(&mut self, ui: &mut egui::Ui, _f: &mut eframe::Frame) {
         self.paint(ui);
-        if self.shell.rows_wanted.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.shell.rows_wanted.load(std::sync::atomic::Ordering::Relaxed) && self.rows_askable() {
             ui.ctx().request_repaint();
         }
         if self.reads_behind {
@@ -1171,6 +1172,7 @@ struct ExtractFrom {
     names: Vec<(String, String)>,
 }
 
+#[derive(Clone)]
 struct WorkLine {
     name: String,
     work: String,

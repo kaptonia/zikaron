@@ -152,9 +152,7 @@ pub fn holder(current: Address, next: Option<Address>, given: Option<Address>, m
     }
 }
 
-pub fn office_of(items: &[Vec<u8>]) -> Option<(String, u64, bool)> {
-    let empty = book::empty_fragment();
-    let read = book::read(items, &empty).ok()?;
+pub fn office_of(read: &book::Ledger) -> Option<(String, u64, bool)> {
     let office = read.office.clone()?;
     let mut at = read.entries.iter().filter(|e| e.seq == 0 && e.kind == book::Kind::Genesis).max_by_key(|e| e.law)?.author.clone();
     let (mut moves, mut rotation) = (0u64, false);

@@ -251,6 +251,7 @@ fn node_words(url: &str, t: &rpc::Trouble) -> String {
         rpc::Trouble::Transport(b @ rpc::Broke::Unserved { .. }) => (crate::lang::t(crate::lang::Key::TailRestNotServed), b.evidence()),
         rpc::Trouble::Transport(rpc::Broke::LogsBehind { node }) => (crate::lang::t(crate::lang::Key::TailRestLogsBehind), node.clone()),
         rpc::Trouble::Transport(b @ rpc::Broke::HeadBehind { .. }) => (crate::lang::t(crate::lang::Key::TailHeadBehind), b.evidence()),
+        rpc::Trouble::Transport(b @ rpc::Broke::ReceiptNotKept { .. }) => (crate::lang::t(crate::lang::Key::TailReceiptNotKept), b.evidence()),
         rpc::Trouble::Transport(b) => (crate::lang::t(crate::lang::Key::Tail090), b.evidence()),
         rpc::Trouble::NotServed(k) => (crate::lang::t(crate::lang::Key::Tail091), k.clone()),
         rpc::Trouble::Contradiction(k) => (crate::lang::t(crate::lang::Key::Tail092), k.clone()),

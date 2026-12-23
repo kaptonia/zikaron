@@ -1025,6 +1025,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
      "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
     },
     {
@@ -1791,6 +1795,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_log_the_receipt_of_a_sealed_block_does_not_hold_still_doubts_the_index"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
      "name": "a_node_a_block_behind_the_index_reads_its_own_and_is_not_said_to_refuse"
     },
     {
@@ -1800,6 +1808,10 @@
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
      "name": "a_node_refusing_a_range_with_a_number_of_blocks_in_its_words_is_asked_in_halves"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_node_that_no_longer_keeps_a_receipt_leaves_the_read_and_the_index_is_not_doubted"
     },
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
@@ -1823,7 +1835,19 @@
     },
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_receipt_taken_before_its_block_was_sealed_is_asked_anew_before_the_index_is_doubted"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "a_receipt_whose_block_the_node_has_not_sealed_leaves_only_the_tail_to_the_node"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
      "name": "a_wait_for_the_log_index_asks_its_head_again_even_where_the_host_keeps_the_index_answers_in_the_action"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_index_doubted_on_one_node_still_serves_another"
     },
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
@@ -2124,6 +2148,10 @@
     {
      "path": "crates/zikaron-send/src/checked.rs",
      "name": "a_single_source_fact_serves_a_single_source_reading_only"
+    },
+    {
+     "path": "crates/zikaron-send/src/checked.rs",
+     "name": "one_task_reads_the_record_once_and_sees_what_it_adds_and_what_another_wrote"
     },
     {
      "path": "crates/zikaron-send/src/checked.rs",
@@ -3343,6 +3371,10 @@
      "name": "the_on_chain_question_names_a_handshake_as_the_handshake"
     },
     {
+     "path": "crates/zikaron-send/tests/on_chain_said.rs",
+     "name": "what_is_on_chain_is_answered_as_the_lists_read_out_say"
+    },
+    {
      "path": "crates/zikaron-send/tests/r30b1_send_nodes.rs",
      "name": "a_book_call_is_estimated_through_the_same_choice"
     },
@@ -3907,6 +3939,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/node.rs",
      "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
     },
     {
@@ -4232,6 +4268,10 @@
     {
      "path": "crates/zikaron-anchor/tests/named_facts.rs",
      "name": "a_named_fact_no_node_carries_is_left_out_and_an_answer_that_cannot_be_read_is_missing"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/named_facts.rs",
+     "name": "an_empty_answer_beside_one_given_is_not_yet_and_no_difference"
     },
     {
      "path": "crates/zikaron-anchor/tests/named_facts.rs",
@@ -8607,6 +8647,14 @@
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_measure_pressed_while_the_unlock_counts_is_done_and_unlocking_measures_nothing_more"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_reading_that_says_what_the_last_one_said_rebuilds_nothing_and_one_that_differs_does"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
      "name": "a_refreshed_table_is_drawn_until_the_new_reading_lands"
     },
     {
@@ -8615,11 +8663,27 @@
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "an_old_ledgers_first_anchors_are_those_asking_every_anchor_in_turn_finds"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
      "name": "an_upgrade_step_queues_without_the_send_card"
     },
     {
      "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "faults_told_are_held_up_to_a_bound"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
      "name": "the_ledger_state_holds_its_conclusion_while_a_new_report_is_paired"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "the_proxy_asked_for_every_question_is_the_one_last_written"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "the_window_knows_it_holds_the_lock_while_a_write_goes_on_behind"
     },
     {
      "path": "crates/app/tests/checks_more/seat_switch.rs",
@@ -8791,7 +8855,15 @@
     },
     {
      "path": "crates/app/tests/tasks.rs",
+     "name": "a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
      "name": "a_press_is_answered_by_a_later_landing_only"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_nobody_waits_for_any_more_stops_asking_the_nodes"
     },
     {
      "path": "crates/app/tests/tasks.rs",
@@ -12512,6 +12584,10 @@
      "name": "each_part_of_the_kit_path_rule_is_named_with_where"
     },
     {
+     "path": "crates/zikaron-kit/src/v2/read.rs",
+     "name": "every_entrys_first_anchor_is_the_one_found_by_asking_each_anchor_in_turn"
+    },
+    {
      "path": "crates/zikaron-kit/tests/kit_corners.rs",
      "name": "a_badge_of_one_grant_round_trips"
     },
@@ -12716,6 +12792,10 @@
      "name": "the_recovered_key_is_the_signers_and_its_address_the_recovered_address"
     },
     {
+     "path": "crates/zikaron/src/cryptox.rs",
+     "name": "what_is_held_of_the_recoveries_is_bounded_and_the_last_used_stays"
+    },
+    {
      "path": "crates/zikaron/tests/corners.rs",
      "name": "a_basis_with_an_extra_member_is_no_audit_input"
     },
@@ -12838,6 +12918,10 @@
     {
      "path": "crates/zikaron/tests/v2_core.rs",
      "name": "a_v1_entry_is_e_spec_here"
+    },
+    {
+     "path": "crates/zikaron/tests/v2_core.rs",
+     "name": "an_entry_is_timely_by_the_earliest_anchor_over_it_however_the_anchors_come"
     },
     {
      "path": "crates/zikaron/tests/v2_core.rs",

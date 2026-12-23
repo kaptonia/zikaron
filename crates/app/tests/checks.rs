@@ -3433,7 +3433,7 @@ fn the_audit_input_is_resolved_level_by_level_in_one_place() {
     assert_eq!(names.len(), Level::ALL.len(), "四级各有各的名");
     assert!(Level::Local < Level::Vault && Level::Vault < Level::Kit && Level::Kit < Level::Remote);
     let action = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
-    assert_eq!(action.matches("supplyx::find(").count(), 1, "动作这一层只有保管库复核自己调那一处;查验页经 checkx::run");
+    assert_eq!(action.matches("supplyx::find(").count() + action.matches("supplyx::find_among(").count(), 1, "动作这一层只有保管库复核自己调那一处;查验页经 checkx::run");
     let checkx = code_only(&read_src_file("checkx.rs").expect("读不出 checkx.rs"));
     assert_eq!(checkx.matches("supplyx::find(").count(), 1);
     for (name, text) in shipped() {

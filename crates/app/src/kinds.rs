@@ -337,6 +337,10 @@ impl Kind {
         matches!(self, Kind::Chain | Kind::Audit | Kind::ChainTime)
     }
 
+    pub fn cut_when_dropped(self) -> bool {
+        matches!(self, Kind::Chain | Kind::Audit | Kind::Reconcile | Kind::Review | Kind::ChainTime | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas | Kind::TestChains | Kind::BridgeRead | Kind::Persona | Kind::FaceJoined | Kind::FaceBooks)
+    }
+
     pub fn follows_source(self) -> bool {
         match self {
             Kind::Archive
@@ -436,10 +440,6 @@ impl Kind {
 
     pub fn keeper() -> Option<std::sync::Arc<dyn zikaron_anchor::settled::Keep>> {
         Some(crate::checkedx::settled_keeper())
-    }
-
-    pub fn wakes_when_done(self) -> bool {
-        matches!(self, Kind::Look | Kind::Regain)
     }
 
     pub fn carries(self) -> bool {

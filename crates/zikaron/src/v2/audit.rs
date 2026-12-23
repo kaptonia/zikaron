@@ -204,24 +204,6 @@ fn parse_pile<E>(pile: &[Vec<u8>], check: impl Fn(&[u8]) -> Result<E, Token>) ->
     Parsed { entries, malformed }
 }
 
-fn line<'a, E>(start: &'a E, by_id: &HashMap<&str, &'a E>, id: impl Fn(&E) -> &str, prev: impl Fn(&E) -> Option<&str>) -> Vec<&'a E> {
-    let mut out: Vec<&'a E> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut cur = Some(start);
-    while let Some(c) = cur {
-        if !seen.insert(id(c)) {
-            break;
-        }
-        out.push(c);
-        cur = prev(c).and_then(|p| by_id.get(p).copied());
-    }
-    out
-}
-
-fn line2<'a>(start: &'a Entry, by_id: &HashMap<&str, &'a Entry>) -> Vec<&'a Entry> {
-    line(start, by_id, |e| e.id_hex.as_str(), |e| e.prev.as_deref())
-}
-
 fn succession_to(e: &Entry) -> Option<&str> {
     e.body.member("to").and_then(Value::as_str)
 }
@@ -261,11 +243,14 @@ pub fn timely_set(entries: &[Entry], anchors: &[AnchorRec], ret: &HashMap<String
             *t = (*t).min(a.block_timestamp);
         }
     }
+    let mut order: Vec<(u64, &str)> = first.into_iter().map(|(f, t)| (t, f)).collect();
+    order.sort_unstable();
     let mut bound: HashMap<&str, u64> = HashMap::new();
-    for (f, t) in &first {
-        for e in line2(by_id[f], &by_id) {
-            let b = bound.entry(e.id_hex.as_str()).or_insert(*t);
-            *b = (*b).min(*t);
+    for (t, f) in order {
+        let mut cur = by_id.get(f).copied();
+        while let Some(e) = cur.filter(|e| !bound.contains_key(e.id_hex.as_str())) {
+            bound.insert(e.id_hex.as_str(), t);
+            cur = e.prev.as_deref().and_then(|p| by_id.get(p).copied());
         }
     }
     entries
@@ -736,11 +721,10 @@ fn old_segment(
     let distinct: BTreeSet<&[u8]> = pile.iter().map(Vec::as_slice).collect();
     for b in distinct {
         if early.contains(eid_hex(b).as_str()) {
+            let mut cur = v1.by_raw.get(b).filter(|_| !old.contains(b));
             old.insert(b.to_vec());
-            if let Some(e) = v1.by_raw.get(b) {
-                for x in v1_line(e, &by_id) {
-                    old.insert(x.bytes.clone());
-                }
+            while let Some(x) = cur.and_then(|e| e.prev.as_ref()).and_then(|p| by_id.get(p).copied()) {
+                cur = old.insert(x.bytes.clone()).then_some(x);
             }
         }
     }

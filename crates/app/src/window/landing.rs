@@ -33,7 +33,7 @@ impl Win {
             self.ux.upgrade_came_up = false;
         }
         self.upgrade_walk(now);
-        if self.rotate_comes_back(crate::action::rotation_stage(&self.shell).as_ref()) {
+        if self.ux.rot_walked && self.rotate_comes_back(crate::action::rotation_stage(&self.shell).as_ref()) {
             self.rotate_sheet_open(now);
         }
         self.paths_landed(ctx, &landed);
@@ -48,8 +48,8 @@ impl Win {
         if (paid.iter().any(unread) || owed) && self.shell.anchor.is_some() {
             self.auto(Action::ReadChainGas, now);
         }
-        let changing = matches!(crate::action::rotation_stage(&self.shell), Some(crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. } | crate::rotatex::Stage::Unread { written: true, .. }));
-        if changing && landed.iter().any(|o| matches!(o.result, Ok(Done::Anchored { .. }))) {
+        let changing = |shell: &Shell| matches!(crate::action::rotation_stage(shell), Some(crate::rotatex::Stage::Anchoring { .. } | crate::rotatex::Stage::Accede { .. } | crate::rotatex::Stage::Unread { written: true, .. }));
+        if landed.iter().any(|o| matches!(o.result, Ok(Done::Anchored { .. }))) && changing(&self.shell) {
             self.auto(Action::Rotate { step: crate::action::RotateStep::Look }, now);
         }
         if then(Then::CloseIssuerField) {
@@ -117,7 +117,7 @@ impl Win {
                 Ok(Done::Kit { path, .. }) => (fill1(Key::SaidKit, &folder_of(&path)), Tone::Note),
                 Ok(Done::Keystore(crate::task::Keystore::BackedUp { path, .. })) => (fill1(Key::SaidKeyBackedUp, &width::file_name(&path)), Tone::Note),
                 Ok(Done::BackupMade { path, .. }) => (fill1(Key::SaidBackupMade, &width::file_name(&path)), Tone::Note),
-                Ok(Done::BackupSeen { .. }) => continue,
+                Ok(Done::BackupSeen { .. }) | Ok(Done::Unbacked(_)) => continue,
                 Ok(Done::Vault(_)) => continue,
                 Ok(Done::Path(_)) => continue,
                 Ok(Done::Others(_)) => continue,

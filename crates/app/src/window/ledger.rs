@@ -5,10 +5,13 @@ pub(super) use crate::shell::SendNow;
 
 impl Win {
     pub(super) fn ensure_rows(&mut self, now: f64) {
-        if self.shell.rows_current() || self.shell.home.is_none() || self.shell.tasks.attempted(crate::task::Kind::Ledger) {
-            return;
+        if self.rows_askable() {
+            self.auto(Action::ReadLedger, now);
         }
-        self.auto(Action::ReadLedger, now);
+    }
+
+    pub(super) fn rows_askable(&self) -> bool {
+        !self.shell.rows_current() && self.shell.home.is_some() && !self.shell.tasks.attempted(crate::task::Kind::Ledger)
     }
 
     pub(super) fn ensure_grants(&mut self, now: f64) {

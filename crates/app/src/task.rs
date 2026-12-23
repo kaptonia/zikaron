@@ -28,6 +28,27 @@ const LIVE: u64 = 1 << 55;
 
 pub fn stage_at(k: Kind, at: u8) {
     STAGES[k as usize].store(Stage { at, done: 0, total: 0 }.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
+}
+
+static RANG: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub const RING_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn ring() {
+    let Some(wake) = PART.with(|p| p.borrow().as_ref().and_then(|p| p.wake.clone())) else { return };
+    {
+        let mut rang = RANG.lock().unwrap_or_else(|e| e.into_inner());
+        if rang.is_some_and(|at| at.elapsed() < RING_EVERY) {
+            return;
+        }
+        *rang = Some(std::time::Instant::now());
+    }
+    wake();
+}
+
+pub fn rang_lately() -> bool {
+    RANG.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < RING_EVERY)
 }
 
 pub fn count(k: Kind, done: u64, total: u64) {
@@ -35,6 +56,7 @@ pub fn count(k: Kind, done: u64, total: u64) {
     let cur = Stage::unpack(slot.load(std::sync::atomic::Ordering::Relaxed));
     let s = Stage { at: cur.at, done: done.min(0x0FFF_FFFF) as u32, total: total.min(0x0FFF_FFFF) as u32 };
     slot.store(s.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
 }
 
 pub fn stage(k: Kind) -> Option<Stage> {
@@ -141,6 +163,7 @@ pub enum Done {
     Vetted(Vec<(String, Result<Vec<String>, crate::fault::Fault>)>),
     Peeked(Box<(crate::peekx::Ask, crate::peekx::Got)>),
     Check(crate::probe::Report),
+    Unbacked(Result<u64, Fault>),
     Archive {
         bytes: u64,
         items: usize,
@@ -358,6 +381,7 @@ pub struct Tasks {
     flying: std::collections::BTreeMap<Kind, u64>,
     epoch: u64,
     epoch_now: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    nodes_now: std::sync::Arc<std::sync::atomic::AtomicU64>,
     nodes: u64,
     flying_nodes: std::collections::BTreeMap<Kind, u64>,
     landed: std::collections::BTreeMap<Kind, f64>,
@@ -391,6 +415,7 @@ impl Tasks {
             flying: std::collections::BTreeMap::new(),
             epoch: 0,
             epoch_now: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            nodes_now: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             nodes: 0,
             flying_nodes: std::collections::BTreeMap::new(),
             landed: std::collections::BTreeMap::new(),
@@ -417,7 +442,7 @@ impl Tasks {
     }
 
     pub fn polled(&self) -> bool {
-        self.flying.keys().any(|k| !k.wakes_when_done())
+        self.waker.is_none() && self.flying.keys().any(|k| !matches!(k, Kind::Look | Kind::Regain))
     }
 
     pub fn count_under(&mut self, root: Option<std::path::PathBuf>) {
@@ -458,6 +483,7 @@ impl Tasks {
 
     pub fn nodes_moved(&mut self) {
         self.nodes += 1;
+        self.nodes_now.store(self.nodes, std::sync::atomic::Ordering::SeqCst);
         self.landed.retain(|k, _| !k.reads_nodes());
     }
 
@@ -535,12 +561,17 @@ impl Tasks {
         let tx = self.tx.clone();
         let failed_tx = self.tx.clone();
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
+        let dropped = kind.cut_when_dropped().then(|| {
+            let (epoch_now, nodes_now) = (self.epoch_now.clone(), self.nodes_now.clone());
+            let moved = move || (kind.follows_source() && epoch_now.load(std::sync::atomic::Ordering::SeqCst) != epoch) || (kind.reads_nodes() && nodes_now.load(std::sync::atomic::Ordering::SeqCst) != nodes);
+            std::sync::Arc::new(moved) as zikaron_anchor::action::Unwanted
+        });
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
         let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { zikaron_send::node::IndexTable::default() };
         let judged = kind.keeps_notices().then(Kind::keeper).flatten();
         let carried = self.carried.clone().filter(|_| kind.carries());
         let count_at = self.count_root.clone().filter(|_| kind.writes_local() && !self.turnless.contains(&kind));
-        let wake = self.waker.clone().filter(|_| kind.wakes_when_done());
+        let wake = self.waker.clone();
         let part = Part { kind, epoch, nodes, tx: self.tx.clone(), wake: self.waker.clone() };
         let started = start_thread(kind, move || {
             TICKET.with(|t| *t.borrow_mut() = ticket);
@@ -550,6 +581,9 @@ impl Tasks {
                     Some(a) => zikaron_anchor::action::enter(a),
                     None => zikaron_anchor::action::open(keeper),
                 };
+                if let Some(told) = dropped {
+                    zikaron_anchor::action::unwanted_when(told);
+                }
                 if let Some(k) = judged {
                     zikaron_anchor::action::keep_judged_in(k);
                 }
@@ -564,6 +598,7 @@ impl Tasks {
             };
             stage_clear(kind);
             let seen = count_at.as_deref().map(Seen::of);
+            let wake = wake.filter(|_| !matches!(&result, Ok(Done::Looked(l)) if l.still()));
             let _ = tx.send(Outcome { kind, serial, result, epoch, stale: false, earlier: false, nodes, renoded: false, seen, part: false });
             if let Some(w) = wake {
                 w();

@@ -364,8 +364,15 @@ pub fn enter(ctx: &Context, id: Id, key: u64, delay: f32, dur: f32, curve: Curve
     curve.at(p)
 }
 
+pub const CYCLE_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+pub const CYCLE_STILL: f32 = 0.5;
+
 pub fn cycle(ctx: &Context, period: f32) -> f32 {
-    ctx.request_repaint();
+    if reduced(ctx) {
+        return CYCLE_STILL;
+    }
+    ctx.request_repaint_after(CYCLE_FRAME);
     (now(ctx).rem_euclid(period as f64) / period as f64) as f32
 }
 

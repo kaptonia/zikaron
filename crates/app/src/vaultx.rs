@@ -98,21 +98,25 @@ pub fn store_all(home: &Home, items: &[&Vec<u8>]) -> Result<Vec<String>, Fault> 
     Ok(landed)
 }
 
-fn held_copy(home: &Home, hop: &[u8]) -> Option<(String, Option<Vec<Vec<u8>>>, String)> {
+fn held_copy(packs: &mut crate::supplyx::Packs, home: &Home, hop: &[u8]) -> Option<(String, Option<Vec<Vec<u8>>>, String)> {
     let e = entry::check(hop).ok()?;
     let (want, author) = (e.id_hex(), e.author.clone());
-    let held = crate::supplyx::kept_copy(&home.dir(Slot::GrantsHeld).join(crate::grantfilex::KEPT), &want, &author, &mut Vec::new()).map(|s| s.items);
+    let held = crate::supplyx::kept_among(packs, &home.dir(Slot::GrantsHeld).join(crate::grantfilex::KEPT), &want, &author, &mut Vec::new()).map(|s| s.items);
     Some((want, held, author))
 }
 
 pub fn newer_than_held(home: &Home, hop: &[u8], ledger: &[Vec<u8>]) -> bool {
-    let Some((want, held, author)) = held_copy(home, hop) else { return false };
+    let Some((want, held, author)) = held_copy(&mut crate::supplyx::Packs::default(), home, hop) else { return false };
     let Some(candidate) = crate::auditx::ledger_of(ledger, &want, &author) else { return false };
     crate::supplyx::rank(&candidate, &want) > crate::supplyx::rank(&held.unwrap_or_default(), &want)
 }
 
 pub fn keep_newer(home: &Home, h: &Held, upstream: &[Vec<u8>]) -> Result<bool, Fault> {
-    let Some((want, held, author)) = held_copy(home, &h.bytes) else { return Ok(false) };
+    keep_newer_among(&mut crate::supplyx::Packs::default(), home, h, upstream)
+}
+
+pub fn keep_newer_among(packs: &mut crate::supplyx::Packs, home: &Home, h: &Held, upstream: &[Vec<u8>]) -> Result<bool, Fault> {
+    let Some((want, held, author)) = held_copy(packs, home, &h.bytes) else { return Ok(false) };
     let Some(candidate) = crate::auditx::ledger_of(upstream, &want, &author) else { return Ok(false) };
     let wanted = match &held {
         None => true,
@@ -124,6 +128,7 @@ pub fn keep_newer(home: &Home, h: &Held, upstream: &[Vec<u8>]) -> Result<bool, F
     let chain = crate::badgex::chain_for(&crate::badgex::pool(home)?, &h.id)?;
     let (bytes, _, kit_id) = crate::grantfilex::built(crate::grantfilex::parts(&chain, &candidate, &[], None)?)?;
     crate::grantfilex::keep(home, &bytes, &kit_id)?;
+    packs.forget();
     Ok(true)
 }
 

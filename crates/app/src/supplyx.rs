@@ -60,34 +60,70 @@ fn kept_paths(dir: &std::path::Path) -> Result<Vec<PathBuf>, std::io::Error> {
     Ok(paths)
 }
 
-fn newest_kept(paths: Vec<PathBuf>, want: &str, author: &str, misses: &mut Vec<(Level, Fault)>) -> Option<Supply> {
-    let mut best: Option<Supply> = None;
-    for p in paths {
-        match crate::local::read(&p, crate::local::Doc::KeptGrant) {
+struct Pack {
+    place: String,
+    held: zikaron_glue::book::Shelved,
+}
+
+#[derive(Default)]
+pub struct Packs {
+    read: Option<(PathBuf, Result<Vec<Result<Pack, Fault>>, Fault>)>,
+}
+
+impl Packs {
+    pub fn forget(&mut self) {
+        self.read = None;
+    }
+
+    fn at(&mut self, dir: &std::path::Path) -> &Result<Vec<Result<Pack, Fault>>, Fault> {
+        if self.read.as_ref().is_some_and(|(at, _)| at != dir) {
+            self.read = None;
+        }
+        &self.read.get_or_insert_with(|| (dir.to_path_buf(), kept_paths(dir).map(opened).map_err(|e| crate::fault::classify(&e, &dir.display().to_string())))).1
+    }
+}
+
+fn opened(paths: Vec<PathBuf>) -> Vec<Result<Pack, Fault>> {
+    paths
+        .into_iter()
+        .filter_map(|p| match crate::local::read(&p, crate::local::Doc::KeptGrant) {
             Ok(Some(bytes)) => {
-                if let Ok(o) = crate::grantfilex::open_bytes(&bytes) {
-                    if o.carries_ledger() {
-                        match crate::auditx::ledger_of(&o.ledger, want, author) {
-                            Some(items) if best.as_ref().is_none_or(|b| rank(&items, want) > rank(&b.items, want)) => {
-                                best = Some(Supply { level: Level::Vault, place: p.display().to_string(), items, rejected: Vec::new(), files: None, kept: true })
-                            }
-                            Some(_) | None => {}
-                        }
+                let o = crate::grantfilex::open_bytes(&bytes).ok().filter(|o| o.carries_ledger())?;
+                Some(Ok(Pack { place: p.display().to_string(), held: zikaron_glue::book::Shelved::of(&o.ledger) }))
+            }
+            Ok(None) => None,
+            Err(f) => Some(Err(f)),
+        })
+        .collect()
+}
+
+fn newest_kept(packs: &[Result<Pack, Fault>], want: &str, author: &str, misses: &mut Vec<(Level, Fault)>) -> Option<Supply> {
+    let mut best: Option<(&Pack, &[Vec<u8>], (bool, usize))> = None;
+    for p in packs {
+        match p {
+            Ok(p) => {
+                if let Some(items) = p.held.find(want, author) {
+                    let of = rank(items, want);
+                    if best.as_ref().is_none_or(|(_, _, b)| of > *b) {
+                        best = Some((p, items, of));
                     }
                 }
             }
-            Ok(None) => {}
-            Err(f) => misses.push((Level::Vault, f)),
+            Err(f) => misses.push((Level::Vault, f.clone())),
         }
     }
-    best
+    best.map(|(p, items, _)| Supply { level: Level::Vault, place: p.place.clone(), items: items.to_vec(), rejected: Vec::new(), files: None, kept: true })
 }
 
 pub fn kept_copy(dir: &std::path::Path, want: &str, author: &str, misses: &mut Vec<(Level, Fault)>) -> Option<Supply> {
-    match kept_paths(dir) {
-        Ok(paths) => newest_kept(paths, want, author, misses),
-        Err(e) => {
-            misses.push((Level::Vault, crate::fault::classify(&e, &dir.display().to_string())));
+    kept_among(&mut Packs::default(), dir, want, author, misses)
+}
+
+pub fn kept_among(packs: &mut Packs, dir: &std::path::Path, want: &str, author: &str, misses: &mut Vec<(Level, Fault)>) -> Option<Supply> {
+    match packs.at(dir) {
+        Ok(all) => newest_kept(all, want, author, misses),
+        Err(f) => {
+            misses.push((Level::Vault, f.clone()));
             None
         }
     }
@@ -137,6 +173,10 @@ pub(crate) fn offer_fetched(url: &str) {
 }
 
 pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
+    find_among(&mut Packs::default(), shelf, want, index)
+}
+
+pub fn find_among(packs: &mut Packs, shelf: &Shelf, want: Want, index: usize) -> Found {
     let want_of = match want {
         Want::Hop(_) => WantOf::Hop,
         Want::Author(_) => WantOf::Author,
@@ -185,14 +225,7 @@ pub fn find(shelf: &Shelf, want: Want, index: usize) -> Found {
         }
     };
     if let Some(dir) = &shelf.kept {
-        let paths = match kept_paths(dir) {
-            Ok(p) => p,
-            Err(e) => {
-                found.misses.push((Level::Vault, crate::fault::classify(&e, &dir.display().to_string())));
-                Vec::new()
-            }
-        };
-        if let Some(s) = newest_kept(paths, &want, &author, &mut found.misses) {
+        if let Some(s) = kept_among(packs, dir, &want, &author, &mut found.misses) {
             let carried_newer = shelf.carried.as_ref().and_then(|(_, items)| crate::auditx::ledger_of(items, &want, &author)).is_some_and(|c| rank(&c, &want) > rank(&s.items, &want));
             if !carried_newer {
                 held = Some(s);
