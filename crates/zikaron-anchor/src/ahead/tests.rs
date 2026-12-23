@@ -650,3 +650,115 @@ fn questions_limited_in_a_batch_taken_are_posted_again_after_the_tables_pause() 
     assert_eq!(r.limited, (0..6).map(|i| i % 2 == 0).collect::<Vec<_>>(), "the limited marked, the rest not");
     assert!(never.seen().singles.is_empty(), "no question asked alone");
 }
+
+struct Small {
+    place: &'static str,
+    most: usize,
+    asked: Vec<usize>,
+}
+
+impl Endpoint for Small {
+    fn call(&mut self, _: &str, _: &Value) -> Result<W, Trouble> {
+        Ok(W::of(Body::Null))
+    }
+    fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
+        self.asked.push(asks.len());
+        Some(if asks.len() > self.most {
+            Err(Trouble::Transport(Broke::Status { node: self.place.into(), code: 400 }))
+        } else {
+            Ok(asks.iter().map(|(_, p)| Some(Ok(W::of(Body::Str(p.as_str().unwrap_or_default().to_string()))))).collect())
+        })
+    }
+    fn name(&self) -> String {
+        self.place.to_string()
+    }
+    fn place(&self) -> String {
+        self.place.to_string()
+    }
+}
+
+fn numbered(n: usize) -> Vec<crate::rpc::Ask<'static>> {
+    (0..n).map(|i| ("eth_getTransactionReceipt", Value::Str(i.to_string()))).collect()
+}
+
+fn told(got: &crate::rpc::Batched) -> Vec<String> {
+    got.iter().map(|a| value(a).and_then(|w| w.as_str()).unwrap_or("unanswered").to_string()).collect()
+}
+
+#[test]
+fn a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_kept() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let many = numbered(BATCH_MAX * 2 + 3);
+    let each: Vec<String> = (0..many.len()).map(|i| i.to_string()).collect();
+    let mut node = Small { place: "three-at-most", most: 3, asked: Vec::new() };
+    let got = in_batches(&mut node, &many).expect("answered in batches; victim: one with such a node in the table, whose ledger is read a question at a time");
+    assert_eq!(told(&got), each, "each question its own answer");
+    assert_eq!(node.asked[..4], [20, 10, 5, 3], "cut in half until it answers");
+    assert!(node.asked[3..].iter().all(|n| *n <= 3), "none larger once one is answered: {:?}", node.asked);
+    assert!(!unbatched().iter().any(|(p, _)| p == "three-at-most"), "it does take batches");
+    node.asked.clear();
+    assert_eq!(told(&in_batches(&mut node, &many).expect("answered")), each);
+    assert_eq!((node.asked.len(), node.asked.iter().max()), (many.len().div_ceil(3), Some(&3)), "the size is kept, nothing refused again: {:?}", node.asked);
+    for n in 4..=BATCH_MAX {
+        let place: &'static str = Box::leak(format!("three-at-most-{n}").into_boxed_str());
+        let mut node = Small { place, most: 3, asked: Vec::new() };
+        let _ = in_batches(&mut node, &numbered(n)).expect("answered");
+        assert_eq!(batch_width(place), 3, "first asked {n}: the same size is reached; victim: one whose reads take half as many posts again by how the first batch fell");
+    }
+    let mut none = Small { place: "none-at-all", most: 0, asked: Vec::new() };
+    assert!(in_batches(&mut none, &many).is_none());
+    assert_eq!(none.asked, [20, 10, 5, 3, 2], "a node that takes none is asked no further");
+    assert!(unbatched().iter().any(|(p, m)| p == "none-at-all" && m == WHOLE), "and kept as such");
+    let mut full = Small { place: "takes-all", most: BATCH_MAX, asked: Vec::new() };
+    assert_eq!(told(&in_batches(&mut full, &many).expect("answered")), each);
+    assert_eq!(full.asked, [20, 20, 3], "a node that refuses nothing is asked as before");
+}
+
+#[test]
+fn a_batch_refused_question_by_question_with_status_400_is_cut_to_the_size_the_node_takes() {
+    use std::io::{Read, Write};
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", l.local_addr().expect("addr"));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let len: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                    if body.len() >= len {
+                        break body.to_string();
+                    }
+                };
+                let Some(asks) = crate::wire::parse(body.as_bytes()).and_then(|w| w.as_arr().map(<[W]>::to_vec)) else { return };
+                kept.lock().unwrap().push(asks.len());
+                let id = |a: &W| a.member("id").and_then(W::as_u64).unwrap_or_default();
+                let (status, rows): (&str, Vec<String>) = if asks.len() > 3 {
+                    ("400 Bad Request", asks.iter().map(|a| format!(r#"{{"id":{},"jsonrpc":"2.0","error":{{"message":"Batch of more than 3 requests are not allowed on free plan, to use this feature register paid account","code":31}}}}"#, id(a))).collect())
+                } else {
+                    ("200 OK", asks.iter().map(|a| format!(r#"{{"id":{},"jsonrpc":"2.0","result":"0x{:x}"}}"#, id(a), id(a))).collect())
+                };
+                let body = format!("[{}]", rows.join(","));
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            });
+        }
+    });
+    let mut node = crate::rpc::Http::new(&url).expect("an address");
+    let many = numbered(BATCH_MAX + 7);
+    let got = in_batches(&mut node, &many).expect("answered in batches; victim: one reading OP with a node that takes three questions at most");
+    assert!(got.iter().all(|a| value(a).is_some()), "every question answered: {got:?}");
+    assert_eq!(batch_width(&node.place()), 3, "the size it answered is kept");
+    asked.lock().unwrap().clear();
+    let _ = in_batches(&mut node, &many).expect("answered");
+    let sizes = asked.lock().unwrap().clone();
+    assert_eq!((sizes.len(), sizes.iter().max()), (many.len().div_ceil(3), Some(&3)), "asked in threes from then on: {sizes:?}");
+}

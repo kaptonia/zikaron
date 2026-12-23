@@ -873,6 +873,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/ahead/tests.rs",
+     "name": "a_batch_refused_question_by_question_with_status_400_is_cut_to_the_size_the_node_takes"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/ahead/tests.rs",
      "name": "a_halving_holds_as_a_rest_does_and_is_forgotten_once_answered"
     },
     {
@@ -890,6 +894,10 @@
     {
      "path": "crates/zikaron-anchor/src/ahead/tests.rs",
      "name": "a_node_that_gives_no_proof_is_asked_none_nor_a_block_before_and_another_takes_its_share"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/ahead/tests.rs",
+     "name": "a_node_that_takes_only_small_batches_is_asked_in_batches_it_takes_and_the_size_is_kept"
     },
     {
      "path": "crates/zikaron-anchor/src/ahead/tests.rs",
@@ -11561,6 +11569,10 @@
     },
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "an_old_home_on_the_nodes_shipped_before_reads_through_the_added_one_from_its_first_opening_and_one_removed_stays_removed"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "an_old_home_reads_its_chains_and_the_machine_table_in_one_record_a_chain_and_keeps_them_once_opened"
     },
     {
@@ -12353,6 +12365,10 @@
     "crates/app/src/deploy.rs"
    ],
    "tests": [
+    {
+     "path": "crates/app/src/deploy.rs",
+     "name": "a_home_still_on_the_nodes_it_was_shipped_with_gains_the_added_one_once_and_no_other_does"
+    },
     {
      "path": "crates/app/src/deploy.rs",
      "name": "a_kept_chain_takes_its_rows_log_index_node_once_and_one_removed_is_not_put_back"

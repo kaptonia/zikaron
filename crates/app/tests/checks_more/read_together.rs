@@ -136,7 +136,7 @@ fn the_chain_readings_land_for_each_chain_of_the_home() {
     });
     let closed = node(|_, _| Reply::Close);
     shell.settings.put_write(FAST, app::key::Address([0x11; 20]), 0, vec![answering.url.clone()]);
-    shell.settings.put_chain(zikaron_seal::ground::Chain { chain_id: WATCHED, standing: zikaron_seal::ground::Standing::Watch, name: None, registry: [0x13; 20], from_block: 0, revocations: Some([0x44; 20]), book: Some([0x55; 20]), nodes: vec![closed.url.clone()], rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new() });
+    shell.settings.put_chain(zikaron_seal::ground::Chain { chain_id: WATCHED, standing: zikaron_seal::ground::Standing::Watch, name: None, registry: [0x13; 20], from_block: 0, revocations: Some([0x44; 20]), book: Some([0x55; 20]), nodes: vec![closed.url.clone()], rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new(), nodes_seeded: Vec::new() });
     assert_eq!(app::action::apply(&mut shell, app::action::Action::ReadChains), app::action::Applied::Started(app::task::Kind::ChainReads));
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !shell.drain().iter().any(|o| o.kind == app::task::Kind::ChainReads && !o.part) {

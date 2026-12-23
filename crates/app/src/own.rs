@@ -317,6 +317,7 @@ pub fn laid_untouched(c: &zikaron_seal::ground::Chain) -> bool {
     crate::deploy::KNOWN.iter().flat_map(crate::deploy::watched_beside).find(|d| d.chain_id == c.chain_id).is_some_and(|d| {
         let mut laid = row_watch(d);
         seed_log_indexes(&mut laid);
+        mark_nodes(&mut laid);
         *c == laid
     })
 }
@@ -335,6 +336,30 @@ pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
             c.log_indexes.push(u.to_string());
         }
         c.log_indexes_seeded.push(u.to_string());
+        changed = true;
+    }
+    changed
+}
+
+pub fn mark_nodes(c: &mut zikaron_seal::ground::Chain) {
+    for a in zikaron_anchor::deploy::added_to(c.chain_id, &c.registry) {
+        if !c.nodes_seeded.iter().any(|x| x == a.node) {
+            c.nodes_seeded.push(a.node.to_string());
+        }
+    }
+}
+
+pub fn seed_nodes(c: &mut zikaron_seal::ground::Chain) -> bool {
+    let mut changed = false;
+    for a in zikaron_anchor::deploy::added_to(c.chain_id, &c.registry) {
+        let held = c.nodes.iter().any(|x| zikaron_net::place_key(x).trim_end_matches('/') == zikaron_net::place_key(a.node).trim_end_matches('/'));
+        if c.nodes_seeded.iter().any(|x| x == a.node) || !(held || a.shipped.iter().any(|s| c.nodes == *s)) {
+            continue;
+        }
+        if !held {
+            c.nodes.push(a.node.to_string());
+        }
+        c.nodes_seeded.push(a.node.to_string());
         changed = true;
     }
     changed

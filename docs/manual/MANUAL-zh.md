@@ -1958,7 +1958,7 @@ Zikaron 自己数据目录里的账本是加密的，命令行没有口令；「
 | 链号 | 1 | 10 | 8453 | 11155111 | 11155420 | 84532 |
 | 登记合约 | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 同左 | 同左 | `0xC29410B882c4C3b77e33659d2f06ac563e7B08a3` | `0x36Ea8A857a5FE813429d4D9947000C644A88809A` | 同左 |
 | 起始区块 | 26087229 | 157735914 | 52140621 | 11715660 | 52436763 | 74004532 |
-| 节点 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co` | `https://mainnet.base.org`<br>`https://base.gateway.tenderly.co`<br>`https://base-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io` | `https://sepolia.optimism.io`<br>`https://optimism-sepolia.gateway.tenderly.co` | `https://sepolia.base.org`<br>`https://base-sepolia.gateway.tenderly.co` |
+| 节点 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism.drpc.org` | `https://mainnet.base.org`<br>`https://base.gateway.tenderly.co`<br>`https://base-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` | `https://sepolia.optimism.io`<br>`https://optimism-sepolia.gateway.tenderly.co`<br>`https://optimism-sepolia.drpc.org` | `https://sepolia.base.org`<br>`https://base-sepolia.gateway.tenderly.co` |
 | 日志索引节点 | `https://logs.galeed.xyz/mainnet` | `https://logs.galeed.xyz/optimism` | `https://logs.galeed.xyz/base` | `https://logs.galeed.xyz/sepolia` | `https://logs.galeed.xyz/op-sepolia` | `https://logs.galeed.xyz/base-sepolia` |
 
 OP Mainnet、Base、OP Sepolia 与 Base Sepolia 上的三枚必要合约与主网的是同一份构建、同一个地址；添加时照样逐枚检测。Arbitrum One 不预置，照「自定义」填它即可；从前选过它的数据目录照旧读写。
@@ -1966,6 +1966,8 @@ OP Mainnet、Base、OP Sepolia 与 Base Sepolia 上的三枚必要合约与主�
 日志由日志索引节点提供；预置节点用来答链上事实，并逐条到链上核对索引给出的日志，不必保有完整日志。日志索引无法读取或核对不一致时，才改向预置节点读日志：查询范围太大时节点明说拒绝，应用以答了整段的节点为准，没有一台答整段时才切开再问，照前文「读链怎样问」；哪一台答不出，即少一处作证。
 
 这六个网络各预置一个日志索引节点，读日志整段先问它（见 11.4「日志索引节点」）。从前建的数据目录，这条链的节点里有公网节点时，打开即补上它；在「设置 › 网络」里移除之后，再打开不再补回。这条链的节点全在本机或内网时不补，已补上的也不用。Arbitrum One 没有日志索引节点。
+
+OP Mainnet、Sepolia 与 OP Sepolia 的第三个节点（`drpc.org`，服务方是 dRPC）是后来添的。从前建的数据目录，这条链的节点仍与当时预置的完全相同时，打开即在末尾补上它；改过节点的不补。不想用它，在「设置 › 网络」里移除即可，再打开不再补回。
 
 用测试网：向导或新建、导入身份时打开「测试模式」，这样建出的数据目录即测试模式：网络页有 Sepolia（写入链）、OP Sepolia 与 Base Sepolia 三组，不换链，OP Sepolia 与 Base Sepolia 也不移除；可以照「自定义」添自己的链来看，添的照移；从前缺 OP Sepolia 或 Base Sepolia 的测试模式数据目录，打开时缺的那一条三枚合约检测都过即补上。Sepolia 当自定义链填、或添来看的数据目录照普通的用，可以添链、换链；写入链从前就是 Sepolia 的数据目录也照普通的用。
 

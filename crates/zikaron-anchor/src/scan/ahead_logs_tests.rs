@@ -221,7 +221,7 @@ fn one_action(tag: &str, n: usize, batches: Batches, b_logs: (bool, bool)) -> (T
 #[test]
 fn a_node_that_refuses_batches_is_asked_one_question_at_a_time_and_remembered() {
     let (a, b, reads) = one_action("refuses", 3, Batches::Refuses, (false, false));
-    assert_eq!(a.posts, 1 + 3, "the batch refused, then each filter alone: {:?}", a.alone);
+    assert_eq!(a.posts, 2 + 3, "the batch refused at three and at two, then each filter alone: {:?}", a.alone);
     assert_eq!(a.alone.iter().filter(|m| *m == "eth_getLogs").count(), 3);
     assert_eq!(b.posts, 1, "the other node: one batch");
     assert!(reads.iter().all(|(answered, agreed, _, _)| *answered == 2 && *agreed));

@@ -676,7 +676,7 @@ fn a_node_refusing_batches_is_asked_one_by_one_and_the_reading_stands_on_both() 
     assert!(all(&asked_a).contains(&"batch eth_getTransactionReceipt 10".to_string()), "a's receipts in one batch");
     assert_eq!(count(&asked_a, "eth_getTransactionReceipt"), 0, "and none one by one");
     assert_eq!(count(&asked_b, "eth_getTransactionReceipt"), 10, "b's receipts one by one");
-    assert_eq!(all(&asked_b).iter().filter(|m| *m == "batch refused eth_getTransactionReceipt").count(), 1, "b refused the batch once and was not asked again");
+    assert_eq!(all(&asked_b).iter().filter(|m| *m == "batch refused eth_getTransactionReceipt").count(), 4, "b refused the ten, then five, three and two of them, and was asked in batch no more");
     let batched = |asked: &Asked, method: &str| all(asked).iter().filter_map(|m| m.strip_prefix("batch ")?.strip_prefix(method)?.strip_prefix(' ')?.parse::<usize>().ok()).sum::<usize>();
     assert!(batched(&asked_a, "eth_getProof") >= 1, "a: proofs asked in batch (and refused)");
     assert_eq!(count(&asked_b, "eth_getProof"), 0, "b: a node refusing batches is not asked for proofs");

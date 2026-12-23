@@ -245,6 +245,9 @@ pub(super) fn opening(root: &str, pointer: bool, ask: &OpeningAsk) -> Result<Ope
             Ok(()) => took_network = bare && read.settings.chain_id().is_some(),
             Err(f) => network_trouble = Some(f),
         }
+        if let Err(f) = take_added_nodes(&home, &mut read) {
+            read.troubles.push(f);
+        }
         retook = retake_on_opening(&home, &mut read);
     }
     Ok(Opening { home, lock, mode, read, writes, network_trouble, took_network, retook })
@@ -320,6 +323,18 @@ fn take_identity_network(home: &crate::home::Home, read: &mut crate::shell::Hydr
     next.write(home)?;
     crate::chainx::forget_serving();
     *read = crate::shell::Hydrated::read(home)?;
+    Ok(())
+}
+
+fn take_added_nodes(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
+    let mut next = read.settings.clone();
+    if !next.chains.iter_mut().fold(false, |any, c| crate::own::seed_nodes(c) | any) {
+        return Ok(());
+    }
+    next.write(home)?;
+    crate::chainx::forget_serving();
+    read.endpoints = crate::chainx::nodes_of(&next);
+    read.settings = next;
     Ok(())
 }
 

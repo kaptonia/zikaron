@@ -13,6 +13,7 @@ pub const REST: &str = "restApis";
 pub const REST_ON: &str = "restApiMode";
 pub const LOG_INDEXES: &str = "logIndexes";
 pub const LOG_INDEXES_SEEDED: &str = "logIndexesSeeded";
+pub const NODES_SEEDED: &str = "nodesSeeded";
 pub const LOG_ASKS: &str = "logAsks";
 pub const NAME: &str = "name";
 pub const NODES: &str = "nodes";
@@ -60,11 +61,12 @@ pub struct Chain {
     pub rest: Vec<String>,
     pub log_indexes: Vec<String>,
     pub log_indexes_seeded: Vec<String>,
+    pub nodes_seeded: Vec<String>,
 }
 
 impl Chain {
     pub fn new(chain_id: u64, standing: Standing, registry: [u8; 20], from_block: u64) -> Chain {
-        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new() }
+        Chain { chain_id, standing, name: None, registry, from_block, revocations: None, book: None, nodes: Vec::new(), rest: Vec::new(), log_indexes: Vec::new(), log_indexes_seeded: Vec::new(), nodes_seeded: Vec::new() }
     }
 
     pub fn specs(&self) -> Vec<String> {
@@ -99,6 +101,9 @@ impl Chain {
         if !self.log_indexes_seeded.is_empty() {
             m.push((LOG_INDEXES_SEEDED.to_string(), Value::Arr(self.log_indexes_seeded.iter().map(|x| Value::Str(x.clone())).collect())));
         }
+        if !self.nodes_seeded.is_empty() {
+            m.push((NODES_SEEDED.to_string(), Value::Arr(self.nodes_seeded.iter().map(|x| Value::Str(x.clone())).collect())));
+        }
         Value::Obj(m)
     }
 
@@ -131,6 +136,7 @@ impl Chain {
             rest: texts(x.member(REST)),
             log_indexes: texts(x.member(LOG_INDEXES)),
             log_indexes_seeded: texts(x.member(LOG_INDEXES_SEEDED)),
+            nodes_seeded: texts(x.member(NODES_SEEDED)),
         })
     }
 }
@@ -413,17 +419,17 @@ mod tests {
     fn a_file_without_log_index_nodes_reads_them_as_none_and_writes_back_the_same_bytes() {
         let old = br#"{"chains":[{"chainId":1,"fromBlock":5,"nodes":["https://a.example","https://b.example"],"registry":"0x1111111111111111111111111111111111111111","restApis":["https://r.example/api"],"standing":"write"},{"chainId":10,"fromBlock":0,"registry":"0x2222222222222222222222222222222222222222","standing":"watch"}]}"#;
         let list = chains_of(&parse(old));
-        assert!(list.iter().all(|c| c.log_indexes.is_empty() && c.log_indexes_seeded.is_empty()), "every node of an old file is a public node; victim: one whose old settings would start asking a node only for logs");
+        assert!(list.iter().all(|c| c.log_indexes.is_empty() && c.log_indexes_seeded.is_empty() && c.nodes_seeded.is_empty()), "every node of an old file is a public node; victim: one whose old settings would start asking a node only for logs");
         let again = zikaron::json::canon_bytes(&Value::Obj(vec![(CHAINS.to_string(), chains_value(&list))]));
         assert_eq!(again, zikaron::json::canon_bytes(&parse(old)), "read and written again, an old file keeps its bytes");
     }
 
     #[test]
     fn the_log_index_nodes_of_a_chain_read_back_apart_from_its_public_nodes() {
-        let c = Chain { nodes: vec!["https://a.example".into()], log_indexes: vec!["https://logs.example/sepolia".into()], log_indexes_seeded: vec!["https://logs.example/sepolia".into(), "https://gone.example/x".into()], ..Chain::new(11_155_111, Standing::Write, [0x11; 20], 3) };
+        let c = Chain { nodes: vec!["https://a.example".into()], log_indexes: vec!["https://logs.example/sepolia".into()], log_indexes_seeded: vec!["https://logs.example/sepolia".into(), "https://gone.example/x".into()], nodes_seeded: vec!["https://a.example".into()], ..Chain::new(11_155_111, Standing::Write, [0x11; 20], 3) };
         let v = Value::Obj(vec![(CHAINS.to_string(), chains_value(std::slice::from_ref(&c)))]);
         let back = chains_of(&parse(&zikaron::json::canon_bytes(&v)));
-        assert_eq!(back, vec![c.clone()], "both columns read back as written");
+        assert_eq!(back, vec![c.clone()], "every column read back as written");
         let g = Ground { list: back, ..Ground::default() };
         assert_eq!(g.endpoints(), vec!["11155111=https://a.example".to_string()], "the public nodes alone are the chain's endpoints; victim: one whose log index node is asked receipts and counted as a second source");
         assert_eq!(g.log_indexes_of(11_155_111), ["https://logs.example/sepolia".to_string()]);

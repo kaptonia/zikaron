@@ -286,6 +286,53 @@ mod tests {
     }
 
     #[test]
+    fn a_home_still_on_the_nodes_it_was_shipped_with_gains_the_added_one_once_and_no_other_does() {
+        use zikaron_seal::ground::{Chain, Standing};
+        for a in zikaron_anchor::deploy::ADDED {
+            let d = KNOWN.iter().find(|d| d.chain_id == a.chain_id).expect("a row");
+            assert_eq!(d.nodes.last(), Some(&a.node), "{}: a new home has it, last", d.name);
+            let with = |nodes: &[&str]| Chain { nodes: nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) };
+            for shipped in a.shipped {
+                assert_eq!([shipped.to_vec(), vec![a.node]].concat(), d.nodes, "{}: the table as it was, and the one added", d.name);
+                let mut c = with(shipped);
+                assert!(crate::own::seed_nodes(&mut c) && c.nodes == d.nodes, "{}; victim: one whose home was made before and who reads through one node when the other is limited", d.name);
+                let once = c.clone();
+                assert!(!crate::own::seed_nodes(&mut c) && c == once, "once");
+                c.nodes.retain(|n| n != a.node);
+                assert!(!crate::own::seed_nodes(&mut c) && c.nodes == *shipped, "victim: one who removed it and finds it back at each opening");
+                let mut turned = shipped.to_vec();
+                turned.rotate_left(1);
+                let slashed: Vec<String> = shipped.iter().map(|x| format!("{x}/")).collect();
+                for own in [shipped[1..].to_vec(), turned, [shipped.to_vec(), vec!["https://own.example/key"]].concat(), vec!["https://own.example/key"], slashed.iter().map(String::as_str).collect(), Vec::new()] {
+                    let mut c = with(&own);
+                    assert!(!crate::own::seed_nodes(&mut c) && c == with(&own), "{own:?}; victim: one who chose their own nodes and whose questions go to one they never chose");
+                }
+                let mut elsewhere = Chain { registry: [0x77; 20], ..with(shipped) };
+                assert!(!crate::own::seed_nodes(&mut elsewhere) && elsewhere.nodes == *shipped, "a registry of the owner's own is let be");
+            }
+            let mut typed = with(&[d.nodes[0], a.node]);
+            assert!(crate::own::seed_nodes(&mut typed) && typed.nodes == [d.nodes[0], a.node], "one already there is not put twice");
+            let mut s = crate::settings::Settings::default();
+            s.put_chain(crate::own::row_watch(d));
+            let beside = KNOWN.iter().flat_map(watched_beside).any(|w| w.chain_id == d.chain_id);
+            assert_eq!(crate::own::laid_untouched(s.chain(d.chain_id).expect("laid")), beside, "{}: a chain laid beside is still known as laid; victim: one who turns test mode off and keeps its chains", d.name);
+            let mut old = with(a.shipped[0]);
+            (old.revocations, old.book) = s.chain(d.chain_id).map(|c| (c.revocations, c.book)).expect("laid");
+            crate::own::seed_log_indexes(&mut old);
+            crate::own::seed_nodes(&mut old);
+            assert_eq!(crate::own::laid_untouched(&old), beside, "{}: and so is one laid before, once given the node", d.name);
+            let c = s.chain_mut(d.chain_id).expect("laid");
+            c.nodes.retain(|n| n != a.node);
+            let left = c.nodes.clone();
+            assert!(!crate::own::seed_nodes(c) && c.nodes == left, "{}: removed from a new home, not put back; victim: one whose removal leaves the very table shipped before", d.name);
+        }
+        for d in KNOWN.iter().filter(|d| zikaron_anchor::deploy::ADDED.iter().all(|a| a.chain_id != d.chain_id)) {
+            let mut c = Chain { nodes: d.nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) };
+            assert!(!crate::own::seed_nodes(&mut c), "{}: none added", d.name);
+        }
+    }
+
+    #[test]
     fn a_row_of_three_nodes_is_read_by_all_three() {
         let d = Deployment { nodes: &["https://a.example", "https://b.example", "https://c.example"], ..KNOWN[0] };
         let specs = d.endpoint_specs();

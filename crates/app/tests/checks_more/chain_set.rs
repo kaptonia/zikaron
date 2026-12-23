@@ -749,6 +749,45 @@ fn an_old_home_on_a_preset_row_takes_its_log_index_node_on_opening_and_one_remov
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn an_old_home_on_the_nodes_shipped_before_reads_through_the_added_one_from_its_first_opening_and_one_removed_stays_removed() {
+    if super::alone_in(module_path!(), "an_old_home_on_the_nodes_shipped_before_reads_through_the_added_one_from_its_first_opening_and_one_removed_stays_removed") {
+        return;
+    }
+    vault_open();
+    let dir = std::env::temp_dir().join(format!("zk-chains-added-node-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (sepolia, op) = (app::deploy::named("sepolia").expect("a row"), app::deploy::named("op-sepolia").expect("a row"));
+    let shipped = |id: u64| zikaron_anchor::deploy::ADDED.iter().find(|a| a.chain_id == id).map(|a| a.shipped[0].iter().map(|x| x.to_string()).collect::<Vec<_>>()).expect("a table shipped before");
+    let today = |d: &app::deploy::Deployment| d.nodes.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let laid = |d: &app::deploy::Deployment, standing, nodes: Vec<String>| Chain { nodes, ..Chain::new(d.chain_id, standing, d.registry_address().0, d.from_block) };
+    let own = vec!["https://own.example".to_string()];
+    let write = |at: &std::path::Path, chains: Vec<Chain>| {
+        let h = app::home::Home::open_or_create(at).expect("a home");
+        let mut s = app::settings::Settings::read(&h).expect("reads");
+        s.chains = chains;
+        s.write(&h).expect("a home written before the node was added");
+    };
+    write(&dir, vec![laid(sepolia, Standing::Write, shipped(sepolia.chain_id)), laid(op, Standing::Watch, own.clone())]);
+    let nodes = |s: &app::settings::Settings, id: u64| s.chain(id).map(|c| c.nodes.clone()).unwrap_or_default();
+    let shell = opened_test_home(&dir);
+    assert_eq!(nodes(&shell.settings, sepolia.chain_id), today(sepolia), "opened, the old home has the added node; victim: one whose old receipts only one node still answers for");
+    let asked: Vec<String> = shell.endpoints.iter().filter(|e| e.chain == sepolia.chain_id).map(|e| e.url.for_transport().to_string()).collect();
+    assert_eq!(asked, today(sepolia), "and asks it from this opening on");
+    assert_eq!(nodes(&shell.settings, op.chain_id), own, "a chain on the owner's own nodes is as it was");
+    let on_disk = app::settings::Settings::read(shell.home.as_ref().expect("a home")).expect("reads");
+    assert_eq!(nodes(&on_disk, sepolia.chain_id), today(sepolia), "kept on disk");
+    drop(shell);
+    let mut shell = opened_test_home(&dir);
+    let specs = shipped(sepolia.chain_id).iter().map(|u| format!("{}={u}", sepolia.chain_id)).collect::<Vec<_>>().join(" ");
+    assert!(!matches!(apply(&mut shell, Action::SetEndpoints { specs }), Applied::Trouble(_)), "the owner removes it");
+    drop(shell);
+    let shell = opened_test_home(&dir);
+    assert_eq!(nodes(&shell.settings, sepolia.chain_id), shipped(sepolia.chain_id), "not put back; victim: one whose removal is undone at each opening");
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn opened_test_home(dir: &std::path::Path) -> app::shell::Shell {
     let ctx = zikaron_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
