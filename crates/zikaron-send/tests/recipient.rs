@@ -200,9 +200,10 @@ fn a_network_every_node_of_which_refused_the_range_for_its_width_is_read_in_piec
     zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
     type Asked = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
     let asked = || -> Asked { std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) };
-    let pieces = |a: &Asked| -> Vec<(u64, u64)> {
-        a.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|m| m.strip_prefix("eth_getLogs ")).filter_map(|r| r.split_once('-')).filter_map(|(x, y)| Some((x.parse::<u64>().ok()?, y.parse::<u64>().ok()?))).filter(|(x, y)| y - x + 1 <= 256).collect()
+    let within = |a: &Asked, bound: u64| -> Vec<(u64, u64)> {
+        a.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|m| m.strip_prefix("eth_getLogs ")).filter_map(|r| r.split_once('-')).filter_map(|(x, y)| Some((x.parse::<u64>().ok()?, y.parse::<u64>().ok()?))).filter(|(x, y)| y - x + 1 <= bound).collect()
     };
+    let pieces = |a: &Asked| within(a, 256);
     let covers = |v: &[(u64, u64)]| {
         let mut next = 0;
         for (a, b) in v {
@@ -231,9 +232,12 @@ fn a_network_every_node_of_which_refused_the_range_for_its_width_is_read_in_piec
     assert!(covers(&pieces(&other)), "the bounded network read in pieces: {:?}", pieces(&other));
     const CAPPED_64: &str = "{\"code\":-32012,\"message\":\"ErrGetLogsExceededMaxAllowedRange\",\"data\":\"maxAllowedRange 64 requestRange 1025\"}";
     let (wider, narrower) = (asked(), asked());
-    let narrow = node_bounded(Some(Vec::new()), Vec::new(), None, Some(narrower.clone()), CAPPED_64, Some(64));
-    assert_eq!(key_of(&[net(vec![narrow, bounded(&wider)])], &nobody), Found::NoAnchor, "both cut, the first to read it whole is the reading");
-    assert!(covers(&pieces(&wider)) || covers(&pieces(&narrower)), "one of them read the window in pieces it answered: {:?} {:?}", pieces(&wider), pieces(&narrower));
+    let narrow = |a: &Asked| node_bounded(Some(Vec::new()), Vec::new(), None, Some(a.clone()), CAPPED_64, Some(64));
+    assert_eq!(key_of(&[net(vec![narrow(&narrower), bounded(&wider)])], &nobody), Found::NoAnchor, "both cut, the first to read it whole is the reading");
+    assert!(covers(&pieces(&wider)) || covers(&within(&narrower, 64)), "one of them read the window in pieces it answered: {:?} {:?}", pieces(&wider), within(&narrower, 64));
+    let alone = asked();
+    assert_eq!(key_of(&[net(vec![narrow(&alone)])], &nobody), Found::NoAnchor);
+    assert!(covers(&within(&alone, 64)), "the narrow one reads it whole too, whichever is first: {:?}", within(&alone, 64));
 }
 
 #[test]
