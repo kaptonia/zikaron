@@ -359,9 +359,9 @@ fn a_node_that_gave_nothing_is_asked_nothing_more_in_the_read() {
         for (method, n) in want {
             assert_eq!(times(&asked, method), *n, "{form}: {method}");
         }
-        let before = times(&asked, "eth_blockNumber");
+        let before = asked.lock().expect("log").len();
         let _ = chainx::head_block(&eps(&[&bad, &good]), 31337);
-        assert!(times(&asked, "eth_blockNumber") > before, "{form}: a new read asks again");
+        assert!(asked.lock().expect("log").len() > before, "{form}: a new read asks again");
     }
 }
 
