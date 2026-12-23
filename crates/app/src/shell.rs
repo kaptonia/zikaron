@@ -1462,6 +1462,12 @@ impl Shell {
         }
     }
 
+    fn dropped(&mut self, o: &crate::task::Outcome) {
+        if let Some(f) = o.result.as_ref().err().filter(|_| !o.cut_short) {
+            self.faults.push(f.clone());
+        }
+    }
+
     pub fn follow_disk(&mut self, now: f64) {
         if now - self.followed_at < FOLLOW_EVERY || self.swapping || !self.unlocked() || self.tasks.in_flight(crate::task::Kind::Look) {
             return;
@@ -2495,9 +2501,7 @@ impl Shell {
                     let f = crate::fault::Fault::known(crate::fault::Known::GasNotShown, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TailGasBehind).to_string()));
                     self.said.insert(o.kind, crate::action::Applied::Trouble(f));
                 } else if o.stale {
-                    if let Err(f) = &o.result {
-                        self.faults.push(f.clone());
-                    }
+                    self.dropped(&o);
                 } else {
                     match &o.result {
                         Ok(_) => {
@@ -2513,9 +2517,7 @@ impl Shell {
                 continue;
             }
             if o.stale {
-                if let Err(f) = &o.result {
-                    self.faults.push(f.clone());
-                }
+                self.dropped(&o);
                 continue;
             }
             if o.kind == crate::task::Kind::Fetch {

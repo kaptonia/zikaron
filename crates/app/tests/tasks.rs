@@ -187,6 +187,57 @@ fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
     assert_eq!(ends.recv_timeout(wait).expect("it ended"), 400, "a task whose answer still lands asks to its end");
 }
 
+#[derive(Clone, Default)]
+struct Batching(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl zikaron_anchor::rpc::Endpoint for Batching {
+    fn call(&mut self, _: &str, _: &zikaron::json::Value) -> Result<zikaron_anchor::wire::W, zikaron_anchor::rpc::Trouble> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(zikaron_anchor::wire::parse(b"\"0x1\"").expect("json"))
+    }
+    fn call_batch(&mut self, asks: &[zikaron_anchor::rpc::Ask<'_>]) -> Option<Result<zikaron_anchor::rpc::Batched, zikaron_anchor::rpc::Trouble>> {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Some(Ok(asks.iter().map(|(m, p)| Some(self.call(m, p))).collect()))
+    }
+    fn name(&self) -> String {
+        "batching".into()
+    }
+    fn place(&self) -> String {
+        "batching".into()
+    }
+}
+
+#[test]
+fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short() {
+    for (kind, lock) in [(Kind::Audit, false), (Kind::Review, true), (Kind::Kit, true)] {
+        let mut t = Tasks::new();
+        let node = Batching::default();
+        let (asked, (done, ends)) = (node.0.clone(), std::sync::mpsc::channel());
+        let _ = t.spawn(kind, move || {
+            let mut ep = zikaron_anchor::endpoints::remembering("batching", Box::new(node));
+            let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", zikaron::json::Value::Arr(vec![zikaron::json::Value::Str(format!("0x{i:x}"))])));
+            let n = (0..400).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
+            let _ = done.send(n);
+            Err(Fault::known(Known::Unreachable, String::new()))
+        });
+        while asked.load(std::sync::atomic::Ordering::SeqCst) < 6 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if lock { t.new_epoch() } else { t.nodes_moved() }
+        let n = ends.recv_timeout(std::time::Duration::from_secs(30)).expect("it ended");
+        let o = loop {
+            if let Some(o) = t.drain().into_iter().next() {
+                break o;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        match kind {
+            Kind::Kit => assert!(n == 400 && !o.cut_short, "a task whose answer still lands asks to its end: {n}"),
+            _ => assert!(n < 400 && o.stale && o.cut_short, "{kind:?}: victim: one who changed the nodes and whose old node is still asked every receipt: {n}"),
+        }
+    }
+}
+
 #[test]
 fn a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does() {
     let root = std::env::temp_dir().join(format!("zk-still-look-{}", std::process::id()));

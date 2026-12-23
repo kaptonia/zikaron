@@ -757,7 +757,7 @@ impl Remembering {
             crate::action::sent_on(tx.as_ref(), head);
             return out;
         }
-        if stopped() {
+        if stopped() || crate::action::unwanted() {
             return Err(crate::rpc::Trouble::Transport(crate::rpc::Broke::Short));
         }
         let place = self.ep.place();
@@ -794,7 +794,7 @@ impl crate::rpc::Endpoint for Remembering {
         self.asked(method, params, |ep| ep.call(method, params))
     }
     fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, crate::rpc::Trouble>> {
-        if stopped() {
+        if stopped() || crate::action::unwanted() {
             return Some(Err(crate::rpc::Trouble::Transport(crate::rpc::Broke::Short)));
         }
         let place = self.ep.place();

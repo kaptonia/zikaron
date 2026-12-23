@@ -8920,6 +8920,10 @@
     },
     {
      "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
      "name": "a_reading_nobody_waits_for_any_more_stops_asking_the_nodes"
     },
     {
@@ -10847,6 +10851,10 @@
     {
      "path": "crates/app/tests/checks_more/r30b2.rs",
      "name": "a_faults_evidence_of_words_is_kept_in_both_languages"
+    },
+    {
+     "path": "crates/app/tests/checks_more/r30b2.rs",
+     "name": "a_reading_dropped_for_new_nodes_or_a_lock_is_told_as_no_fault_and_one_that_failed_still_is"
     },
     {
      "path": "crates/app/tests/checks_more/r30b2.rs",

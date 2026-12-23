@@ -86,7 +86,7 @@ pub fn land_part(d: Done) -> bool {
     PART.with(|p| {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return false };
-        let sent = p.tx.send(Outcome { kind: p.kind, serial: 0, result: Ok(d), epoch: p.epoch, stale: false, earlier: false, nodes: p.nodes, renoded: false, seen: None, part: true }).is_ok();
+        let sent = p.tx.send(Outcome { kind: p.kind, serial: 0, result: Ok(d), epoch: p.epoch, stale: false, earlier: false, nodes: p.nodes, renoded: false, cut_short: false, seen: None, part: true }).is_ok();
         if let Some(w) = &p.wake {
             w();
         }
@@ -320,6 +320,7 @@ pub struct Outcome {
     pub earlier: bool,
     pub nodes: u64,
     pub renoded: bool,
+    pub cut_short: bool,
     pub seen: Option<Seen>,
     pub part: bool,
 }
@@ -576,7 +577,7 @@ impl Tasks {
         let started = start_thread(kind, move || {
             TICKET.with(|t| *t.borrow_mut() = ticket);
             PART.with(|p| *p.borrow_mut() = Some(part));
-            let result = {
+            let (result, cut_short) = {
                 let _action = match carried {
                     Some(a) => zikaron_anchor::action::enter(a),
                     None => zikaron_anchor::action::open(keeper),
@@ -589,17 +590,17 @@ impl Tasks {
                 }
                 zikaron_send::node::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
-                    Ok(r) => r,
-                    Err(p) => Err(Fault::known(
+                    Ok(r) => (r, zikaron_anchor::action::cut_short()),
+                    Err(p) => (Err(Fault::known(
                         crate::fault::Known::WorkerPanicked,
                         crate::lang::both_of(|| format!("{} · {}", crate::lang::filln(crate::lang::Key::Tail219, &[&(kind.as_str()).to_string()]), panic_said(p.as_ref()))),
-                    )),
+                    )), false),
                 }
             };
             stage_clear(kind);
             let seen = count_at.as_deref().map(Seen::of);
             let wake = wake.filter(|_| !matches!(&result, Ok(Done::Looked(l)) if l.still()));
-            let _ = tx.send(Outcome { kind, serial, result, epoch, stale: false, earlier: false, nodes, renoded: false, seen, part: false });
+            let _ = tx.send(Outcome { kind, serial, result, epoch, stale: false, earlier: false, nodes, renoded: false, cut_short, seen, part: false });
             if let Some(w) = wake {
                 w();
             }
@@ -609,7 +610,7 @@ impl Tasks {
             Err(e) => {
                 stage_clear(kind);
                 let f = Fault::unknown(crate::lang::filln(crate::lang::Key::Tail236, &[&crate::lang::filln(crate::lang::Key::Tail219, &[&kind.as_str().to_string()]), &e.to_string()]));
-                let _ = failed_tx.send(Outcome { kind, serial, result: Err(f), epoch, stale: false, earlier: false, nodes, renoded: false, seen: None, part: false });
+                let _ = failed_tx.send(Outcome { kind, serial, result: Err(f), epoch, stale: false, earlier: false, nodes, renoded: false, cut_short: false, seen: None, part: false });
             }
         }
         Spawned::Started

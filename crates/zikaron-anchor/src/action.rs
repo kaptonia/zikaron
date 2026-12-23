@@ -36,6 +36,7 @@ struct Inner {
     borrowing: Mutex<Vec<u64>>,
     grace: Mutex<Option<std::time::Duration>>,
     unwanted: Mutex<Option<Unwanted>>,
+    cut_short: std::sync::atomic::AtomicBool,
     behind: bool,
 }
 
@@ -221,8 +222,17 @@ pub fn unwanted_when(told: Unwanted) {
 }
 
 pub fn unwanted() -> bool {
-    let told = current().and_then(|a| a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()).clone());
-    told.is_some_and(|t| t())
+    let Some(a) = current() else { return false };
+    let told = a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let cut = told.is_some_and(|t| t());
+    if cut {
+        a.0.cut_short.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    cut
+}
+
+pub fn cut_short() -> bool {
+    current().is_some_and(|a| a.0.cut_short.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 pub fn current() -> Option<Action> {
