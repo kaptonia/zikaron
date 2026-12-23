@@ -568,6 +568,7 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
     let mut nodes: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = Vec::new();
     let mut unread: Vec<Why> = Vec::new();
     let places = endpoints::places_of(eps.iter().map(|e| e.url.for_transport()));
+    stand_together(eps);
     for (e, place) in eps.iter().zip(places) {
         if seen.contains(&place) {
             continue;
@@ -1159,6 +1160,22 @@ fn hear_chains(eps: &[Endpoint], chain: u64, all: bool) -> Vec<String> {
     names_none
 }
 
+fn beside(eps: &[Endpoint], chain: u64) -> Vec<String> {
+    let mine: Vec<&Endpoint> = eps.iter().filter(|e| e.chain == chain).collect();
+    let many = endpoints::distinct_places(mine.iter().map(|e| e.url.for_transport())) > 1;
+    mine.iter().map(|e| e.url.place()).take(if many { usize::MAX } else { 1 }).collect()
+}
+
+pub fn stand_together(eps: &[Endpoint]) {
+    let chains: std::collections::BTreeSet<u64> = eps.iter().map(|e| e.chain).collect();
+    for chain in chains {
+        let places = beside(eps, chain);
+        if places.len() > 1 {
+            endpoints::table_holds(chain, places);
+        }
+    }
+}
+
 pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Why>), Trouble> {
     let _read = OneRead::open();
     let mine: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
@@ -1181,6 +1198,7 @@ pub fn serving(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>, Vec<Why>)
     if kept.is_empty() && !left.is_empty() {
         return Err(Trouble::new(Code::WrongChain, Why::Each(left)));
     }
+    endpoints::table_is(chain, beside(&kept, chain));
     Ok((kept, left))
 }
 
@@ -1346,6 +1364,7 @@ pub fn tx_as_held(urls: &[NodeAddr], chain: u64, tx: &str) -> AsHeld {
 pub fn forget_serving() {
     SERVES.lock().unwrap_or_else(|e| e.into_inner()).clear();
     UNHEARD.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    endpoints::forget_tables();
 }
 
 pub fn balance(eps: &[Endpoint], chain: u64, who: &[u8; 20]) -> Result<(u128, Reading), Trouble> {

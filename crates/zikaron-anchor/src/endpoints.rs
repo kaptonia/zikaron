@@ -406,12 +406,97 @@ pub fn move_limit_clock(d: std::time::Duration) {
     LIMIT_AHEAD.with(|a| a.set(a.get() + d));
 }
 
+pub const WHOLE_AT: usize = 3;
+
+#[derive(Default)]
+struct Whole {
+    methods: std::collections::BTreeSet<String>,
+    rest: Option<(Rest, crate::rpc::Trouble)>,
+}
+
+static WHOLES: std::sync::Mutex<std::collections::BTreeMap<String, Whole>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn wholes() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, Whole>> {
+    WHOLES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Tables = std::collections::BTreeMap<u64, std::collections::BTreeSet<String>>;
+
+static TABLES: std::sync::Mutex<Tables> = std::sync::Mutex::new(Tables::new());
+
+fn tables() -> std::sync::MutexGuard<'static, Tables> {
+    TABLES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn table_is(chain: u64, places: Vec<String>) {
+    tables().insert(chain, places.into_iter().collect());
+}
+
+pub fn table_holds(chain: u64, places: Vec<String>) {
+    tables().entry(chain).or_default().extend(places);
+}
+
+pub fn forget_tables() {
+    tables().clear();
+}
+
+fn stands_beside_another(place: &str) -> bool {
+    let t = tables();
+    let mut of = t.values().filter(|x| x.contains(place)).peekable();
+    of.peek().is_some() && of.all(|x| x.len() > 1)
+}
+
+fn a_method_rests(place: &str, method: &str, said: &crate::rpc::Trouble, now: std::time::Instant) {
+    if !stands_beside_another(place) {
+        return;
+    }
+    let mut all = wholes();
+    let w = all.entry(place.to_string()).or_default();
+    w.methods.insert(method.to_string());
+    if w.rest.is_none() && w.methods.len() >= WHOLE_AT {
+        w.rest = Some((Rest { until: now + REST_FIRST, length: REST_FIRST }, said.clone()));
+    }
+}
+
+fn whole_rests(place: &str, method: &str, now: std::time::Instant) -> Option<crate::rpc::Trouble> {
+    if method == crate::rpc::BROADCAST || !stands_beside_another(place) {
+        return None;
+    }
+    wholes().get(place).and_then(|w| w.rest.as_ref()).filter(|(r, _)| now < r.until).map(|(_, said)| said.clone())
+}
+
+fn whole_probe(place: &str, now: std::time::Instant) -> Option<Gate> {
+    if !stands_beside_another(place) {
+        return None;
+    }
+    let mut all = wholes();
+    let (r, said) = all.get_mut(place)?.rest.as_mut()?;
+    if now < r.until {
+        return Some(Gate::Rests(said.clone()));
+    }
+    r.until = now + r.length;
+    Some(Gate::Probe)
+}
+
+fn whole_limited_again(place: &str, now: std::time::Instant) {
+    if let Some((r, _)) = wholes().get_mut(place).and_then(|w| w.rest.as_mut()) {
+        r.length = (r.length * 2).min(REST_MOST);
+        r.until = now + r.length;
+    }
+}
+
+fn whole_answered(place: &str) {
+    wholes().remove(place);
+}
+
 pub fn forget_limits() {
     limits().clear();
+    wholes().clear();
 }
 
 pub fn forget_limits_of(place: &str) {
     limits().retain(|(p, _), _| p != place);
+    whole_answered(place);
 }
 
 fn key(place: &str, method: &str) -> (String, String) {
@@ -442,16 +527,17 @@ pub fn limited_in_action(place: &str, method: &str) -> bool {
 
 pub fn resting(place: &str, method: &str) -> Option<crate::rpc::Trouble> {
     let now = limit_clock();
-    limits().get(&key(place, method)).filter(|x| x.rest.as_ref().is_some_and(|r| now < r.until)).map(|x| x.said.clone())
+    let own = limits().get(&key(place, method)).filter(|x| x.rest.as_ref().is_some_and(|r| now < r.until)).map(|x| x.said.clone());
+    own.or_else(|| whole_rests(place, method, now))
 }
 
 pub fn rest(place: &str, method: &str, said: &crate::rpc::Trouble) {
     note_limited(place, method, said);
     let now = limit_clock();
-    let mut l = limits();
-    if let Some(x) = l.get_mut(&key(place, method)) {
+    if let Some(x) = limits().get_mut(&key(place, method)) {
         begin_rest(x, now);
     }
+    a_method_rests(place, method, said, now);
 }
 
 fn begin_rest(x: &mut Limit, now: std::time::Instant) {
@@ -475,14 +561,26 @@ pub(crate) enum Gate {
 pub(crate) fn gate(place: &str, method: &str) -> Gate {
     let now = limit_clock();
     let mut l = limits();
-    let Some(x) = l.get_mut(&key(place, method)) else { return Gate::Open };
-    let said = x.said.clone();
-    let Some(r) = x.rest.as_mut() else { return Gate::Open };
-    if now < r.until {
+    let own = l.get_mut(&key(place, method)).and_then(|x| {
+        let said = x.said.clone();
+        x.rest.as_mut().map(|r| (r, said))
+    });
+    if let Some((r, said)) = &own {
+        if now < r.until {
+            return Gate::Rests(said.clone());
+        }
+    }
+    let whole = whole_probe(place, now);
+    if let Some(Gate::Rests(said)) = whole {
         return Gate::Rests(said);
     }
-    r.until = now + r.length;
-    Gate::Probe
+    match own {
+        Some((r, _)) => {
+            r.until = now + r.length;
+            Gate::Probe
+        }
+        None => whole.unwrap_or(Gate::Open),
+    }
 }
 
 pub(crate) fn heard(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool) {
@@ -496,6 +594,7 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                 x.rest = None;
                 x.run = None;
             }
+            whole_answered(place);
         }
         Err(t @ crate::rpc::Trouble::Transport(crate::rpc::Broke::Late { deadline, .. })) if !probe && *deadline >= zikaron_net::Limits::from_env().deadline => {
             note_limited(place, method, t);
@@ -512,17 +611,23 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
                     r.length = (r.length * 2).min(REST_MOST);
                     r.until = now + r.length;
                 }
+                whole_limited_again(place, now);
+                a_method_rests(place, method, t, now);
             } else {
                 limited_in_a_row(place, method, t, in_row);
             }
         }
-        Err(_) if probe => {
-            if let Some(x) = limits().get_mut(&key(place, method)) {
-                x.rest = None;
-                x.run = None;
+        Err(t) => {
+            if probe {
+                if let Some(x) = limits().get_mut(&key(place, method)) {
+                    x.rest = None;
+                    x.run = None;
+                }
+            }
+            if probe || matches!(t, crate::rpc::Trouble::Node(_)) {
+                whole_answered(place);
             }
         }
-        Err(_) => {}
     }
 }
 
@@ -540,6 +645,8 @@ fn limited_in_a_row(place: &str, method: &str, said: &crate::rpc::Trouble, in_ro
     x.run = Some((count, from));
     if limits_rest(count, now.saturating_duration_since(from), &pauses) {
         begin_rest(x, now);
+        drop(l);
+        a_method_rests(place, method, said, now);
     }
 }
 

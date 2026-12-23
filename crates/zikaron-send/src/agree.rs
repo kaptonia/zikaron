@@ -29,6 +29,7 @@ pub fn scan(eps: &[Endpoint], basis_bytes: &[u8], facts: &dyn Facts) -> Result<S
 }
 
 pub fn scan_picked(eps: &[Endpoint], basis_bytes: &[u8], facts: &dyn Facts, pick: &scan::Pick) -> Result<Scan, Trouble> {
+    crate::node::stand_together(eps);
     let got = match by_chain(basis_bytes) {
         Some(parts) => scan_chains(eps, basis_bytes, &parts, facts, pick),
         None => scan_one(eps, basis_bytes, facts, pick),

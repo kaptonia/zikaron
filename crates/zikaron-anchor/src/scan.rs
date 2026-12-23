@@ -1143,7 +1143,7 @@ fn from_index(chain: u64, filter: &LogFilter, from: u64, to: u64, table: &str, w
     crate::action::indexed_once(chain, &filter_key(filter), from, || {
         let mut behind = false;
         for url in &nodes {
-            match crate::rpc::on_index(|| index_read(&*open, url, chain, filter, from, to)) {
+            match crate::rpc::on_index(|| index_read(&*open, url, chain, filter, from, to, Some(if waits { to } else { from }))) {
                 Ok(r) => return Some(r),
                 Err(Unindexed::Missed("eth_blockNumber", IndexSaid::Behind { .. })) if waits => behind = true,
                 Err(Unindexed::Missed(method, said)) => crate::action::index_missed(IndexMiss { chain, node: url.clone(), method, said }),
@@ -1157,15 +1157,24 @@ enum Unindexed {
     Missed(&'static str, IndexSaid),
 }
 
-fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str, chain: u64, filter: &LogFilter, from: u64, to: u64) -> Result<FromIndex, Unindexed> {
+fn index_read(open: &dyn Fn(&str) -> Option<Box<dyn Endpoint + Send>>, url: &str, chain: u64, filter: &LogFilter, from: u64, to: u64, kept_from: Option<u64>) -> Result<FromIndex, Unindexed> {
     let mut ep = open(url).ok_or(Unindexed::Missed("", IndexSaid::Unopened))?;
     let said = |method: &'static str| move |t: Trouble| Unindexed::Missed(method, IndexSaid::Trouble(t));
     let served = ep.call("eth_chainId", &Value::Arr(Vec::new())).map_err(said("eth_chainId"))?;
     if !endpoint_serves(&served, chain) {
         return Err(Unindexed::Missed("eth_chainId", IndexSaid::OtherChain(crate::wire::write(&served))));
     }
-    let head = ep.call("eth_blockNumber", &Value::Arr(Vec::new())).map_err(said("eth_blockNumber"))?;
-    let head = tx::hex_qty(&head).ok_or(Unindexed::Missed("eth_blockNumber", IndexSaid::NotNumber))?;
+    let none = Value::Arr(Vec::new());
+    let kept = kept_from.and_then(|least| crate::action::answered(url, "eth_blockNumber", &none).and_then(|h| tx::hex_qty(&h)).filter(|h| *h >= least));
+    let head = match kept {
+        Some(h) => h,
+        None => {
+            let told = ep.call("eth_blockNumber", &none).map_err(said("eth_blockNumber"))?;
+            let h = tx::hex_qty(&told).ok_or(Unindexed::Missed("eth_blockNumber", IndexSaid::NotNumber))?;
+            crate::action::note(url, "eth_blockNumber", &none, &told);
+            h
+        }
+    };
     if head < from {
         return Err(Unindexed::Missed("eth_blockNumber", IndexSaid::Behind { head }));
     }
@@ -1239,7 +1248,7 @@ fn index_tail(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, table: 
         let mut behind: Option<(String, u64)> = None;
         let mut read = false;
         for url in &urls {
-            match crate::rpc::on_index(|| index_read(&*open, url, chain.id, filter, at, to)) {
+            match crate::rpc::on_index(|| index_read(&*open, url, chain.id, filter, at, to, None)) {
                 Ok(mut r) => {
                     late = false;
                     match vouched_below(chain, &mut r.logs) {

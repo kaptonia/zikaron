@@ -688,3 +688,32 @@ fn a_question_with_no_address_waits_for_an_index_whose_head_is_below_the_window(
         assert_eq!(index.asked("eth_blockNumber"), 1, "kept {kept}: and no wait on the index");
     }
 }
+
+#[test]
+fn an_action_asks_the_log_index_its_head_once_for_every_question_it_already_covers() {
+    crate::patience::set_waits(Some(std::time::Duration::ZERO));
+    let _action = crate::action::open(None);
+    let mut index = Node::new(INDEX_URL, &[7, 300]);
+    index.head.store(990, std::sync::atomic::Ordering::SeqCst);
+    index.rises = 5;
+    indexed_by(&index);
+    let a = Node::new("many-a", &[7, 300]);
+    let read = |f: &LogFilter, from: u64, to: u64| logs_over_window(&mut a.clone(), CHAIN, f, from, to).expect("read").len();
+    for n in 1..=4u8 {
+        let mut f = filter(REGISTRY);
+        f.topics = vec![Topic::One([n; 32])];
+        read(&f, 0, 980);
+    }
+    assert_eq!((index.asked("eth_blockNumber"), index.asked("eth_getLogs")), (1, 4), "victim: one whose action asks many questions, waiting for the same one before each");
+    assert_eq!(read(&topic_only(), 0, 980), 2);
+    assert_eq!(index.asked("eth_blockNumber"), 1, "a read with no address too, where the head heard covers it whole");
+    read(&filter(REGISTRY), 0, 1_000);
+    assert_eq!(index.asked("eth_blockNumber"), 1, "with an address, what lies past that head is the nodes' to read");
+    let mut late = filter(REGISTRY);
+    late.topics = vec![Topic::One([9; 32])];
+    read(&late, 992, 995);
+    assert_eq!(index.asked("eth_blockNumber"), 2, "a range that starts past the head heard asks it anew, and the index is not said to be behind");
+    assert!(crate::action::index_misses(CHAIN).is_empty());
+    assert_eq!(read(&topic_only(), 0, 1_000), 2, "and one with no address still waits for the index to reach the end");
+    assert!(index.asked("eth_blockNumber") > 2);
+}

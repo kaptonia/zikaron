@@ -1855,6 +1855,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
+     "name": "an_action_asks_the_log_index_its_head_once_for_every_question_it_already_covers"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/scan/vouch_tests.rs",
      "name": "an_index_doubted_on_one_node_still_serves_another"
     },
     {
@@ -3460,6 +3464,7 @@
     "crates/zikaron-anchor/tests/named_facts.rs",
     "crates/zikaron-anchor/tests/places.rs",
     "crates/zikaron-anchor/tests/reading.rs",
+    "crates/zikaron-anchor/tests/whole_rest.rs",
     "crates/zikaron-send/src/agree.rs",
     "crates/zikaron-send/src/node.rs",
     "crates/zikaron-send/tests/names_kept.rs",
@@ -4312,6 +4317,26 @@
     {
      "path": "crates/zikaron-anchor/tests/reading.rs",
      "name": "the_chain_is_read_through_this_crate_alone"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_batch_sent_to_a_node_resting_whole_carries_one_question"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_node_limiting_one_method_or_answering_between_limits_never_rests_whole"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_node_that_limits_every_method_rests_as_one_and_is_asked_a_few_dozen_times_in_nine_minutes"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_node_that_limits_everything_rests_whole_beside_another_and_never_where_it_is_the_only_one_serving"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
+     "name": "a_rest_of_the_whole_node_probes_once_doubles_to_thirty_seconds_and_ends_whole_at_an_answer"
     },
     {
      "path": "crates/zikaron-send/src/agree.rs",
