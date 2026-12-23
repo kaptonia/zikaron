@@ -3415,6 +3415,7 @@
     "crates/zikaron-anchor/tests/fact_tables.rs",
     "crates/zikaron-anchor/tests/fee_lower_median.rs",
     "crates/zikaron-anchor/tests/gaps.rs",
+    "crates/zikaron-anchor/tests/late_chain.rs",
     "crates/zikaron-anchor/tests/log_index_default.rs",
     "crates/zikaron-anchor/tests/named_facts.rs",
     "crates/zikaron-anchor/tests/places.rs",
@@ -4199,6 +4200,14 @@
     {
      "path": "crates/zikaron-anchor/tests/gaps.rs",
      "name": "receipts_that_differ_by_block_are_not_included"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/late_chain.rs",
+     "name": "nodes_whose_chain_is_not_heard_yet_make_no_agreement_and_one_late_on_the_right_chain_still_counts"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/late_chain.rs",
+     "name": "the_wait_for_a_second_node_goes_with_the_action_to_every_thread_that_works_for_it"
     },
     {
      "path": "crates/zikaron-anchor/tests/log_index_default.rs",

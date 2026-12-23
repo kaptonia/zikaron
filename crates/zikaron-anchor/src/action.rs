@@ -34,6 +34,7 @@ struct Inner {
     unvouched: Mutex<Vec<(u64, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
+    grace: Mutex<Option<std::time::Duration>>,
     behind: bool,
 }
 
@@ -144,6 +145,7 @@ pub struct Action(Arc<Inner>, Life);
 
 impl Action {
     fn new(inner: Inner) -> Action {
+        let inner = Inner { grace: Mutex::new(crate::endpoints::grace_set()), ..inner };
         Action(Arc::new(inner), Life::Owner(Arc::new(Lived::default())))
     }
 
@@ -152,6 +154,14 @@ impl Action {
             Life::Owner(l) => Some(l.clone()),
             Life::Worker(w) => w.upgrade(),
         }
+    }
+
+    pub(crate) fn grace(&self) -> Option<std::time::Duration> {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn set_grace(&self, d: Option<std::time::Duration>) {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner()) = d;
     }
 
     pub fn worker(&self) -> Action {

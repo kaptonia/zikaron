@@ -244,6 +244,7 @@ pub fn trouble_said(url: &str, t: &rpc::Trouble) -> String {
 
 fn node_words(url: &str, t: &rpc::Trouble) -> String {
     let (what, inner) = match t {
+        rpc::Trouble::Transport(rpc::Broke::OtherChain { serves, chain, .. }) => return crate::lang::filln(crate::lang::Key::TailWrongChainNode, &[url, &serves.to_string(), &chain.to_string()]),
         rpc::Trouble::Node(e) => (crate::lang::t(crate::lang::Key::Tail089), e.clone()),
         rpc::Trouble::Transport(b @ rpc::Broke::Status { .. }) => (crate::lang::t(crate::lang::Key::Tail089), b.evidence()),
         rpc::Trouble::Transport(b @ rpc::Broke::NoKey { .. }) => (crate::lang::t(crate::lang::Key::TailRestNoKey), b.evidence()),

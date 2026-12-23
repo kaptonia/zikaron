@@ -211,11 +211,18 @@ thread_local! {
 }
 
 pub fn set_grace(d: Option<std::time::Duration>) {
-    GRACE_SET.with(|g| g.set(d));
+    match crate::action::current() {
+        Some(a) => a.set_grace(d),
+        None => GRACE_SET.with(|g| g.set(d)),
+    }
+}
+
+pub(crate) fn grace_set() -> Option<std::time::Duration> {
+    crate::action::current().map_or_else(|| GRACE_SET.with(std::cell::Cell::get), |a| a.grace())
 }
 
 pub fn grace_after(first: std::time::Duration) -> std::time::Duration {
-    GRACE_SET.with(std::cell::Cell::get).unwrap_or_else(|| (first * 2).max(GRACE_LEAST))
+    grace_set().unwrap_or_else(|| (first * 2).max(GRACE_LEAST))
 }
 
 pub enum Where<T, H> {

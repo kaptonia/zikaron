@@ -308,6 +308,7 @@ fn every_broken_way_is_machine_form_in_no_language() {
         Broke::NoRegistry,
         Broke::EchoNotOurs,
         Broke::Proof(ProofGap::TxRoot),
+        Broke::OtherChain { node: node.clone(), serves: 10, chain: 1 },
     ];
     let cjk = |x: &str| x.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
     for b in &all {

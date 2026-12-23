@@ -123,6 +123,7 @@ const INTERNAL: &str = "-32603";
 pub fn refusal(t: &Trouble) -> Option<Refusal> {
     match t {
         Trouble::Node(e) => Some(refusal_of(e)),
+        Trouble::Transport(rpc::Broke::OtherChain { .. }) => Some(Refusal::WrongChain),
         Trouble::Transport(b) => rpc::status_of(t).map(|s| refusal_at(s, &b.evidence())),
         Trouble::NotServed(_) | Trouble::Contradiction(_) => None,
     }
