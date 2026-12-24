@@ -4,6 +4,7 @@ use zikaron_glue::book::{self, Form, Kind, Law};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
     Nothing,
+    Unread,
     Handed,
     Anchor { owed: usize },
     Close,
@@ -16,7 +17,7 @@ pub enum Stage {
 impl Stage {
     pub fn step(&self) -> Option<usize> {
         match self {
-            Stage::Nothing | Stage::Handed => None,
+            Stage::Nothing | Stage::Unread | Stage::Handed => None,
             Stage::Anchor { .. } => Some(1),
             Stage::Close | Stage::Closing { .. } => Some(2),
             Stage::Genesis | Stage::Continuing { .. } => Some(3),
@@ -25,12 +26,13 @@ impl Stage {
     }
 
     pub fn pending(&self) -> bool {
-        !matches!(self, Stage::Nothing | Stage::Done)
+        !matches!(self, Stage::Nothing | Stage::Unread | Stage::Done)
     }
 
     pub fn as_str(&self) -> &'static str {
         match self {
             Stage::Nothing => "nothing",
+            Stage::Unread => "unread",
             Stage::Handed => "handed",
             Stage::Anchor { .. } => "anchor",
             Stage::Close => "close",
@@ -70,7 +72,7 @@ pub fn sends_from(stage: &Stage, chains: &[u64], writing: u64, leg: Option<Leg>)
         Stage::Genesis => vec![(1, writing)],
         Stage::Continuing { .. } if out => Vec::new(),
         Stage::Continuing { .. } => vec![(1, writing)],
-        Stage::Nothing | Stage::Handed | Stage::Done => Vec::new(),
+        Stage::Nothing | Stage::Unread | Stage::Handed | Stage::Done => Vec::new(),
     }
 }
 
@@ -97,6 +99,7 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>, queu
     if !items.iter().any(|b| book::check(b).is_ok_and(|e| e.law == Law::One)) {
         return Stage::Nothing;
     }
+    let off_chain = |id: &str| fragment.is_some() || queue.items.iter().any(|q| q.id.eq_ignore_ascii_case(id));
     let empty = book::empty_fragment();
     let Ok(read) = book::read(items, fragment.unwrap_or(&empty)) else { return Stage::Nothing };
     match read.form {
@@ -105,8 +108,10 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>, queu
             let on = on_chain(&read, queue);
             let genesis = read.entries[read.old_len..].iter().find(|e| e.seq == 0 && e.kind == Kind::Genesis).map(|e| e.id_hex());
             return match genesis {
-                Some(id) if !on.anywhere(&id) => Stage::Continuing { id },
-                _ => Stage::Done,
+                Some(id) if on.anywhere(&id) => Stage::Done,
+                Some(id) if off_chain(&id) => Stage::Continuing { id },
+                Some(_) => Stage::Unread,
+                None => Stage::Done,
             };
         }
         Form::Old | Form::Pending => {}
@@ -119,17 +124,21 @@ pub fn stage(items: &[Vec<u8>], fragment: Option<&Value>, me: Option<&str>, queu
     let on = on_chain(&read, queue);
     let on_chain = |id: &str| on.anywhere(id);
     let closing = read.closing_by(me).map(|e| e.id_hex());
-    let owed = read.entries[..read.old_len].iter().filter(|e| Some(e.id_hex()) != closing && !on_chain(&e.id_hex())).count();
-    if owed > 0 {
-        return Stage::Anchor { owed };
+    let owed: Vec<String> = read.entries[..read.old_len].iter().map(|e| e.id_hex()).filter(|id| Some(id) != closing.as_ref() && !on_chain(id)).collect();
+    if owed.iter().any(|id| !off_chain(id)) {
+        return Stage::Unread;
+    }
+    if !owed.is_empty() {
+        return Stage::Anchor { owed: owed.len() };
     }
     let Some(closing) = closing else { return Stage::Close };
     if !on_chain(&closing) {
-        return Stage::Closing { id: closing };
+        return if off_chain(&closing) { Stage::Closing { id: closing } } else { Stage::Unread };
     }
     match genesis_of(items, &read.root, &closing) {
         None => Stage::Genesis,
-        Some(id) => Stage::Continuing { id },
+        Some(id) if off_chain(&id) => Stage::Continuing { id },
+        Some(_) => Stage::Unread,
     }
 }
 
@@ -220,13 +229,13 @@ pub fn walk(s: &Seen) -> Walk {
     if s.out {
         return Walk::Hold;
     }
-    if s.sendable > 0 {
+    if s.sendable > 0 && s.stage != Stage::Unread {
         return if s.priced { Walk::Send(s.sendable) } else { Walk::Estimate(s.sendable) };
     }
     match &s.stage {
         Stage::Anchor { .. } | Stage::Close | Stage::Genesis => Walk::Upgrade,
         Stage::Closing { .. } | Stage::Continuing { .. } if !s.queued => Walk::Upgrade,
-        Stage::Closing { .. } | Stage::Continuing { .. } => Walk::Audit,
+        Stage::Closing { .. } | Stage::Continuing { .. } | Stage::Unread => Walk::Audit,
         Stage::Nothing | Stage::Done | Stage::Handed => Walk::Stop,
     }
 }
@@ -247,7 +256,7 @@ mod tests {
         assert_eq!(count(&Stage::Genesis, None), 1);
         assert_eq!(count(&Stage::Continuing { id: id() }, Some(Leg::Unsent)), 1, "the genesis not sent: still to send");
         assert_eq!(count(&Stage::Continuing { id: id() }, Some(Leg::Out)), 0, "the genesis sent: nothing more");
-        for s in [Stage::Done, Stage::Handed, Stage::Nothing] {
+        for s in [Stage::Done, Stage::Handed, Stage::Nothing, Stage::Unread] {
             assert_eq!(count(&s, None), 0, "{s:?}");
         }
     }
@@ -304,8 +313,12 @@ mod tests {
         let id = zikaron::hexfmt::encode(&book::entry_id(&g));
         let items = vec![g];
         let empty = crate::queue::Queue { chain: 7, ..Default::default() };
-        assert_eq!(stage(&items, None, Some(&me), &empty), Stage::Anchor { owed: 1 });
-        assert_eq!(owed(&items, None, &me, &empty), vec![id.clone()]);
+        let read = book::empty_fragment();
+        assert_eq!(stage(&items, Some(&read), Some(&me), &empty), Stage::Anchor { owed: 1 });
+        assert_eq!(owed(&items, Some(&read), &me, &empty), vec![id.clone()]);
+        assert_eq!(stage(&items, None, Some(&me), &empty), Stage::Unread, "the chain not read, and this home knows nothing of it: not taken for one not on chain; victim: one asked to send again what is on chain");
+        let queued = crate::queue::Queue { items: vec![crate::queue::Queued { id: id.clone(), at: 0, step: crate::queue::Step::Queued, chain: 7 }], ..empty.clone() };
+        assert_eq!(stage(&items, None, Some(&me), &queued), Stage::Anchor { owed: 1 }, "in this home's own queue: known here not to have gone out");
         let mut held = empty.clone();
         held.blocks.push(crate::queue::Block { id: id.to_ascii_uppercase().replace("0X", "0x"), tx: id.clone(), chain: 7, block: 9 });
         assert_eq!(stage(&items, None, Some(&me), &held), Stage::Close);
@@ -330,6 +343,8 @@ mod tests {
         for s in [Stage::Anchor { owed: 3 }, Stage::Close, Stage::Genesis] {
             assert_eq!(walk(&seen(s.clone())), Walk::Upgrade, "{s:?}: the stage's own step");
         }
+        assert_eq!(walk(&Seen { sendable: 2, priced: true, ..seen(Stage::Unread) }), Walk::Audit, "the chain not read: read first, nothing sent");
+        assert!(!Stage::Unread.pending() && Stage::Unread.step().is_none());
         assert_eq!(walk(&seen(Stage::Closing { id: id() })), Walk::Upgrade, "the closing succession not queued: queue it again");
         assert_eq!(walk(&Seen { queued: true, ..seen(Stage::Continuing { id: id() }) }), Walk::Audit, "queued and out: read the chain");
     }

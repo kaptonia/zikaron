@@ -15,7 +15,7 @@ This version includes every change up to preview 0.2.4.2 and the fixes made afte
 ### Upgrading from 0.2.4
 
 - **Install over it; existing data is used as it is**, with no step by hand; the same from 0.2.4.1 and 0.2.4.2. The formats of ledgers and record kits have not changed.
-- **OP Mainnet, Sepolia and OP Sepolia gain one public node**, run by dRPC. Where a chain's nodes are still exactly the ones it came with, it is added at the end of the list when the data folder opens; nodes you changed are left alone. Questions for these three chains therefore go to dRPC as well. To do without it, remove it under "Settings › Network"; it is not added again.
+- **Ethereum Mainnet, OP Mainnet, Sepolia and OP Sepolia gain one public node**, run by dRPC. Where a chain's nodes are still exactly the ones it came with, it is added at the end of the list when the data folder opens; nodes you changed are left alone. Questions for these four chains therefore go to dRPC as well. To do without it, remove it under "Settings › Network"; it is not added again.
 - **More chains get a log index node**: every chain the app has one for (Ethereum Mainnet, OP Mainnet, Base, Sepolia, OP Sepolia, Base Sepolia) with at least one public node gets it, including a chain read only through public nodes of your own, and one that read "Not in use" is used from then on. One removed is not added back. Chains whose nodes are all on this machine or a private network, and chains with a registry of your own, get none; where the nodes are all on this machine or a private network, that same address added by hand is not used either.
 - A test-mode data folder, when it opens, gets Base Sepolia as a watched chain once its contracts pass the check. A mainnet data folder does not get Base by itself; add it with "Add network" under "Settings › Network".
 - 0.2.4 still reads data this version has written, with the ledger, the keys and the settings all there; do not have both versions open on one data folder at once. Back on 0.2.4, that version does as it did: a chain whose nodes are all your own does not use its log index node, and a transaction that never reached a block is signed anew.
@@ -29,6 +29,7 @@ This version includes every change up to preview 0.2.4.2 and the fixes made afte
   - The same `anchor` run again answers, while the earlier transaction can still go out, the hash of that transaction as `tx`, no longer a new one.
   - A command through the desktop that is cut off by a lock or a quit, and may already have been sent or done, answers `E_OUTCOME_LOST`, exit 4, with the verb as `detail`; before, it answered `E_DESKTOP` with `detail` `CLOSED`.
   - `clean` lists the on-chain proofs folder beside each record package as a `proofs` row; `clean` and `kit-drop` refuse at once, deleting nothing, when a local file they have to change does not read.
+  - `migrate` on a ledger of the old law reads the chain first: with "Queue only" and no node to read, it answers `E_NO_ENDPOINT`, exit 4, and the queue stays as it is; before, it queued the old entries without reading the chain.
   - `log-index-add`, given the address the app comes with in another spelling, answers and keeps the app's own spelling as `url`, and answers `added` `false` when it is already there.
 
 ### Preset networks
@@ -59,7 +60,6 @@ This version includes every change up to preview 0.2.4.2 and the fixes made afte
 - Each log a log index node gives counts only once a node's receipt for that transaction holds it; a node whose receipt does not reads the range itself. What has been checked is not checked again.
 - Logs of the preset contracts are read from their deployment block, even when the start block given is earlier.
 - **A node that no longer keeps an old receipt counts as that node not having it**: the nodes are no longer said to disagree, and the whole reading is not slowed down.
-- **A node or REST service that keeps limiting or refusing is left alone for a while**, thirty seconds at most, then tried again; the other nodes are asked meanwhile and the reason is shown. One that refused for its key is tried at once when the API key changes.
 - A node that takes only a few questions at a time is asked in smaller batches, and a node that does not have the block asked for yet is waited for.
 - A node's answers count only once it has named its chain, and only if the chain is the right one.
 - A REST service that needs no key can be added without one; only Etherscan must have it.
@@ -103,6 +103,7 @@ This version includes every change up to preview 0.2.4.2 and the fixes made afte
 - When fetching a ledger, the backup file is one row: its name at the left, "Choose a file" at the right.
 - Choosing another file clears the last one's failure when restoring from a backup, importing a key file, or recovering the passcode with a backup. When a restore moves aside old files that do not open, the message saying the restore succeeded says where they went.
 - "Sync failed" at the lower left shows only when a sync could not read.
+- A ledger moved to the new law long ago is no longer said to wait for the move while its chain has not been read; the upgrade card gives a price, and goes on, only once it has.
 - "Last reconciled" says when; the self-check says "Passed" or what is missing; the line on the send card is now "Gas units".
 - The sidebar's small words are a step lighter in the dark, tips have a shadow, and names in a table are no longer squeezed away in a narrow window.
 

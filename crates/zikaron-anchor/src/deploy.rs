@@ -12,7 +12,7 @@ pub struct Row {
 }
 
 pub const ROWS: [Row; 7] = [
-    Row { name: "mainnet", chain_id: 1, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 26_087_229, nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
+    Row { name: "mainnet", chain_id: 1, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 26_087_229, nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://eth.drpc.org"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
     Row { name: "sepolia", chain_id: 11_155_111, registry: "0xC29410B882c4C3b77e33659d2f06ac563e7B08a3", from_block: 11_715_660, nodes: &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"], log_indexes: &["https://logs.galeed.xyz/sepolia"], block_ms: 12_000 },
     Row { name: "arbitrum-one", chain_id: 42_161, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 511_445_184, nodes: &["https://arb1.arbitrum.io/rpc", "https://arbitrum.gateway.tenderly.co"], log_indexes: &[], block_ms: 250 },
     Row { name: "op-mainnet", chain_id: 10, registry: "0x36Ea8A857a5FE813429d4D9947000C644A88809A", from_block: 157_735_914, nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism.drpc.org"], log_indexes: &["https://logs.galeed.xyz/optimism"], block_ms: 2_000 },
@@ -28,7 +28,8 @@ pub struct Added {
     pub shipped: &'static [&'static [&'static str]],
 }
 
-pub const ADDED: [Added; 3] = [
+pub const ADDED: [Added; 4] = [
+    Added { chain_id: 1, node: "https://eth.drpc.org", shipped: &[&["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io"]] },
     Added { chain_id: 11_155_111, node: "https://sepolia.drpc.org", shipped: &[&["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io"]] },
     Added { chain_id: 10, node: "https://optimism.drpc.org", shipped: &[&["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"]] },
     Added { chain_id: 11_155_420, node: "https://optimism-sepolia.drpc.org", shipped: &[&["https://sepolia.optimism.io", "https://optimism-sepolia.gateway.tenderly.co"]] },

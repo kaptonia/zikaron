@@ -201,7 +201,7 @@ fn an_answer_breaks_the_row_and_a_time_out_rests_the_node_at_once() {
     let limit: Result<W, Trouble> = Err(Trouble::Node(WORDS.into()));
     let hear = |got: &Result<W, Trouble>| {
         move_limit_clock(std::time::Duration::from_secs(1));
-        heard(place, place, M, got, false);
+        heard(place, M, got, false);
     };
     hear(&limit);
     hear(&limit);

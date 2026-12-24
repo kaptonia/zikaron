@@ -29,7 +29,7 @@ pub(super) fn upgrade(shell: &mut Shell) -> Result<(crate::upgradex::Stage, Enqu
     };
     let Some(me) = me else { return Ok((stage, held)) };
     match &stage {
-        Stage::Nothing | Stage::Done => Ok((stage, held)),
+        Stage::Nothing | Stage::Unread | Stage::Done => Ok((stage, held)),
         Stage::Handed => Err(crate::fault::Fault::known(crate::fault::Known::UpgradeHanded, me)),
         Stage::Anchor { .. } => {
             let owed = crate::upgradex::owed(&items, fragment.as_ref(), &me, &shell.queue);
@@ -64,6 +64,9 @@ pub(super) fn upgrade(shell: &mut Shell) -> Result<(crate::upgradex::Stage, Enqu
 
 pub(super) fn upgrade_cost(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
     let stage = upgrade_now(shell)?;
+    if stage == crate::upgradex::Stage::Unread {
+        return Err(crate::fault::Fault::known(crate::fault::Known::NotAudited, String::new()));
+    }
     let from = shell.anchor.ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::KeychainMissing, String::new()))?;
     let basis = shell.basis_chains();
     let writing = shell.settings.chain_id().or_else(|| basis.first().map(|(c, _, _)| *c)).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new()))?;

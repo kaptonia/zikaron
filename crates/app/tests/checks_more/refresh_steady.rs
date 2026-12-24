@@ -291,7 +291,8 @@ fn an_upgrade_step_queues_without_the_send_card() {
         })
         .expect("the settings");
     shell.endpoints = app::chainx::nodes_of(&shell.settings);
-    shell.upgrade = Some(app::upgradex::Stage::Anchor { owed: 1 });
+    super::upgrade_unread::read_with(&mut shell, &secret.address().expect("an address").hex(), &[]);
+    assert_eq!(shell.upgrade, Some(app::upgradex::Stage::Anchor { owed: 1 }));
     let (shell, up) = app::window::probe_upgrade_step(shell);
     assert!(!shell.queue.items.is_empty(), "the step queued what it owes: {:?}", shell.faults);
     assert!(!up, "and no send card came up");

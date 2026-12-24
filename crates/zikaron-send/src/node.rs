@@ -6,7 +6,7 @@ pub use zikaron_anchor::node::{
     IndexTable, Kind, Layer, MAX_HEAD_LAG, Next, next_after, node_why, NodeAddr, on_floor, ONE_ASK, one_ask,
     one_read, OneRead, open_each, open_nodes_with, read_index_table, read_index_table_by_default,
     read_logs_at, Reading, Refusal, refusal_of, Said, said, said_trouble, say_layers, sayable_all,
-    SEND_BACKOFF, serving, stand_together, Table, TIP_FACTS, tx_as_held, TX_FACTS, tx_known, wei, Wire,
+    SEND_BACKOFF, serving, Table, TIP_FACTS, tx_as_held, TX_FACTS, tx_known, wei, Wire,
 };
 pub(crate) use zikaron_anchor::node::{each_node, two_places, Open};
 

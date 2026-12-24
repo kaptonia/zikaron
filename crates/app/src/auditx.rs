@@ -398,7 +398,6 @@ pub fn scan_table(eps: &[Endpoint], basis_bytes: &[u8]) -> Result<(Scanned1, sca
 }
 
 pub fn scan_table_picked(eps: &[Endpoint], basis_bytes: &[u8], pick: &scan::Pick) -> Result<(Scanned1, scan::Emitters, Vec<String>), Unread> {
-    zikaron_send::node::stand_together(eps);
     let mut chains: Vec<u64> = eps.iter().map(|e| e.chain).collect();
     chains.sort_unstable();
     chains.dedup();

@@ -4648,6 +4648,8 @@ mod read_together;
 mod one_rule;
 #[path = "checks_more/refresh_steady.rs"]
 mod refresh_steady;
+#[path = "checks_more/upgrade_unread.rs"]
+mod upgrade_unread;
 #[path = "checks_more/motion_in_place.rs"]
 mod motion_in_place;
 #[path = "checks_more/alerts_attention.rs"]

@@ -3464,6 +3464,7 @@
     "crates/zikaron-anchor/src/trouble.rs",
     "crates/zikaron-anchor/tests/anchoring.rs",
     "crates/zikaron-anchor/tests/asking.rs",
+    "crates/zikaron-anchor/tests/both_down.rs",
     "crates/zikaron-anchor/tests/fact_tables.rs",
     "crates/zikaron-anchor/tests/fee_lower_median.rs",
     "crates/zikaron-anchor/tests/gaps.rs",
@@ -3472,7 +3473,6 @@
     "crates/zikaron-anchor/tests/named_facts.rs",
     "crates/zikaron-anchor/tests/places.rs",
     "crates/zikaron-anchor/tests/reading.rs",
-    "crates/zikaron-anchor/tests/whole_rest.rs",
     "crates/zikaron-send/src/agree.rs",
     "crates/zikaron-send/src/node.rs",
     "crates/zikaron-send/tests/names_kept.rs",
@@ -4227,6 +4227,10 @@
      "name": "work_on_every_item_at_once_keeps_order_and_survives_a_worker_that_panics"
     },
     {
+     "path": "crates/zikaron-anchor/tests/both_down.rs",
+     "name": "a_chain_whose_two_nodes_both_fail_is_still_asked_for_what_was_not_asked_before"
+    },
+    {
      "path": "crates/zikaron-anchor/tests/fact_tables.rs",
      "name": "tables_given_once_are_what_every_answer_is_compared_by_and_one_left_empty_is_this_products_own"
     },
@@ -4329,42 +4333,6 @@
     {
      "path": "crates/zikaron-anchor/tests/reading.rs",
      "name": "the_chain_is_read_through_this_crate_alone"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_batch_sent_to_a_node_resting_whole_carries_one_question"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_node_limiting_one_method_or_answering_between_limits_never_rests_whole"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_node_that_limits_every_method_rests_as_one_and_is_asked_a_few_dozen_times_in_nine_minutes"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_node_that_limits_everything_rests_whole_beside_another_and_never_where_it_is_the_only_one_serving"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_node_that_turns_everything_away_is_tried_with_one_question_and_the_rest_doubles"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_rest_of_the_whole_node_probes_once_doubles_to_thirty_seconds_and_ends_whole_at_an_answer"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_rest_service_rests_by_chain_and_by_the_key_it_was_asked_with"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "a_service_that_turns_every_question_away_by_status_rests_whole_and_is_named_with_that_status"
-    },
-    {
-     "path": "crates/zikaron-anchor/tests/whole_rest.rs",
-     "name": "one_kind_turned_away_a_busy_server_a_batch_refused_whole_and_a_node_alone_rest_nothing"
     },
     {
      "path": "crates/zikaron-send/src/agree.rs",
@@ -13503,7 +13471,8 @@
    "why": "this product's own move of its ledger from its first law to its second (`zikaron/1` to `zikaron/2`, law §12.6), read off its own ledger and chain; no other product of the family has that law to move from.",
    "paths": [
     "crates/app/src/action/upgrade.rs",
-    "crates/app/src/upgradex.rs"
+    "crates/app/src/upgradex.rs",
+    "crates/app/tests/checks_more/upgrade_unread.rs"
    ]
   },
   {
