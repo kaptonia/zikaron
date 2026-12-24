@@ -8,6 +8,7 @@ use zikaron_send::{Code, Trouble, Why};
 pub enum Fail {
     Send(Trouble),
     Seal(zikaron_seal::Trouble),
+    Out { tx: String, why: Box<Fail> },
 }
 
 impl From<Trouble> for Fail {
@@ -28,10 +29,15 @@ impl zikaron_send::End for Home<'_> {
     type Fail = Fail;
 
     fn code_of(f: &Fail) -> Option<String> {
-        Some(match f {
-            Fail::Send(t) => t.code.as_str().to_string(),
-            Fail::Seal(t) => crate::sealed::word(t.code),
-        })
+        match f {
+            Fail::Send(t) => Some(t.code.as_str().to_string()),
+            Fail::Seal(t) => Some(crate::sealed::word(t.code)),
+            Fail::Out { why, .. } => Home::code_of(why),
+        }
+    }
+
+    fn put_out(f: Fail, tx: &str) -> Fail {
+        Fail::Out { tx: tx.to_string(), why: Box::new(f) }
     }
 
     fn read_queue(&self) -> Result<zikaron_seal::queue::Queue, Fail> {
@@ -111,6 +117,13 @@ impl zikaron_send::End for Writing<'_> {
         match f {
             Gate::Fail(f) => Home::code_of(f),
             Gate::Tail => None,
+        }
+    }
+
+    fn put_out(f: Gate, tx: &str) -> Gate {
+        match f {
+            Gate::Fail(f) => Gate::Fail(Home::put_out(f, tx)),
+            Gate::Tail => Gate::Tail,
         }
     }
 
@@ -198,6 +211,7 @@ pub fn export_gate(r: &crate::sealed::Reading) -> Result<zikaron_send::gate::Pas
             Fail::Seal(t) => crate::sealed::refused(&t),
             Fail::Send(t) if matches!(t.code, Code::NotFetched | Code::NewerElsewhere | Code::Broken) => read_only(&t),
             Fail::Send(t) => chain_refused(&t, &at),
+            out @ Fail::Out { .. } => refused(out),
         }
     };
     let cli = r.machine_settings().map_err(|t| crate::sealed::refused(&t))?;
@@ -268,12 +282,18 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
     let queue = home.read_queue()?;
-    let (queue, unread) = match ground.chain_id() {
-        Some(chain) if cli.cli_anchor == zikaron_seal::machine::CliAnchor::Send && batch::out_first(&queue).is_none() => {
-            let at = Place::of(&ground, chain)?;
+    let leaves = cli.cli_anchor == zikaron_seal::machine::CliAnchor::Queue;
+    let (queue, unread) = match ground.chain_id().map(|chain| (chain, Place::of(&ground, chain))) {
+        Some((_, Err(_))) if leaves => (queue, None),
+        Some((chain, at)) if batch::out_first(&queue).is_none() => {
+            let at = at?;
             let published: Vec<String> = home.last_anchored()?.map(|a| a.rows.into_iter().map(|(id, _)| id.to_ascii_lowercase()).collect()).unwrap_or_default();
             let facts = Home(home);
-            zikaron_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| zikaron_send::keep::owed_on(&at.eps, chain, &at.registry, &zikaron_send::sites::of(&ground, chain), ground.from_block(), pile, &facts))?
+            let read = zikaron_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| zikaron_send::keep::owed_on(&at.eps, chain, &at.registry, &zikaron_send::sites::of(&ground, chain), ground.from_block(), pile, &facts));
+            match read {
+                Err(_) if leaves && queue.sendable() > 0 => (queue, None),
+                read => read?,
+            }
         }
         _ => (queue, None),
     };
@@ -321,15 +341,12 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
             let ask = gate_ask(home.home(), &ground, Some(home.author.clone()))?;
             let sent = match batch::anchor(&Home(home), b, &signer, Some(est.gas), est.fees, ask) {
                 Ok(s) => s,
-                Err(f) => match batch::out_on(&home.read_queue()?, &ids, chain) {
-                    Some((txs, _, _)) => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),
-                    None => {
-                        if let Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { agreed, .. }, .. }) = &f {
-                            seen_on_chain(home, agreed, chain)?;
-                        }
-                        return Err(f);
+                Err(f) => {
+                    if let Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { agreed, .. }, .. }) = &f {
+                        seen_on_chain(home, agreed, chain)?;
                     }
-                },
+                    return Err(f);
+                }
             };
             let txs = sent.ids.first().and_then(|id| sent.queue.step_on(id, chain)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
             let nonce = sent.ids.first().and_then(|id| sent.queue.step_on(id, chain)).and_then(zikaron_seal::queue::Step::nonce);
@@ -358,13 +375,7 @@ fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, i
     let signer = Key32(home.key);
     let sender = Sender { from: stuck.from, registry: at.registry };
     let nonce = stuck.nonce;
-    let sent = match batch::again(&Home(home), b, stuck, fees, &signer, ask) {
-        Ok(s) => s,
-        Err(f) => match batch::out_on(&home.read_queue()?, &ids, stuck_chain).map(|(txs, _, _)| txs) {
-            Some(txs) if txs != before => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),
-            _ => return Err(f),
-        },
-    };
+    let sent = batch::again(&Home(home), b, stuck, fees, &signer, ask)?;
     let txs = sent.ids.first().and_then(|id| sent.queue.step_on(id, sent.chain)).and_then(zikaron_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
     settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, None, wait, Some(sender), Some(nonce))
 }
@@ -386,6 +397,7 @@ fn fail_said(f: &Fail) -> String {
     match f {
         Fail::Send(t) => said(&t.why),
         Fail::Seal(t) => t.tail.clone(),
+        Fail::Out { why, .. } => fail_said(why),
     }
 }
 
@@ -509,6 +521,7 @@ fn gate_answer(judged: Result<(), Fail>) -> Option<Answer> {
 
 fn refused(f: Fail) -> Answer {
     match f {
+        Fail::Out { tx, why } => verbs::tx_unheard(&tx, &fail_said(&why)),
         Fail::Seal(t) => crate::sealed::refused(&t),
         Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { names, tx, block, .. }, .. }) => verbs::on_chain(&names, &tx, block),
         Fail::Send(Trouble { code: Code::TooEarly, why: Why::TooEarly { chain, head_time, after }, .. }) => verbs::too_early(&verbs::fence_detail(chain, head_time, after)),

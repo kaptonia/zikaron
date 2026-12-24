@@ -5,6 +5,45 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
     Ok(())
 }
 
+const DOOR_READS: [&str; 17] = [
+    "kit-verify", "face-table", "face-joined", "key-list", "vault-backup-peek", "home-measure", "anchor-estimate", "reconcile", "tail-check", "self-check", "chain-list", "chain-test", "chain-bridge-list", "publish-check", "kit-copies", "repo-check", "held-list",
+];
+
+const DOOR_LOOK: [(&str, &str); 24] = [
+    ("anchor", "anchor-resume"),
+    ("anchor-resume", "anchor-resume"),
+    ("anchor-bump", "anchor-resume"),
+    ("chain-bridge", "chain-bridge-list"),
+    ("chain-add", "chain-list"),
+    ("chain-remove", "chain-list"),
+    ("chain-move", "chain-list"),
+    ("rest-add", "chain-list"),
+    ("rest-remove", "chain-list"),
+    ("endpoints-set", "chain-list"),
+    ("log-index-add", "chain-list"),
+    ("log-index-remove", "chain-list"),
+    ("key-new", "key-list"),
+    ("key-import", "key-list"),
+    ("key-label", "key-list"),
+    ("identity-switch", "key-list"),
+    ("role-switch", "key-list"),
+    ("kit-export", "kit-copies"),
+    ("kit-link", "kit-copies"),
+    ("kit-drop", "kit-copies"),
+    ("held-import", "held-list"),
+    ("held-note", "held-list"),
+    ("held-upstream", "held-list"),
+    ("repo-add", "repo-check"),
+];
+
+pub fn door_cut(verb: &str, args: &[(String, String)]) -> crate::door::Cut {
+    let given = |f: &str| args.iter().any(|(k, v)| k == f && !v.is_empty());
+    let reads = DOOR_READS.contains(&verb) && !given("originals-to");
+    let face = verb.starts_with("face-").then_some("face-table");
+    let look = DOOR_LOOK.iter().find(|(v, _)| *v == verb).map(|(_, l)| *l).or(face);
+    crate::door::Cut { reads, look: look.map(|l| crate::lang::both_of(|| crate::lang::fill1(crate::lang::Key::DoorLookWith, l))) }
+}
+
 pub fn on_chain(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(String, u64)> {
     use crate::ledgerx::Lamp;
     let report = shell.audit.as_ref().map(|a| a.report.clone()).unwrap_or(zikaron::json::Value::Null);

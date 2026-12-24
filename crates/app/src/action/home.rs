@@ -116,6 +116,21 @@ pub fn reopen_here(shell: &mut Shell, root: &std::path::Path) -> Result<crate::l
     open_home_at(shell, &root.display().to_string(), false)
 }
 
+pub fn pen_again(shell: &mut Shell) -> bool {
+    let reads = shell.lock.as_ref().is_some_and(|l| l.mode() == crate::lock::Mode::Reader);
+    if !reads || shell.old_view.is_some() || shell.rekeying || shell.swapping {
+        return false;
+    }
+    let Some(root) = shell.home.as_ref().filter(|h| crate::lock::turn_free(h, shell.machine.cli_alone.is_some())).map(|h| h.root().to_path_buf()) else { return false };
+    match reopen_here(shell, &root) {
+        Ok(mode) => mode.writable(),
+        Err(f) => {
+            shell.faults.push(f);
+            false
+        }
+    }
+}
+
 pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mode, crate::fault::Fault> {
     let at = crate::home::landing(root)?;
     crate::home::may_open_at(&at)?;

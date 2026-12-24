@@ -77,3 +77,52 @@ fn anchor_through_the_door_with_nothing_to_go_awaits_the_batch_out() {
     assert!(matches!(app::door::turn_of(&shell, &req), Ok(app::door::Turn::Await)), "the batch out is awaited");
     let _ = std::fs::remove_dir_all(&at);
 }
+
+#[test]
+fn the_sync_failed_line_is_put_up_and_taken_down_by_sync_alone() {
+    if super::alone_in(module_path!(), "the_sync_failed_line_is_put_up_and_taken_down_by_sync_alone") {
+        return;
+    }
+    let (mut shell, at) = home_at("sync", 0x44);
+    let lands = |shell: &mut app::shell::Shell, a: Action| {
+        let kind = match apply(shell, a) {
+            Applied::Started(k) => k,
+            other => panic!("{other:?}"),
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while shell.tasks.in_flight(kind) {
+            assert!(std::time::Instant::now() < until, "landed");
+            let _ = shell.drain();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = shell.drain();
+    };
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
+    shell.endpoints = vec![app::chainx::Endpoint::at(31337, "http://127.0.0.1:9")];
+    let faults = shell.faults.len();
+    lands(&mut shell, Action::ReadBook { address: format!("0x{}", "77".repeat(20)), dir: String::new() });
+    assert!(shell.status.is_none(), "victim: one whose page stands as it was, told that syncing failed: {:?} after {:?}", shell.status, shell.faults.get(faults..));
+    lands(&mut shell, Action::ReadChain);
+    assert_eq!(shell.status_from, Some(app::task::Kind::Chain));
+    assert!(shell.status.is_some());
+    let _ = std::fs::remove_dir_all(&at);
+}
+
+#[test]
+fn a_passcode_typed_two_ways_a_self_check_and_the_last_reconcile_say_what_they_are() {
+    if super::alone_in(module_path!(), "a_passcode_typed_two_ways_a_self_check_and_the_last_reconcile_say_what_they_are") {
+        return;
+    }
+    use app::lang::{fill1, t, Key};
+    let (mut shell, at) = home_at("words", 0x45);
+    match apply(&mut shell, Action::ChangePin { old: "27618394".into(), pin: "11112222".into(), again: "11112223".into() }) {
+        Applied::Trouble(f) => assert_eq!((f.human(), f.next()), (t(Key::FaultWhatPinsDiffer), t(Key::FaultNextPinsDiffer).to_string()), "a passcode, not a password"),
+        other => panic!("{other:?}"),
+    }
+    let mut r = app::probe::run().expect("the self-check");
+    r.missing.clear();
+    assert_eq!(r.outcome(), t(Key::AuditPass));
+    r.missing = vec!["mono"];
+    assert_eq!(r.outcome(), fill1(Key::SelfCheckLacks, "mono"), "or what it lacks, by name");
+    let _ = std::fs::remove_dir_all(&at);
+}

@@ -93,7 +93,7 @@ impl Win {
                 _ => None,
             };
             let (said, tone) = match o.result {
-                Ok(Done::Check(r)) => (fill2(Key::SaidSelfCheck, &r.found().to_string(), &r.marks.to_string()), Tone::Note),
+                Ok(Done::Check(r)) => (if r.missing.is_empty() { t(Key::SaidSelfCheck).to_string() } else { r.outcome() }, if r.missing.is_empty() { Tone::Note } else { Tone::Bad }),
                 Ok(Done::Archive { bytes, items, .. }) => (fill2(Key::SaidMeasured, &size_say(bytes), &items.to_string()), Tone::Note),
                 Ok(Done::Chain { gas_wei, .. }) => match gas_wei {
                     Some(w) => (fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w))), Tone::Note),

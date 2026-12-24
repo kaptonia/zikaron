@@ -414,3 +414,50 @@ fn writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves
     drop(next);
     let _ = std::fs::remove_dir_all(&at);
 }
+
+#[test]
+fn a_window_that_reads_writes_once_the_first_is_gone() {
+    if super::alone_in(module_path!(), "a_window_that_reads_writes_once_the_first_is_gone") {
+        return;
+    }
+    let at = base("again");
+    let root = at.join("home");
+    let mut first = author(&root);
+    let _ = first.drain();
+    let reader = || {
+        let mut w = window();
+        assert!(matches!(apply(&mut w, Action::OpenHome { root: root.display().to_string() }), Applied::Homed { mode: app::lock::Mode::Reader, .. }));
+        let _ = w.drain();
+        w
+    };
+    let writes = |w: &app::shell::Shell| w.lock.as_ref().map(|l| l.mode()) == Some(app::lock::Mode::Writer);
+    let (mut by_press, by_focus, by_click) = (reader(), reader(), reader());
+    let before = home_bytes(&root);
+    assert!(!app::action::pen_again(&mut by_press) && !writes(&by_press), "the first is still open: this one goes on reading");
+    assert!(matches!(apply(&mut by_press, Action::Annotate { subject: String::new(), note_md: "n".into() }), Applied::Trouble(_)));
+    assert_eq!(home_bytes(&root), before, "and writes nothing");
+    let there = first.queue.items.len();
+    assert!(matches!(apply(&mut first, Action::Annotate { subject: String::new(), note_md: "written by the first".into() }), Applied::Annotated(_)));
+    let _ = first.drain();
+    drop(first);
+    let events = |e: Vec<zikaron_ui::egui::Event>, w: app::shell::Shell| {
+        let ctx = zikaron_ui::egui::Context::default();
+        let _ = zikaron_ui::skin::dress(&ctx);
+        let steps = std::iter::once((0.1, e)).chain((0..5).map(|_| (0.1, Vec::new()))).collect();
+        app::window::probe_shell_input(&ctx, w, app::nav::Place::View(app::nav::View::Works, 0), steps, 1180.0, 800.0).0
+    };
+    let idle = events(Vec::new(), by_focus);
+    assert!(!writes(&idle), "never asked for on its own: no timer takes it");
+    let by_focus = events(vec![zikaron_ui::egui::Event::WindowFocused(true)], idle);
+    assert!(writes(&by_focus) && matches!(by_focus.banner(), app::shell::Banner::None), "victim: one who closed the other window as the notice said, and still could not write: {:?}", by_focus.banner());
+    assert_eq!(by_focus.queue.items.len(), there + 1, "the home read anew, with what the first wrote since");
+    drop(by_focus);
+    let at_press = zikaron_ui::egui::Event::PointerButton { pos: zikaron_ui::egui::pos2(1170.0, 790.0), button: zikaron_ui::egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+    let by_click = events(vec![at_press], by_click);
+    assert!(writes(&by_click), "a press in it asks too");
+    drop(by_click);
+    assert!(matches!(apply(&mut by_press, Action::Annotate { subject: String::new(), note_md: "written by the second".into() }), Applied::Annotated(_)), "a write asks once more before it is refused");
+    assert!(writes(&by_press));
+    drop(by_press);
+    let _ = std::fs::remove_dir_all(&at);
+}

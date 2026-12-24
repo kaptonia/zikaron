@@ -211,6 +211,7 @@ pub(super) fn endpoints_changed(shell: &mut Shell) {
     shell.tasks.nodes_moved();
     shell.chain_read_at = None;
     shell.status = None;
+    shell.status_from = None;
     shell.chain = None;
     shell.failed.remove(&crate::task::Kind::Chain);
     let served = shell.settings.chain_id().map_or(!shell.endpoints.is_empty(), |c| shell.endpoints.iter().any(|e| e.chain == c));

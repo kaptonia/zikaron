@@ -73,7 +73,8 @@ Each line: reason, exit, when.
 - `E_WOULD_BREAK` 1: the entry would add a chain finding (`entryId`, `names`; `token` `NOT_IN_LINEAGE` for a key outside the lineage).
 - `E_GRANT_FILE` 1: a grant file or package does not open (`token`).
 - `E_GAS_REFUSED` 1: the node refused the gas estimate for the call itself, or past the ceiling.
-- `E_DESKTOP` 4: `--home` got no answer; `detail` one of `NOT_OPEN`, `CLOSED`, `PATH_TOO_LONG`, `NOT_YOU`, `BROKEN`, `NO_MACHINE`, `ALONE`.
+- `E_OUTCOME_LOST` 4: through the desktop, the desktop locked, quit or left the data folder after this was begun (`detail` the verb): it may have been done or sent. Look before running it again; stderr names the verb to look with.
+- `E_DESKTOP` 4: `--home` got no answer, and nothing was begun or only read; `detail` one of `NOT_OPEN`, `CLOSED`, `PATH_TOO_LONG`, `NOT_YOU`, `BROKEN`, `NO_MACHINE`, `ALONE`.
 - `E_ON_DESKTOP` 1: done on the desktop only (`init --ledger` naming a home with no entry yet; `key-words`, `key-primary`, `vault-reseal`; `key-export`, `key-delete`, `vault-status`, `vault-backup`, `vault-reset` with `--home`).
 - `E_NO_DESK` 4: this command line is not joined to the desktop's actions.
 - `E_QUEUED` 3: `anchor` on a home whose setting leaves sending to the user (`count`).
@@ -183,7 +184,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `chain-move`: make an added chain the writing chain; needs `--chain`; `chain`, `queued`.
 - `chain-bridge`: deposit ETH from Ethereum Mainnet (Sepolia in test mode) to an L2 by its official bridge; needs `--amount` (`all`, or ETH with at most 18 decimals); `--to-chain`; `--estimate on` prices only: `amount`, `bridge`, `expectSecs`, `feeCap`, `fromChain`, `held`, `toChain`; sent: `id`, `tx`, `fromChain`, `toChain`, `amount` (wei); a route with a deposit not yet arrived `E_BRIDGE_IN_FLIGHT`.
 - `chain-bridge-list`: the home's deposits in flight; `--scan on` takes them back from the chain, `--tx` with `--chain` by hash; `flows` (each `id`, `from`, `to`, `amount`, `key`, `state` `signing`, `sent`, `arriving`, `late`, `unfinished` or `failed`, `tx`, `arriveTx`, `began`, `expectAt`, `unread`), `scanned` (each `chain`, `to`, `fromBlock`, `toBlock`, `found`, `added`), `found?`, `unread?`; a row not read `E_UNCHECKED` 4.
-- `rest-add`: a REST row on a chain (`--rest-key-file` its key); needs `--chain`, `--base`; `chain`, `base`, `added`.
+- `rest-add`: a REST row on a chain (`--rest-key-file` its key; only Etherscan must have one); needs `--chain`, `--base`; `chain`, `base`, `added`.
 - `rest-remove`: remove a REST row; needs `--chain`, `--base`; `chain`, `base`, `left`.
 - `log-index-add`: a log index node on a chain, asked for logs alone; needs `--chain`, `--url`; `chain`, `url`, `added`.
 - `log-index-remove`: remove a log index node; needs `--chain`, `--url`; `chain`, `left`.
@@ -393,7 +394,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - Verbs: `init`, `history`, `grant`, `revoke`, `annotate`, `retract`, `anchor`, `kit-export`, `kit-verify`, `grant-package`, `clean`, `migrate`, the face verbs, and every local verb but `key-export`, `key-delete`, `key-words`, `key-primary`, `vault-status`, `vault-backup`, `vault-reset`, `vault-reseal` (those answer `E_ON_DESKTOP`); the rest take no `--home`.
 - Each takes `--home` and its `homeFlags` only (`contract`); a local verb takes no `--data` with `--home`.
 - A request lacking a flag its action needs: `E_DOOR_UNREAD` (`<verb> --<flag>`).
-- No door for the folder (locked, not running, another role or identity): `E_DESKTOP` `NOT_OPEN`; "With a credential" on: `ALONE`; closed meanwhile: `CLOSED`.
+- No door for the folder (locked, not running, another role or identity): `E_DESKTOP` `NOT_OPEN`; "With a credential" on: `ALONE`; closed before the request was begun, or while it only read: `CLOSED`. Closed after it was begun: `E_OUTCOME_LOST`, exit 4. Another data folder opened meanwhile: what was begun is finished and answered first.
 - Refusals carry the reason the command line gives the same cause; a cause of the desktop's own is `E_` + its code.
 
 ## 12 · With a credential
@@ -404,7 +405,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - Local verbs: `--data <machine folder>` (the folder holding the vault); the command line opens that vault and runs the desktop's action without a window; `--ledger <home>` names the home that must be open (`E_HOME_NOT_OPEN`).
 - `init --ledger <home>`: `E_NOT_EMPTY` with entries, `E_ON_DESKTOP` without.
 - Order of refusals: `E_CREDENTIAL_MISSING`, `E_CREDENTIAL_EXPIRED`, `E_CREDENTIAL_SHAPE`, `E_CREDENTIAL_PASS_MISSING`, `E_CREDENTIAL_PASS_UNKNOWN`; then `E_HOME_HELD`, `E_HOME_OTHER_MACHINE`; then the write gates: read-only mark, the ledger's last position (`E_TIP_FORKED`), a broken chain (`E_READ_ONLY`), handed off (`E_HANDED_OFF`).
-- `anchor --ledger <home>` sends the queue by the home's setting (*Send automatically* or `E_QUEUED`); nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`; when the ledger holds entries the queue does not know and the chain's records do not read, `E_SEND_REFUSED` with that read's own `token` (exit 4), not `QUEUE_EMPTY`.
+- `anchor --ledger <home>` compares the queue with the ledger, then sends it by the home's setting (*Send automatically*, or `E_QUEUED` with the count, the queue's own when the chain does not read); nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`; when the ledger holds entries the queue does not know and the chain's records do not read, `E_SEND_REFUSED` with that read's own `token` (exit 4), not `QUEUE_EMPTY`.
 - `face-consent` signs only while putting on chain from the command line is set to send (`E_CLI_QUEUE_ONLY` otherwise); a plain folder with a key has no such setting and is refused.
 - `kit-export`, `grant-package --out`, `mirror-export` from a home pass the exit gate first, judged alike on every chain an entry may be anchored on: `E_UNREACHABLE` for a chain not read, `E_ENDPOINTS_DISAGREE` (`token` `DISAGREE`) for a chain whose nodes disagree; `E_SCAN`, `E_READ_ONLY` `NEWER_ELSEWHERE`.
 - `hand-over`, `take-over` move a plain ledger between places; a plain folder the desktop adopted answers `E_ADOPTED`.

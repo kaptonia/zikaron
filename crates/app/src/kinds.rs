@@ -58,6 +58,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub fn syncs(self) -> bool {
+        matches!(self, Kind::Chain | Kind::Audit | Kind::Review)
+    }
+
     pub fn waited_at_quit(self) -> bool {
         match self {
             Kind::Keystore | Kind::Backup | Kind::Kit | Kind::Badge | Kind::Vault | Kind::Reconcile | Kind::Migrate | Kind::Seat | Kind::Extract | Kind::Clean | Kind::Keep => true,

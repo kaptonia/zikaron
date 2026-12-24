@@ -1134,6 +1134,9 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
+    if a.takes_turn() {
+        self::home::pen_again(shell);
+    }
     if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && shell.machine.cli_anchor != zikaron_seal::machine::CliAnchor::Send {
         return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
     }

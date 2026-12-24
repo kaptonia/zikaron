@@ -1,5 +1,5 @@
 use egui::{Pos2, Rect, Vec2};
-use zikaron_ui::{card, fold, menu};
+use zikaron_ui::{card, fold, formparts, menu};
 
 const SCREEN: Vec2 = Vec2::new(800.0, 600.0);
 
@@ -89,7 +89,6 @@ fn a_fold_of_its_own_is_brought_into_view_as_it_opens() {
 
 #[test]
 fn a_fold_opened_over_a_bottom_bar_ends_above_the_bar() {
-    use zikaron_ui::formparts;
     let bar = 14.0 + zikaron_ui::tokens::KEY_H + 16.0;
     let mut f = Frames::new();
     let mut got = (Rect::NOTHING, Rect::NOTHING, Rect::NOTHING);
@@ -194,4 +193,33 @@ fn a_row_that_comes_while_the_window_scrolls_on_its_own_still_opens_in() {
         alphas.push(a.unwrap_or(0));
     }
     assert!(alphas.iter().any(|a| *a < 250), "the new row opens in while the window scrolls on its own: {alphas:?}");
+}
+
+#[test]
+fn the_key_that_leaves_a_page_stands_at_the_left_end_of_its_row_as_in_a_sheet() {
+    let ctx = egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 500.0));
+    let mut at = Vec::new();
+    for bar in [true, false] {
+        for _ in 0..3 {
+            at.clear();
+            let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let row = |ui: &mut egui::Ui| {
+                    let go = zikaron_ui::button::key(ui, "确认", zikaron_ui::button::Role::Primary, true).rect;
+                    let leave = zikaron_ui::sheet::leave(ui, "取消", true).rect;
+                    (go, leave)
+                };
+                let whole = ui.max_rect();
+                let (go, leave) = if bar { formparts::page_bar(ui, row) } else { zikaron_ui::sheet::page_keys_here(ui, row) };
+                at.push((whole, go, leave));
+                let after = zikaron_ui::sheet::leave(ui, "另一枚", true).rect;
+                at.push((whole, after, after));
+            });
+        }
+        let (whole, go, leave) = at[0];
+        assert!((leave.left() - whole.left()).abs() < 1.0 && (go.right() - whole.right()).abs() < 1.0, "bar {bar}: {leave:?} {go:?} in {whole:?}");
+        assert!((leave.center().y - go.center().y).abs() < 0.6 && leave.right() < go.left(), "on one line: {leave:?} {go:?}");
+        assert!((at[1].1.center().y - go.center().y).abs() > 1.0, "a key drawn after the row is not taken into it");
+    }
 }

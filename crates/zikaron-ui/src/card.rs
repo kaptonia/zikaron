@@ -120,13 +120,13 @@ pub fn flat_title(ui: &mut egui::Ui, s: &str) {
 }
 
 pub fn group_title(ui: &mut egui::Ui, s: &str) {
-    indented(ui, paint::wrapped(ui, s, egui::FontId::new(Type::Small.size(), crate::fonts::strong()), c(C::Ink2), Type::Small.line(), ui.available_width() - 4.0));
+    indented(ui, paint::wrapped(ui, s, egui::FontId::new(Type::Small.size(), crate::fonts::strong()), c(C::Ink2), Type::Small.line(), ui.available_width() - lead(ui)));
     ui.add_space((8.0 - ui.spacing().item_spacing.y).max(0.0));
 }
 
 pub fn group_head<R>(ui: &mut egui::Ui, s: &str, trail: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let (_, r) = crate::width::then_at(ui, tokens::KEY_H, trail, |ui, room| {
-        indented(ui, paint::wrapped(ui, s, egui::FontId::new(Type::Small.size(), crate::fonts::strong()), c(C::Ink2), Type::Small.line(), room - 4.0));
+        indented(ui, paint::wrapped(ui, s, egui::FontId::new(Type::Small.size(), crate::fonts::strong()), c(C::Ink2), Type::Small.line(), room - lead(ui)));
     });
     ui.add_space((8.0 - ui.spacing().item_spacing.y).max(0.0));
     r
@@ -135,9 +135,10 @@ pub fn group_head<R>(ui: &mut egui::Ui, s: &str, trail: impl FnOnce(&mut egui::U
 pub fn chain_head<R>(ui: &mut egui::Ui, name: &str, sub: &str, pills: &[(&str, crate::palette::Tone)], trail: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let (_, r) = crate::width::then_at(ui, tokens::KEY_H, trail, |ui, room| {
         ui.spacing_mut().item_spacing.x = tokens::S2;
-        ui.add_space(4.0);
-        let lead = paint::galley(ui, name, Type::Body, c(C::Ink));
-        let lead_w = lead.size().x.min((room - 4.0).max(0.0));
+        let from = lead(ui);
+        ui.add_space(from);
+        let words = paint::galley(ui, name, Type::Body, c(C::Ink));
+        let lead_w = words.size().x.min((room - from).max(0.0));
         let (at, _) = ui.allocate_exact_size(vec2(lead_w, Type::Body.line()), egui::Sense::hover());
         let p = ui.painter().clone();
         let _ = paint::at(&p, ui, at.left_center(), egui::Align2::LEFT_CENTER, name, Type::Body, c(C::Ink), lead_w);
@@ -154,13 +155,18 @@ pub fn chain_head<R>(ui: &mut egui::Ui, name: &str, sub: &str, pills: &[(&str, c
 
 pub fn group_foot(ui: &mut egui::Ui, s: &str) {
     ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
-    indented(ui, paint::wrapped(ui, s, Type::Small.font(), c(C::Ink2), Type::Small.line(), ui.available_width() - 4.0));
+    indented(ui, paint::wrapped(ui, s, Type::Small.font(), c(C::Ink2), Type::Small.line(), ui.available_width() - lead(ui)));
+}
+
+fn lead(ui: &egui::Ui) -> f32 {
+    if crate::sheet::inside(ui.ctx()) { 0.0 } else { 4.0 }
 }
 
 fn indented(ui: &mut egui::Ui, words: std::sync::Arc<egui::Galley>) {
-    let size = vec2(4.0 + words.size().x, words.size().y);
+    let from = lead(ui);
+    let size = vec2(from + words.size().x, words.size().y);
     crate::width::cell(ui, size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.add_space(4.0);
+        ui.add_space(from);
         ui.add(egui::Label::new(words));
     });
 }

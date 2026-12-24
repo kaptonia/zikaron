@@ -267,17 +267,10 @@ pub fn show<T, B, F>(ctx: &egui::Context, spec: Spec, state: &mut T, body: impl 
                 let left_id = id.with("left-w");
                 let left = ui.ctx().data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
                 ui.ctx().data_mut(|d| d.insert_temp(foot_row_id(), FootRow { row, left: None }));
-                let keys = ui.scope_builder(egui::UiBuilder::new().max_rect(row.with_min_x((row.left() + left).min(row.right()))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                let keys = ui.scope_builder(row_ui(row, left), |ui| {
                     ui.spacing_mut().item_spacing.x = tokens::S2;
-                    let keys = foot(ui, state);
-                    let leave = ui.ctx().data(|d| d.get_temp::<FootRow>(foot_row_id())).and_then(|f| f.left);
-                    ui.ctx().data_mut(|d| d.remove::<FootRow>(foot_row_id()));
+                    let (keys, leave) = with_leave(ui, left_id, left, |ui| foot(ui, state));
                     let laid = leave.map_or(ui.min_rect(), |c| c.union(ui.min_rect()));
-                    let took = leave.map_or(0.0, |c| c.width() + LEAVE_APART);
-                    if (took - left).abs() > 0.5 {
-                        ui.ctx().data_mut(|d| d.insert_temp(left_id, took));
-                        ui.ctx().request_discard("the keys that leave a sheet take the left of its row");
-                    }
                     let pressed: Vec<Rect> = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).filter(|w| w.sense.senses_click() && laid.expand(0.5).contains_rect(w.interact_rect)).map(|w| w.rect).collect());
                     let beside = if leave.is_some() { row.width() - (ui.min_rect().left() - row.left() - left) + 2.0 * tokens::SHEET_SIDE } else { 0.0 };
                     let asked = keys_width(&pressed).max(beside);
@@ -388,6 +381,43 @@ pub fn leave(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let left = Some(left.map_or(resp.rect, |l| l.union(resp.rect)));
     ui.ctx().data_mut(|d| d.insert_temp(foot_row_id(), FootRow { row, left }));
     resp
+}
+
+fn row_ui(row: Rect, left: f32) -> egui::UiBuilder {
+    egui::UiBuilder::new().max_rect(row.with_min_x((row.left() + left).min(row.right()))).layout(egui::Layout::right_to_left(egui::Align::Center))
+}
+
+fn with_leave<R>(ui: &mut egui::Ui, left_id: egui::Id, left: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> (R, Option<Rect>) {
+    let keys = add(ui);
+    let leave = ui.ctx().data(|d| d.get_temp::<FootRow>(foot_row_id())).and_then(|f| f.left);
+    ui.ctx().data_mut(|d| d.remove::<FootRow>(foot_row_id()));
+    let took = leave.map_or(0.0, |c| c.width() + LEAVE_APART);
+    if (took - left).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(left_id, took));
+        ui.ctx().request_discard("the keys that leave take the left of their row");
+    }
+    (keys, leave)
+}
+
+pub fn page_keys<R>(ui: &mut egui::Ui, row: Rect, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let left_id = ui.id().with("zikaron-page-keys");
+    let left = ui.ctx().data(|d| d.get_temp::<f32>(left_id)).unwrap_or(0.0);
+    ui.ctx().data_mut(|d| d.insert_temp(foot_row_id(), FootRow { row, left: None }));
+    let (keys, leave) = ui
+        .scope_builder(row_ui(row, left), |ui| {
+            ui.spacing_mut().item_spacing.x = tokens::S2;
+            with_leave(ui, left_id, left, add)
+        })
+        .inner;
+    if let Some(c) = leave {
+        ui.expand_to_include_rect(c);
+    }
+    keys
+}
+
+pub fn page_keys_here<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (_, row) = ui.allocate_space(vec2(ui.available_width(), tokens::KEY_H));
+    page_keys(ui, row, add)
 }
 
 #[derive(Clone, Copy)]

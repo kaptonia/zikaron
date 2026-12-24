@@ -23,6 +23,10 @@ impl Service {
         }
     }
 
+    pub fn needs_key(self) -> bool {
+        self == Service::Etherscan
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Service::Etherscan => "etherscan",
@@ -53,6 +57,10 @@ pub fn base_of(text: &str) -> Result<zikaron_net::Target, NotABase> {
 
 pub fn service_key(base: &str) -> Option<String> {
     base_of(base).ok().map(|t| t.authority())
+}
+
+pub fn needs_key(base: &str) -> bool {
+    base_of(base).map_or(true, |t| Service::of(&t.host).needs_key())
 }
 
 pub const MARK: &str = "#rest=";
@@ -187,9 +195,10 @@ impl Rest {
     }
 
     fn ask(&mut self, method: &str, params: &Value, limits: Limits) -> Result<W, Trouble> {
-        let Some(key) = self.key.clone() else {
+        let key = self.key.clone().unwrap_or_default();
+        if key.is_empty() && self.service.needs_key() {
             return Err(Trouble::Transport(Broke::NoKey { node: zikaron_net::sayable(&self.base) }));
-        };
+        }
         let got = if self.through_rpc() {
             self.json_rpc(&key, method, params, &limits)
         } else {
@@ -214,7 +223,8 @@ impl Rest {
             let p = self.target.path.trim_end_matches('/');
             if p.ends_with("/api") { format!("{p}/eth-rpc") } else { format!("{p}/api/eth-rpc") }
         };
-        zikaron_net::Target { path: format!("{path}?apikey={}", encode(key)), ..self.target.clone() }
+        let path = if key.is_empty() { path } else { format!("{path}?apikey={}", encode(key)) };
+        zikaron_net::Target { path, ..self.target.clone() }
     }
 
     fn json_rpc(&mut self, key: &str, method: &str, params: &Value, limits: &Limits) -> Result<W, Trouble> {
@@ -249,7 +259,9 @@ impl Rest {
     fn get(&self, key: &str, query: &[(&str, String)], limits: &Limits, logs: bool) -> Result<W, Trouble> {
         let mut all: Vec<(&str, String)> = vec![("chainid", self.chain.to_string())];
         all.extend(query.iter().cloned());
-        all.push(("apikey", key.to_string()));
+        if !key.is_empty() {
+            all.push(("apikey", key.to_string()));
+        }
         let form = all.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
         let once = query.iter().any(|(k, v)| *k == "action" && v == rpc::BROADCAST);
         pace(&self.authority());
@@ -984,6 +996,20 @@ mod tests {
         assert!(asked.lock().unwrap().is_empty());
         assert_eq!(rpc::Trouble::Transport(Broke::NoKey { node: "https://a.example".into() }), Trouble::Transport(Broke::NoKey { node: "https://a.example".into() }));
         assert_eq!(Broke::NoKey { node: "https://a.example".into() }.evidence(), "NO_KEY_HERE https://a.example");
+    }
+
+    #[test]
+    fn a_service_that_needs_no_key_is_asked_without_one() {
+        let (port, asked) = service(|_, _, _| (200, r#"{"jsonrpc":"2.0","id":1,"result":"0x1"}"#.to_string()));
+        for (served, path) in [(Service::Blockscout, ""), (Service::Like, "/api")] {
+            for key in [None, Some("")] {
+                let mut r = row(port, path, served, key, 1);
+                assert_eq!(r.call("eth_blockNumber", &arr(&[])).expect("asked and answered").as_str(), Some("0x1"), "{served:?}");
+            }
+        }
+        let asked = asked.lock().unwrap();
+        assert!(!asked.is_empty() && asked.iter().all(|a| !format!("{a:?}").contains("apikey")), "victim: one who has only a public service that takes no key: {asked:?}");
+        assert!(needs_key("https://api.etherscan.io/v2/api") && !needs_key("https://eth.blockscout.com") && !needs_key("https://scan.example.org/api") && needs_key("not a base"));
     }
 
     #[test]

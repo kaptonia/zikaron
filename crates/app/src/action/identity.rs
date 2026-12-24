@@ -280,7 +280,7 @@ pub fn seats_with_entries(row: &crate::identity::Row) -> (Vec<crate::roles::Role
 
 pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Secret) -> Result<(), crate::fault::Fault> {
     if pin != again {
-        return Err(crate::fault::Fault::known(crate::fault::Known::PasswordsDiffer, String::new()));
+        return Err(crate::fault::Fault::known(crate::fault::Known::PasswordsDiffer, String::new()).worded(Some(crate::lang::Key::FaultWhatPinsDiffer), Some(crate::lang::Key::FaultNextPinsDiffer)));
     }
     Ok(())
 }

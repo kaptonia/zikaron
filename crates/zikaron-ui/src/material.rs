@@ -72,6 +72,14 @@ fn shadows(level: Level, dark: bool) -> [Soft; 2] {
 
 const LIFT: [Soft; 2] = [soft(2.0, 4.0, 10), soft(12.0, 28.0, 20)];
 
+pub fn float_shadow() -> egui::Shadow {
+    let t = blend();
+    let widest = |dark: bool| shadows(Level::Float, dark).into_iter().fold(NONE, |a, b| if b.blur > a.blur { b } else { a });
+    let (l, d) = (widest(false), widest(true));
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    egui::Shadow { offset: [0, lerp(l.y, d.y).round() as i8], blur: lerp(l.blur, d.blur).round() as u8, spread: 0, color: ink(lerp(l.a as f32, d.a as f32)) }
+}
+
 pub fn ink(a: f32) -> Color32 {
     let t = blend();
     let light = Color32::from_rgba_unmultiplied(16, 24, 40, a.round().clamp(0.0, 255.0) as u8);
@@ -303,6 +311,13 @@ pub fn glow_at(ui: &egui::Ui, id: egui::Id, rect: Rect, live: bool) -> (f32, egu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tip_floats_on_the_shadow_a_menu_has() {
+        let s = float_shadow();
+        let deepest = shadows(Level::Float, false).into_iter().max_by(|a, b| a.blur.total_cmp(&b.blur)).expect("a shadow");
+        assert!(s.blur as f32 == deepest.blur && s.offset == [0, deepest.y as i8] && s.color.a() == deepest.a, "{s:?}");
+    }
 
     #[test]
     fn glass_keeps_its_translucency() {

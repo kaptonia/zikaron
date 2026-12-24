@@ -1,6 +1,6 @@
 [package]
 name = "zikaron-ethbridge"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 license = "MIT"
 description = "ETH deposits from a mainnet to its L2s over the official bridges: the deposit call, how its arrival is known, the record of one deposit in flight, and the scan and find that take a deposit back from the chain"

@@ -36,6 +36,7 @@ impl Win {
         self.ux.persona.sheet = None;
         self.ux.persona.consent = false;
         self.ux.pass_open = false;
+        self.ux.pass_drop = None;
         self.ux.u3.new_anchor = None;
         self.ux.u3.confirm = None;
         self.ux.u3.send_after_estimate = None;
@@ -288,6 +289,7 @@ impl Win {
         self.consent_sheet(ctx, now);
         self.reroot_sheet(ctx, now);
         self.pass_sheet(ctx, now);
+        self.pass_drop_sheet(ctx, now);
         self.pick_which_sheet(ctx);
     }
 
@@ -1391,7 +1393,7 @@ impl Win {
                         if let Some(then) = &then {
                             let _ = f.info(ui, then, card::Show::Empty(""));
                         }
-                        let _ = f.info(ui, t(Key::U3GasEstimate), if gas.is_some() { card::Show::Mono(&gas_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
+                        let _ = f.info(ui, t(Key::U3GasUsed), if gas.is_some() { card::Show::Mono(&gas_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
                         let _ = f.info(ui, t(Key::U3FeeCap), if gas.is_some() { card::Show::Mono(&cap_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
                     });
                     if let (Some(_), Some(k)) = (gas, crate::chainx::fee_source_line(fees_now.as_ref())) {
@@ -1481,7 +1483,7 @@ impl Win {
                     }
                     let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&at_gas(base_now)));
                     let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&me.fee_words(Some(stuck.chain), fees.cap_wei())));
-                    details_row(ui, f, "bump-details", &[(t(Key::U3GasEstimate), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
+                    details_row(ui, f, "bump-details", &[(t(Key::U3GasUsed), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
                 });
                 if !stuck.left.is_empty() {
                     zikaron_ui::callout::callout(ui, &fill1(Key::U3FeeLeftNodes, &stuck.left.iter().map(crate::chainx::said_of).collect::<Vec<_>>().join(" · ")));

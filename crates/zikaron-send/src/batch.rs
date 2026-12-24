@@ -535,8 +535,15 @@ pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Optio
                 let _ = keep::amend(end, |q| q.moved_by(&b.ids, std::slice::from_ref(&tx), b.chain, Step::Refused { said }));
                 return Err(f);
             }
-            Err(t.into())
+            Err(not_taken::<E>(t, &tx))
         }
+    }
+}
+
+fn not_taken<E: End>(t: Trouble, tx: &str) -> E::Fail {
+    match node::next_after(&t) {
+        Next::Stop => t.into(),
+        Next::Retry | Next::NextEndpoint => E::put_out(t.into(), tx),
     }
 }
 
@@ -727,13 +734,14 @@ pub fn again<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer
     let mut b = b;
     let pass = may_go_again(end, &mut b, &stuck, fees, signer, &ask)?;
     let hash = zikaron::cryptox::keccak256(&raw);
+    let tx = zikaron::hexfmt::encode(&hash);
     end.note(Note::Stage(0));
     let url = match (cast(&pass, &b.urls, b.chain, &raw, hash, &b.backoff, None, &|n| end.note(n)), b.urls.first()) {
         (Ok(c), _) => c.taken,
         (Err(t), Some(first)) if node::already_held(&t) => first.clone(),
-        (Err(t), _) => return Err(t.into()),
+        (Err(t), _) => return Err(not_taken::<E>(t, &tx)),
     };
-    Ok(Sent { tx: zikaron::hexfmt::encode(&hash), chain: b.chain, url, ids: b.ids, gas: None, queue: keep::read(end)?, earlier: false })
+    Ok(Sent { tx, chain: b.chain, url, ids: b.ids, gas: None, queue: keep::read(end)?, earlier: false })
 }
 
 fn may_go_again<E: End + Facts>(end: &E, b: &mut Batch, stuck: &Stuck, fees: Fees, signer: &dyn Signer, ask: &gate::Ask) -> Result<gate::Pass, E::Fail> {
@@ -786,7 +794,7 @@ pub fn resend<E: End + Facts>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signe
             if node::next_after(&t) == Next::Stop {
                 let _ = keep::amend(end, |q| q.moved_by(&b.ids, &txs, b.chain, before));
             }
-            return Err(t.into());
+            return Err(not_taken::<E>(t, &tx));
         }
     };
     Ok(Sent { tx, chain: b.chain, url: c.taken, ids: b.ids, gas: None, queue, earlier: false })
@@ -1366,6 +1374,9 @@ pub(crate) mod tests {
         type Fail = Told;
         fn code_of(f: &Told) -> Option<String> {
             Some(f.0.code.as_str().to_string())
+        }
+        fn put_out(f: Told, _tx: &str) -> Told {
+            f
         }
         fn read_queue(&self) -> Result<Queue, Told> {
             Ok(self.0.borrow().clone())

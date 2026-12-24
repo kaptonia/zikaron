@@ -48,10 +48,9 @@ pub fn page_bar<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R
     p.add(egui::Shape::mesh(mesh));
     p.rect_filled(Rect::from_min_max(pos2(band.left(), fade.bottom()), band.max), egui::CornerRadius::ZERO, ground);
     let keys = Rect::from_min_max(pos2(col.left(), view.bottom() - BAR_BELOW - tokens::KEY_H), pos2(col.right(), view.bottom() - BAR_BELOW));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(keys).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(keys));
     child.set_clip_rect(view);
-    child.spacing_mut().item_spacing.x = 10.0;
-    add(&mut child)
+    crate::sheet::page_keys(&mut child, keys, add)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -183,6 +183,13 @@ impl Win {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.delta() != egui::Vec2::ZERO) {
             self.ux.last_input = now;
         }
+        self.ux.pen_look |= ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true) | egui::Event::PointerButton { pressed: true, .. })));
+        if self.ux.pen_look && self.shell.tasks.flying().is_empty() {
+            self.ux.pen_look = false;
+            if crate::action::pen_again(&mut self.shell) {
+                self.ensure_rows(now);
+            }
+        }
         if self.shell.idle_tick(self.ux.last_input, now) {
             self.ux.gate_clear();
             self.sheets_clear();
@@ -1215,6 +1222,7 @@ struct Ux {
     pass_pin: crate::secret::Secret,
     pass_out: Option<crate::secret::Secret>,
     pass_for_ai: bool,
+    pass_drop: Option<String>,
     pass_trouble: Option<crate::fault::Fault>,
     fetch_pw: crate::secret::Secret,
     fetch_held: crate::secret::Secret,
@@ -1353,6 +1361,7 @@ struct Ux {
     gate_aside: Option<crate::home::AsidePlan>,
     gate_aside_trouble: Option<crate::fault::Fault>,
     last_input: f64,
+    pen_look: bool,
     cli_path_seen: f64,
     sheet_shake: Option<f64>,
     sizes: std::collections::BTreeMap<String, Option<u64>>,

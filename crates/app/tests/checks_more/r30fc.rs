@@ -355,7 +355,11 @@ fn a_batch_no_node_holds_goes_out_again_as_the_same_bytes_and_signed_anew_only_p
     let now = price.clone();
     let known = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let says_known = known.clone();
+    let last = std::sync::Arc::new(std::sync::Mutex::new(""));
+    let to_a_send = last.clone();
     let n = node(move |m, b| match m {
+        "eth_sendRawTransaction" if *to_a_send.lock().expect("the answer to a send") == "nothing" => super::a8_send::Reply::Close,
+        "eth_sendRawTransaction" if *to_a_send.lock().expect("the answer to a send") == "no" => super::a8_send::Reply::Error("{\"code\":-32000,\"message\":\"insufficient funds for gas * price + value\"}".into()),
         "eth_sendRawTransaction" if says_known.load(std::sync::atomic::Ordering::SeqCst) => super::a8_send::Reply::Error("{\"code\":-32000,\"message\":\"already known\"}".into()),
         "eth_getBlockByNumber" => super::a8_send::Reply::Result(format!("{{\"baseFeePerGas\":\"0x{:x}\",\"number\":\"0x40\",\"timestamp\":\"0x64\"}}", now.load(std::sync::atomic::Ordering::SeqCst))),
         _ => chain(m, b, PLENTY),
@@ -398,11 +402,40 @@ fn a_batch_no_node_holds_goes_out_again_as_the_same_bytes_and_signed_anew_only_p
     assert!(n.raws().len() == 3 && n.raws()[2] == raws[0] && out(&shell) == Some(1));
     assert!(shell.faults.is_empty(), "victim: one whose node holds the transaction and shows none pending, told it was refused: {:?}", shell.faults);
     known.store(false, std::sync::atomic::Ordering::SeqCst);
+    let hash_of = |raw: &str| zikaron::hexfmt::encode(&zikaron::cryptox::keccak256(&zikaron::hexfmt::decode(raw).expect("the bytes sent")));
+    let answered = |shell: &app::shell::Shell| shell.failed.get(&Kind::Anchor).map(|f| (f.out().map(str::to_string), app::door::refused(f)));
+    for (says, taken) in [("nothing", true), ("no", false)] {
+        *last.lock().expect("the answer to a send") = says;
+        shell.failed.clear();
+        let before = n.raws().len();
+        assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+        lands(&mut shell);
+        let raws = n.raws();
+        assert!(raws.len() > before && raws.last() == raws.first(), "{says}: the same bytes went out");
+        let (tx, reply) = answered(&shell).expect("the send did not land");
+        match (taken, &reply) {
+            (true, zikaron_glue::door::Reply::Unheard { tx: told, .. }) => assert_eq!((tx.as_deref(), told.as_str()), (Some(hash_of(&raws[0]).as_str()), hash_of(&raws[0]).as_str()), "the transaction handed over, by name"),
+            (false, zikaron_glue::door::Reply::Refused { .. }) => assert_eq!(tx, None, "the node said no: a refusal, as before"),
+            _ => panic!("{says}: victim: a script told nothing was sent, with no transaction to follow, while one is out: {reply:?}"),
+        }
+        assert_eq!(out(&shell), Some(1), "{says}: in flight as it was");
+    }
+    *last.lock().expect("the answer to a send") = "";
+    let sent = n.raws().len();
     price.store(5_000_000_000, std::sync::atomic::Ordering::SeqCst);
     assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
     lands(&mut shell);
     let raws = n.raws();
-    assert!(raws.len() == 4 && raws[3] != raws[0], "its cap below the price now: signed anew");
+    assert!(raws.len() == sent + 1 && raws[sent] != raws[0], "its cap below the price now: signed anew");
     assert_eq!(out(&shell), Some(2), "both kept");
+    app::action::resume(&mut shell).expect("the wait resumed");
+    lands(&mut shell);
+    let tx = shell.stuck.as_ref().and_then(|s| s.txs.last().cloned()).expect("offered again");
+    *last.lock().expect("the answer to a send") = "nothing";
+    shell.failed.clear();
+    assert!(matches!(apply(&mut shell, Action::BumpFee { tx, cap: u64::MAX }), Applied::Started(Kind::Anchor)));
+    lands(&mut shell);
+    let raised = n.raws().last().map(|r| hash_of(r)).expect("the bytes sent");
+    assert_eq!((out(&shell), answered(&shell).and_then(|(tx, _)| tx)), (Some(3), Some(raised)), "raised by hand and no answer to the send: the transaction out is named");
     tidy();
 }

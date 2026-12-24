@@ -162,6 +162,10 @@ pub fn sayable(url: &str) -> String {
     }
 }
 
+pub fn withheld(said: &str) -> bool {
+    said.strip_prefix('(').and_then(|s| s.strip_suffix(" bytes)")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub fn place_key(url: &str) -> String {
     parse(url).map(|t| t.place_id()).unwrap_or_else(|| url.trim().to_string())
 }

@@ -84,6 +84,8 @@ mod member {
     pub const REJECTED: &str = "rejected";
 }
 
+pub const OUTCOME_LOST: &str = "OUTCOME_LOST";
+
 pub use crate::doorrules::{desk_reason, Own, Rule, DESK, RETRACT_NOT_AUDITED, TIP_NOT_MOVED};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

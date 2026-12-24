@@ -77,7 +77,7 @@ fn install_colors(v: &mut egui::Visuals) {
     v.error_fg_color = c(C::Bad);
     v.window_stroke = egui::Stroke::new(1.0_f32, c(C::Line));
     v.window_shadow = egui::Shadow::NONE;
-    v.popup_shadow = egui::Shadow::NONE;
+    v.popup_shadow = crate::material::float_shadow();
     v.selection.bg_fill = c(C::AccentWash);
     v.selection.stroke = egui::Stroke::new(1.0_f32, c(C::AccentInk));
     v.text_cursor.stroke = egui::Stroke::new(1.5_f32, c(C::Accent));

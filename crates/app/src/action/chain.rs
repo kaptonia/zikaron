@@ -81,15 +81,15 @@ pub enum Then {
     Test,
 }
 
-fn rest_keyed(shell: &Shell, base: &str) -> bool {
+fn rest_asks(shell: &Shell, base: &str) -> bool {
     let keys = &shell.machine.rest_keys;
-    zikaron_anchor::rest::service_key(base).is_some_and(|s| keys.of(&s).is_some_and(|k| !k.is_empty()) || zikaron_anchor::rest::file_gives(&s))
+    !zikaron_anchor::rest::needs_key(base) || zikaron_anchor::rest::service_key(base).is_some_and(|s| keys.of(&s).is_some_and(|k| !k.is_empty()) || zikaron_anchor::rest::file_gives(&s))
 }
 
 pub(super) fn check_nodes(shell: &Shell, c: &Chain) -> Vec<String> {
     let mut out = c.nodes.clone();
     if shell.settings.rest_on {
-        out.extend(c.rest.iter().filter(|b| rest_keyed(shell, b)).map(|b| zikaron_anchor::rest::lane(b, c.chain_id)));
+        out.extend(c.rest.iter().filter(|b| rest_asks(shell, b)).map(|b| zikaron_anchor::rest::lane(b, c.chain_id)));
     }
     out
 }

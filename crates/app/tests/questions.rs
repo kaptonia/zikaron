@@ -537,6 +537,9 @@ impl zikaron_send::End for Home {
     fn code_of(f: &Fail) -> Option<String> {
         Some(f.0.clone())
     }
+    fn put_out(f: Fail, tx: &str) -> Fail {
+        Fail(format!("{} out {tx}", f.0))
+    }
     fn read_queue(&self) -> Result<zikaron_seal::queue::Queue, Fail> {
         Ok(self.queue.lock().unwrap().clone())
     }

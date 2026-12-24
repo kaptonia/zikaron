@@ -1,14 +1,14 @@
 {
  "schema": 1,
  "product": "ZIKARON",
- "release": "0.2.4",
+ "release": "0.2.5",
  "components": [
   {
    "id": "transport",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     "crates/app/src/proxycells.rs",
@@ -632,10 +632,10 @@
   },
   {
    "id": "node-answer",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     "crates/app/src/chainx.rs",
@@ -1129,6 +1129,10 @@
     },
     {
      "path": "crates/zikaron-anchor/src/rest.rs",
+     "name": "a_service_that_needs_no_key_is_asked_without_one"
+    },
+    {
+     "path": "crates/zikaron-anchor/src/rest.rs",
      "name": "a_service_that_says_its_rate_is_asked_under_it"
     },
     {
@@ -1533,6 +1537,10 @@
     },
     {
      "path": "crates/zikaron-anchor/tests/revert.rs",
+     "name": "a_declared_error_is_named_from_the_table_a_product_gives"
+    },
+    {
+     "path": "crates/zikaron-anchor/tests/revert.rs",
      "name": "the_data_is_found_where_nodes_put_it_and_the_member_stays_the_same"
     },
     {
@@ -1568,10 +1576,10 @@
   },
   {
    "id": "log-scan",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": 24
+    "previous": 25
    },
    "home": [
     "crates/app/tests/checks_more/gaps_r20b1.rs",
@@ -2226,10 +2234,10 @@
   },
   {
    "id": "tx-send",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 31
+    "previous": 32
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -3431,10 +3439,10 @@
   },
   {
    "id": "node-agreement",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 26
+    "previous": 27
    },
    "home": [
     "crates/app/src/auditx.rs",
@@ -3617,6 +3625,10 @@
     {
      "path": "crates/app/tests/checks_more/rest_rows.rs",
      "name": "every_round_refused_for_its_width_is_read_in_pieces"
+    },
+    {
+     "path": "crates/app/tests/checks_more/rest_rows.rs",
+     "name": "only_etherscan_asks_for_a_key_before_its_row_is_added"
     },
     {
      "path": "crates/app/tests/checks_more/rest_rows.rs",
@@ -4463,10 +4475,10 @@
   },
   {
    "id": "os-platform",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 13
    },
    "home": [
     "crates/app/tests/checks_more/gaps_b13.rs",
@@ -4851,10 +4863,10 @@
   },
   {
    "id": "durable-write",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     "crates/app/src/home.rs",
@@ -5556,10 +5568,10 @@
   },
   {
    "id": "single-writer",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     "crates/app/src/action/home.rs",
@@ -5644,6 +5656,10 @@
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "a_window_held_by_this_process_until_told"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_that_reads_writes_once_the_first_is_gone"
     },
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
@@ -6062,10 +6078,10 @@
   },
   {
    "id": "local-seal",
-   "familyVersion": 14,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
-    "previous": 13
+    "previous": 14
    },
    "home": [
     "crates/app/local-data-standard.md",
@@ -6260,10 +6276,10 @@
   },
   {
    "id": "passcode-gate",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     "crates/app/src/action/mod.rs",
@@ -6504,10 +6520,10 @@
   },
   {
    "id": "key-file",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -6692,10 +6708,10 @@
   },
   {
    "id": "machine-backup",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 18
+    "previous": 19
    },
    "home": [
     "crates/app/src/action/identity.rs",
@@ -7002,10 +7018,10 @@
   },
   {
    "id": "ui-kit",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 32
    },
    "home": [
     "crates/app/Cargo.toml",
@@ -7570,6 +7586,10 @@
     },
     {
      "path": "crates/zikaron-ui/src/material.rs",
+     "name": "a_tip_floats_on_the_shadow_a_menu_has"
+    },
+    {
+     "path": "crates/zikaron-ui/src/material.rs",
      "name": "glass_keeps_its_translucency"
     },
     {
@@ -7583,6 +7603,10 @@
     {
      "path": "crates/zikaron-ui/src/secret.rs",
      "name": "edits_stay_in_one_block_and_debug_hides_the_text"
+    },
+    {
+     "path": "crates/zikaron-ui/src/table.rs",
+     "name": "a_word_column_keeps_the_width_it_asks_for_before_anything_shrinks_past_it"
     },
     {
      "path": "crates/zikaron-ui/src/table.rs",
@@ -8169,6 +8193,10 @@
      "name": "a_row_that_comes_while_the_window_scrolls_on_its_own_still_opens_in"
     },
     {
+     "path": "crates/zikaron-ui/tests/reveal.rs",
+     "name": "the_key_that_leaves_a_page_stands_at_the_left_end_of_its_row_as_in_a_sheet"
+    },
+    {
      "path": "crates/zikaron-ui/tests/row_geometry.rs",
      "name": "a_file_row_in_a_narrow_form_says_its_whole_head_and_cuts_the_file_name"
     },
@@ -8349,10 +8377,10 @@
   },
   {
    "id": "bilingual-table",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     "crates/app/src/lang.rs",
@@ -8463,10 +8491,10 @@
   },
   {
    "id": "app-skeleton",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 26
    },
    "home": [
     ".cargo/config.toml",
@@ -9059,10 +9087,10 @@
   },
   {
    "id": "cli-skeleton",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 26
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -9511,10 +9539,10 @@
   },
   {
    "id": "packaging-release",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 10
    },
    "home": [
     "crates/app/build.rs",
@@ -9873,10 +9901,10 @@
   },
   {
    "id": "ci-toolchain",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 9
    },
    "home": [
     ".github/workflows/package-preview.yml",
@@ -9934,10 +9962,10 @@
   },
   {
    "id": "family-literals",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     "crates/app/family-literals.json",
@@ -9966,10 +9994,10 @@
   },
   {
    "id": "structure-pins",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
-    "previous": 20
+    "previous": 21
    },
    "home": [
     "crates/app/tests/checks.rs",
@@ -10513,10 +10541,10 @@
   },
   {
    "id": "cli-desktop",
-   "familyVersion": 31,
+   "familyVersion": 32,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 31
    },
    "home": [
     "CLI-SCHEMA.md",
@@ -10703,6 +10731,14 @@
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
      "name": "a_clean_up_takes_a_package_once_however_many_lists_hold_it_and_each_of_two_apart"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_command_begun_when_another_home_opens_is_answered_before_the_door_shuts"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_b15.rs",
+     "name": "a_command_begun_when_the_desktop_locks_is_told_it_may_have_gone_out_and_one_not_begun_that_it_closed"
     },
     {
      "path": "crates/app/tests/checks_more/door_b15.rs",
@@ -11102,6 +11138,10 @@
     },
     {
      "path": "crates/zikaron-cli/src/desk.rs",
+     "name": "a_folder_that_carries_the_machines_mark_is_its_own_machine_folder"
+    },
+    {
+     "path": "crates/zikaron-cli/src/desk.rs",
      "name": "every_path_flag_goes_whole_by_the_kind_its_row_declares"
     },
     {
@@ -11425,10 +11465,10 @@
   },
   {
    "id": "sealed-layer",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 15
    },
    "home": [
     "crates/app/src/keybox.rs",
@@ -12207,10 +12247,10 @@
   },
   {
    "id": "page-reads",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     "crates/app/src/reads.rs",
@@ -12241,6 +12281,10 @@
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "a_window_held_by_this_process_until_told"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_that_reads_writes_once_the_first_is_gone"
     },
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
@@ -12342,10 +12386,10 @@
   },
   {
    "id": "identity-page",
-   "familyVersion": 2,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/app/src/window/identity.rs",
@@ -12381,10 +12425,10 @@
   },
   {
    "id": "first-run",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/src/steps.rs",
@@ -12413,10 +12457,10 @@
   },
   {
    "id": "deploy-table",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     "crates/app/src/deploy.rs"
@@ -12459,10 +12503,10 @@
   },
   {
    "id": "chain-pages",
-   "familyVersion": 6,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 6
    },
    "home": [
     "crates/app/src/chainpages.rs",
@@ -12580,10 +12624,10 @@
   },
   {
    "id": "record-anchor",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/zikaron-anchor/src/input.rs",
@@ -13028,10 +13072,10 @@
   },
   {
    "id": "update-check",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     "crates/app/src/update.rs",

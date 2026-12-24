@@ -158,6 +158,9 @@ mod tests {
         fn code_of(f: &Told) -> Option<String> {
             Some(f.0.code.as_str().to_string())
         }
+        fn put_out(f: Told, _tx: &str) -> Told {
+            f
+        }
         fn read_queue(&self) -> Result<Queue, Told> {
             Ok(self.0.borrow().clone())
         }

@@ -290,13 +290,7 @@ pub(super) fn anchor_batch(
     ask: crate::exitgate::Ask,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    let (ids, chain) = (b.ids.clone(), b.chain);
-    zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| {
-        match zikaron_send::keep::read(&desk).ok().and_then(|q| zikaron_send::batch::out_on(&q, &ids, chain)).and_then(|(txs, _, _)| txs.last().cloned()) {
-            Some(tx) => f.sent_out(tx),
-            None => f,
-        }
-    })
+    zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted)
 }
 
 fn submitted(s: zikaron_send::batch::Sent) -> Done {

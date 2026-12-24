@@ -167,7 +167,7 @@ fn a_keys_file_the_window_starts_with_keys_a_row_left_without_one() {
             shell.commit_settings(|s| s.put_write(11155111, app::key::Address([0x36; 20]), 0, Vec::new())).expect("a chain");
             assert_eq!(app::chainx::keys_file(), None, "the file reads");
             assert_eq!(app::chainx::keys_file_said(), None);
-            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: "https://other.example.test/api".into(), key: Secret::of("") })), "SETTINGS_SHAPE", "a service the file gives nothing for");
+            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: ETHERSCAN.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "a service the file gives nothing for");
             match apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: base.into(), key: Secret::of("") }) {
                 Applied::RestAdded { base: b } => assert_eq!(b, base),
                 other => panic!("{other:?}"),
@@ -200,7 +200,7 @@ fn a_keys_file_the_window_starts_with_keys_a_row_left_without_one() {
             let said = app::chainx::keys_file_said().expect("said");
             assert!(said.contains(app::chainx::REST_KEYS_ENV) && !said.contains(FILE_KEY), "by the variable and its reason alone: {said}");
             assert_eq!(zikaron_anchor::rest::key_of("rest.example.test"), None, "none of it taken");
-            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: base.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "{form}");
+            assert_eq!(refused(apply(&mut shell, Action::AddRest { chain: "11155111".into(), base: ETHERSCAN.into(), key: Secret::of("") })), "SETTINGS_SHAPE", "{form}");
             let _ = std::fs::remove_dir_all(&dir);
         }
         Err(_) => {
@@ -438,4 +438,20 @@ fn each_reader_of_the_single_source_reading_reads_past_a_refusing_first_node() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     assert!(matches!(landed, Ok(Done::Diligence(_))), "a counterparty checked: {:?}", landed.err().map(|f| f.evidence()));
+}
+
+#[test]
+fn only_etherscan_asks_for_a_key_before_its_row_is_added() {
+    if super::alone_in(module_path!(), "only_etherscan_asks_for_a_key_before_its_row_is_added") {
+        return;
+    }
+    let (mut shell, dir) = shell_with_home("keyless");
+    shell.commit_settings(|s| s.put_write(11155111, app::key::Address([0x36; 20]), 0, Vec::new())).expect("a chain");
+    let add = |shell: &mut app::shell::Shell, base: &str| apply(shell, Action::AddRest { chain: "11155111".into(), base: base.into(), key: Secret::of("") });
+    assert_eq!(refused(add(&mut shell, ETHERSCAN)), "SETTINGS_SHAPE");
+    let free = "https://scan.example.org/api";
+    assert!(matches!(add(&mut shell, free), Applied::RestAdded { .. }));
+    assert_eq!(refused(add(&mut shell, free)), "NETWORK_LISTED", "one service, one row, with a key or without");
+    assert!(shell.settings.rest_rows().iter().any(|(_, b)| b == free) && app::machine::read().expect("machine").rest_keys.0.is_empty(), "no key kept for it");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -307,6 +307,8 @@ pub struct Shell {
     pub archive: Option<ArchiveRead>,
     pub chain: Option<crate::task::Done>,
     pub reconciled: Option<(String, bool, usize)>,
+    pub reconciled_at: Option<u64>,
+    pub status_from: Option<crate::task::Kind>,
     pub pen: Pen,
     pub endpoints: Vec<Endpoint>,
     pub documents: String,
@@ -468,6 +470,7 @@ pub struct Shell {
     pub items_now: Option<u64>,
     pub door: Option<crate::door::Door>,
     pub door_doing: Option<crate::door::Doing>,
+    pub door_asked: Option<(String, Vec<(String, String)>)>,
     pub door_acting: bool,
     pub door_first: bool,
     pub door_told: Vec<crate::action::Applied>,
@@ -537,6 +540,8 @@ impl Shell {
             archive: None,
             chain: None,
             reconciled: None,
+            reconciled_at: None,
+            status_from: None,
             pen: Pen::Granted,
             endpoints: Vec::new(),
             faults,
@@ -696,6 +701,7 @@ impl Shell {
             items_now: None,
             door: None,
             door_doing: None,
+            door_asked: None,
             door_acting: false,
             door_first: false,
             door_told: Vec::new(),
@@ -995,6 +1001,7 @@ impl Shell {
         self.ledger_ok = None;
         self.ledger_handed_on = None;
         self.reconciled = None;
+        self.reconciled_at = None;
         self.handed = None;
     }
 
@@ -2094,6 +2101,7 @@ impl Shell {
             items_now: _,
             door: _,
             door_doing: _,
+            door_asked: _,
             door_acting: _,
             door_first: _,
             door_told: _,
@@ -2210,6 +2218,7 @@ impl Shell {
             archive,
             chain,
             reconciled,
+            reconciled_at,
             pen,
             handed,
             cards,
@@ -2224,6 +2233,7 @@ impl Shell {
             notices,
             fresh,
             status,
+            status_from,
             chain_read_at,
             chain_time,
             aside: _,
@@ -2301,6 +2311,7 @@ impl Shell {
         }
         *chain = None;
         *reconciled = None;
+        *reconciled_at = None;
         *pen = Pen::Granted;
         *handed = None;
         *remembered = None;
@@ -2321,6 +2332,7 @@ impl Shell {
         notices.clear();
         fresh.clear();
         *status = None;
+        *status_from = None;
         *chain_read_at = None;
         *chain_time = None;
     }
@@ -2548,7 +2560,10 @@ impl Shell {
             }
             if let Ok(d) = &o.result {
                 if crate::landing::chain_answered(d) {
-                    self.status = None;
+                    if self.status_from == Some(o.kind) {
+                        self.status = None;
+                        self.status_from = None;
+                    }
                     self.chain_read_at = Some(now);
                 }
             }
@@ -2644,6 +2659,7 @@ impl Shell {
                         self.leave(Keep::Anchored { root, rows, at, whole });
                     }
                     self.reconciled = Some((label.clone(), *complete, *entries));
+                    self.reconciled_at = Some(crate::when::wall_secs());
                     self.pen = if *complete { Pen::Granted } else { Pen::Held };
                     let lacks = label == zikaron::v2::tokens::Label::Unproven.as_str() || !crate::auditx::rows_of(report, zikaron::v2::tokens::Key::Missing).is_empty();
                     let asked_of = |a: &AuditRead| a.mark == self.book_mark && a.label == *label && a.report == *report && a.nodes == self.endpoints;
@@ -2934,12 +2950,14 @@ impl Shell {
                 }
                 Ok(Done::Reconciled { label, complete, entries }) => {
                     self.reconciled = Some((label.clone(), *complete, *entries));
+                    self.reconciled_at = Some(crate::when::wall_secs());
                     self.pen = if *complete { Pen::Granted } else { Pen::Held };
                 }
                 Err(_) if o.kind == crate::task::Kind::ChainTime => {}
                 Err(f) => {
-                    if crate::watchx::is_network(f) {
+                    if o.kind.syncs() && crate::watchx::is_network(f) {
                         self.status = Some((crate::lang::Key::StatusNet, f.evidence()));
+                        self.status_from = Some(o.kind);
                     }
                     self.faults.push(f.clone())
                 }

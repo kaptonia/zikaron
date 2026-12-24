@@ -140,21 +140,24 @@ pub fn widths_kept(cols: &[Column], inner: f32, keep: &[f32]) -> Vec<f32> {
         Col::Fit { min, .. } | Col::Auto { min, .. } => min,
         Col::Fr(_) => 0.0,
     };
-    let kept = |i: usize, c: &Column| keep.get(i).copied().unwrap_or(0.0).clamp(0.0, px(c));
+    let is_fr = |c: &Column| matches!(c.width, Col::Fr(_));
+    let kept = |i: usize, c: &Column| if is_fr(c) { 0.0 } else { keep.get(i).copied().unwrap_or(0.0).clamp(0.0, px(c)) };
+    let body: f32 = cols.iter().zip(keep).filter(|(c, _)| is_fr(c)).map(|(_, k)| k.max(0.0)).sum();
     let fixed: f32 = cols.iter().map(px).sum();
     let firm: f32 = cols.iter().enumerate().map(|(i, c)| kept(i, c)).sum();
     let frs: f32 = cols.iter().map(|c| if let Col::Fr(f) = c.width { f } else { 0.0 }).sum();
-    let floor = if frs > 0.0 { tokens::BODY_MIN_W } else { 0.0 };
+    let floor = if frs > 0.0 { tokens::BODY_MIN_W.max(body) } else { 0.0 };
     let room = (inner - gaps).max(0.0);
     let give = fixed - firm;
     let (beyond, s, rest) = if fixed + floor <= room {
         (true, 1.0, room - fixed)
     } else if firm + floor <= room && give > 0.0 {
         (true, (room - floor - firm) / give, floor)
-    } else if firm <= room {
+    } else if firm + body <= room {
         (true, 0.0, room - firm)
     } else {
-        (false, if firm > 0.0 { room / firm } else { 0.0 }, 0.0)
+        let s = room / (firm + body);
+        (false, s, body * s)
     };
     cols.iter()
         .enumerate()
@@ -265,6 +268,7 @@ fn measure(ui: &egui::Ui, cols: &[Column], n: usize, row: &mut dyn FnMut(usize) 
     let k = cols.len();
     let mut tag = vec![0.0_f32; k];
     let mut widest: Vec<f32> = cols.iter().map(|col| if col.head.is_empty() { 0.0 } else { paint::galley(ui, col.head, Type::Small, c(C::Ink2)).size().x }).collect();
+    let mut said = vec![0.0_f32; k];
     let mut keep: Vec<f32> = cols.iter().zip(&widest).map(|(col, w)| if col.head.trim().chars().count() <= SHORT_HEAD { *w } else { 0.0 }).collect();
     let mut words = vec![false; k];
     let mut two = false;
@@ -278,9 +282,18 @@ fn measure(ui: &egui::Ui, cols: &[Column], n: usize, row: &mut dyn FnMut(usize) 
             }
             if cell.fixed() {
                 keep[j] = keep[j].max(wd);
+            } else {
+                said[j] = said[j].max(wd);
             }
             words[j] |= cell.words();
             two |= matches!(cell, Cell::Two(..));
+        }
+    }
+    for (j, col) in cols.iter().enumerate() {
+        match col.width {
+            Col::Fit { min, .. } | Col::Auto { min, .. } => keep[j] = keep[j].max(said[j].min(min)),
+            Col::Fr(_) => keep[j] = 0.0,
+            Col::Px(_) => {}
         }
     }
     let share = cols.iter().any(|col| matches!(col.width, Col::Fr(_)));
@@ -614,5 +627,25 @@ mod tests {
         let only_fixed = widths(&[SEQ, col("", Col::Px(200.0))], 100.0 + tokens::CELL_GAP);
         assert!((only_fixed.iter().sum::<f32>() - 100.0).abs() < 0.01);
         assert_eq!(widths(&[TYPE, col("", Col::Fr(1.0))], 1000.0)[0], tokens::TYPE_W);
+    }
+
+    #[test]
+    fn a_word_column_keeps_the_width_it_asks_for_before_anything_shrinks_past_it() {
+        let cols = [col("", Col::Fr(1.0)), col("", Col::Px(200.0)), col("", Col::Px(90.0))];
+        let gaps = tokens::CELL_GAP * 2.0;
+        let keep = [100.0, 120.0, 90.0];
+        let at = widths_kept(&cols, 310.0 + gaps, &keep);
+        assert!((at[0] - 100.0).abs() < 0.01 && (at[1] - 120.0).abs() < 0.01 && (at[2] - 90.0).abs() < 0.01, "each at its own floor: {at:?}");
+        let under = widths_kept(&cols, 155.0 + gaps, &keep);
+        assert!((under[0] - 50.0).abs() < 0.01 && (under[1] - 60.0).abs() < 0.01 && (under[2] - 45.0).abs() < 0.01, "victim: a reader of a narrow list whose names had shrunk to nothing while the numbers stood whole: {under:?}");
+        let ctx = egui::Context::default();
+        let _ = crate::skin::dress(&ctx);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let cols = [col("名字", Col::Auto { min: 80.0, max: 300.0 }), col("Window", Col::Auto { min: 60.0, max: 320.0 }), col("", Col::Px(90.0))];
+            let row = |_: usize| Row { cells: vec![Cell::Text("a name long enough to pass its floor".into()), Cell::Text("2026".into()), Cell::Mono("1".into())], ..Default::default() };
+            let m = measure(ui, &cols, 1, &mut { row }, 0);
+            assert!(m.keep[0] >= 80.0 && m.keep[1] > 0.0 && m.keep[1] <= m.widest[1].max(60.0), "{:?}", m.keep);
+            assert!(matches!(m.cols[0], Col::Fr(_)));
+        });
     }
 }

@@ -32,6 +32,7 @@ pub enum Note {
 pub trait End {
     type Fail: From<Trouble> + From<zikaron_seal::Trouble>;
     fn code_of(f: &Self::Fail) -> Option<String>;
+    fn put_out(f: Self::Fail, tx: &str) -> Self::Fail;
     fn read_queue(&self) -> Result<zikaron_seal::queue::Queue, Self::Fail>;
     fn write_queue(&self, q: &zikaron_seal::queue::Queue) -> Result<(), Self::Fail>;
     fn pile(&self) -> Result<Vec<Vec<u8>>, Self::Fail>;

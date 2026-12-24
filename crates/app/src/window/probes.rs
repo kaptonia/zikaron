@@ -1389,6 +1389,7 @@ pub enum SheetScene {
     ConsentMade,
     CliPass,
     CliPassMade,
+    CliPassDrop,
     PersonaName,
     PersonaAccount,
     PersonaKeyHere,
@@ -1483,6 +1484,7 @@ pub fn scenes(role: crate::roles::Role) -> Vec<Scene> {
         (keys, SheetScene::ConsentMade),
         (Place::Settings(Section::Cli), SheetScene::CliPass),
         (Place::Settings(Section::Cli), SheetScene::CliPassMade),
+        (Place::Settings(Section::Cli), SheetScene::CliPassDrop),
         (persona, SheetScene::PersonaName),
         (persona, SheetScene::PersonaAccount),
         (persona, SheetScene::PersonaKeyHere),
@@ -2379,6 +2381,12 @@ fn stage(win: &mut Win, scene: Scene) {
                         win.ux.pass_out = Some(crate::secret::Secret::from(format!("{}{}", zikaron_seal::credential::PASS_PREFIX, "a7".repeat(32))));
                     }
                 }
+                SheetScene::CliPassDrop => {
+                    if win.shell.passes.is_empty() {
+                        win.shell.passes.push(zikaron_seal::credential::Row { tag: "a7".into(), note: t(Key::CliPasses).into(), added: 1_760_000_000 });
+                    }
+                    win.ux.pass_drop = win.shell.passes.first().map(|p| p.tag.clone());
+                }
                 SheetScene::PersonaName => win.persona_open(persona::Sheet::Name),
                 SheetScene::PersonaAccount => win.persona_open(persona::Sheet::Account { platform: String::new(), handle: String::new() }),
                 SheetScene::PersonaKeyHere | SheetScene::PersonaKeyOther => {
@@ -2608,10 +2616,11 @@ pub enum Float {
     PickOpen,
     PickFirst,
     Restored,
+    Tip,
 }
 
 impl Float {
-    pub const ALL: [Float; 5] = [Float::IdMenuAboveLine, Float::IdMenuBelowLine, Float::PickOpen, Float::PickFirst, Float::Restored];
+    pub const ALL: [Float; 6] = [Float::IdMenuAboveLine, Float::IdMenuBelowLine, Float::PickOpen, Float::PickFirst, Float::Restored, Float::Tip];
 }
 
 pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, height: f32) -> (Shell, Option<Picture>) {
@@ -2658,6 +2667,9 @@ pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, 
     } else if float == Float::Restored {
         win.told(Applied::BackupRestored(restored), None, 0.8);
         Vec::new()
+    } else if float == Float::Tip {
+        let Some(at) = texts_of(&below).into_iter().filter(|d| d.rect.left() < zikaron_ui::tokens::RAIL_W).max_by(|a, b| a.rect.bottom().total_cmp(&b.rect.bottom())) else { return (win.shell, None) };
+        vec![egui::Event::PointerMoved(egui::pos2(zikaron_ui::tokens::RAIL_W - 27.0, at.rect.center().y))]
     } else {
         zikaron_ui::menu::set(ctx, menu, true);
         Vec::new()
@@ -2666,7 +2678,7 @@ pub fn probe_float(ctx: &egui::Context, shell: Shell, float: Float, width: f32, 
     let mut out = run(&mut win, opening);
     let first = win.recent_addresses().first().map(|a| head_tail(a));
     let on = match float {
-        Float::PickOpen | Float::Restored => None,
+        Float::PickOpen | Float::Restored | Float::Tip => None,
         Float::IdMenuAboveLine => Some(t(Key::IdImportTitle).to_string()),
         Float::IdMenuBelowLine => Some(t(Key::SetKeys).to_string()),
         Float::PickFirst => first,

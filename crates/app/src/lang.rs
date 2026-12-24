@@ -1979,6 +1979,16 @@ pub enum Key {
     TailDoorNotForm,
     TailDoorTooLarge,
     TailDoorNothingCame,
+    DoorCutOff,
+    CliPassDropTitle,
+    CliPassDropSay,
+    CliPassAddCopy,
+    SelfCheckLacks,
+    U3GasUsed,
+    FaultWhatPinsDiffer,
+    FaultNextPinsDiffer,
+    DoorLookWith,
+    DoorLookHere,
     SetCliAnchor,
     CliAnchorSend,
     CliAnchorQueue,
@@ -2667,7 +2677,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 2553] = [
+    pub const ALL: [Key; 2563] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -4536,6 +4546,16 @@ impl Key {
         Key::TailDoorNotForm,
         Key::TailDoorTooLarge,
         Key::TailDoorNothingCame,
+        Key::DoorCutOff,
+        Key::CliPassDropTitle,
+        Key::CliPassDropSay,
+        Key::CliPassAddCopy,
+        Key::SelfCheckLacks,
+        Key::U3GasUsed,
+        Key::FaultWhatPinsDiffer,
+        Key::FaultNextPinsDiffer,
+        Key::DoorLookWith,
+        Key::DoorLookHere,
         Key::SetCliAnchor,
         Key::CliAnchorSend,
         Key::CliAnchorQueue,
@@ -5224,7 +5244,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 2553] = [
+pub const TABLE: [(Key, &str, &str); 2563] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
@@ -5384,7 +5404,7 @@ pub const TABLE: [(Key, &str, &str); 2553] = [
     (Key::TaskInFlight, "进行中的任务", "Running tasks"),
     (Key::DoSelfCheck, "运行自检", "Run self-check"),
     (Key::Language, "语言", "Language"),
-    (Key::SaidSelfCheck, "自检完成:字体 {0} 个,日志 {1} 条", "Self-check done: {0} fonts, {1} log marks"),
+    (Key::SaidSelfCheck, "自检通过", "Self-check passed"),
     (Key::SaidMeasured, "用量 {0} 字节,{1} 个条目", "Usage {0} bytes, {1} entries"),
     (Key::SaidChain, "密钥余额:{0}", "Key balance: {0}"),
     (Key::SaidChainNone, "未读取到余额", "No balance returned"),
@@ -7108,6 +7128,16 @@ pub const TABLE: [(Key, &str, &str); 2553] = [
     (Key::TailDoorNotForm, "不是此版本命令行的请求格式", "not a request in this version's form"),
     (Key::TailDoorTooLarge, "请求有 {0} 字节,超过上限", "the request is {0} bytes, over the limit"),
     (Key::TailDoorNothingCame, "该批没有写入任何条目", "nothing of the batch was written"),
+    (Key::DoorCutOff, "桌面在做完之前已锁定、关闭此数据目录或退出,这一步可能已经做成或发出。", "The desktop locked, closed this data folder or quit before this was finished; it may already have been done or sent."),
+    (Key::CliPassDropTitle, "删除程序钥", "Delete program key"),
+    (Key::CliPassDropSay, "用着这把钥的程序会当场断开,且无法恢复。", "Programs using this key are cut off at once, and it cannot be restored."),
+    (Key::CliPassAddCopy, "添加并复制", "Add and copy"),
+    (Key::SelfCheckLacks, "缺少字体:{0}", "Missing fonts: {0}"),
+    (Key::U3GasUsed, "Gas 用量", "Gas units"),
+    (Key::FaultWhatPinsDiffer, "2 次输入的口令不一致。", "The 2 passcodes do not match."),
+    (Key::FaultNextPinsDiffer, "请在两栏中输入相同的口令。", "Enter the same passcode in both fields."),
+    (Key::DoorLookWith, "请先用 {0} 查看是否已做成,再决定要不要重做。", "Check with {0} whether it was done before running it again."),
+    (Key::DoorLookHere, "请先在桌面上查看是否已做成,再决定要不要重做。", "Check on the desktop whether it was done before running it again."),
     (Key::SetCliAnchor, "命令行上链", "Putting on chain from the command line"),
     (Key::CliAnchorSend, "自动发送", "Send automatically"),
     (Key::CliAnchorQueue, "仅加入队列", "Queue only"),

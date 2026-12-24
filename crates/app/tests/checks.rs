@@ -2174,15 +2174,16 @@ fn a_node_address_that_does_not_read_is_its_shape_naming_the_port() {
     use app::chainx::{address_said, head_block, Endpoint};
     let said_k = |k: app::lang::Key, x: &str| -> Vec<String> { app::lang::TABLE.iter().filter(|(y, _, _)| *y == k).flat_map(|(_, zh, en)| [zh.replace("{0}", x), en.replace("{0}", x)]).collect() };
     let named = |u: &str| zikaron_net::sayable(u);
-    assert!(said_k(app::lang::Key::TailNodePort, &named("https://h:65536")).contains(&address_said("https://h:65536")));
-    assert!(said_k(app::lang::Key::TailNodePort, &named("https://h:")).contains(&address_said("https://h:")));
-    assert!(said_k(app::lang::Key::Tail093, &named("wss://h")).contains(&address_said("wss://h")));
-    assert!(said_k(app::lang::Key::TailNodeAddress, &named("https://u@h")).contains(&address_said("https://u@h")));
+    for (k, u) in [(app::lang::Key::TailNodePort, "https://h:65536"), (app::lang::Key::TailNodePort, "https://h:"), (app::lang::Key::Tail093, "wss://h"), (app::lang::Key::TailNodeAddress, "https://u@h")] {
+        let said = address_said(u);
+        assert!(zikaron_net::withheld(&named(u)) && !said.contains("bytes") && !said.starts_with(':') && !said.is_empty(), "{said}");
+        assert!(said_k(k, "").iter().any(|w| w.trim_start_matches(':').trim_start().eq_ignore_ascii_case(&said)), "{u}: what is wrong, with no count of bytes at its head: {said}");
+    }
     assert!(!address_said("https://u:S3CRET@h").contains("S3CRET"));
     assert_eq!(address_said("https://h:65535"), "");
     let ep = |u: &str| Endpoint { chain: 1, url: u.into() };
     match head_block(&[ep("https://h:65536"), ep("https://h:")], 1) {
-        Err(f) => assert!(f.said().starts_with("SETTINGS_SHAPE") && f.tail().contains(&zikaron_net::sayable("https://h:65536")) && f.tail().contains(&zikaron_net::sayable("https://h:")), "{} {}", f.said(), f.tail()),
+        Err(f) => assert!(f.said().starts_with("SETTINGS_SHAPE") && said_k(app::lang::Key::TailNodePort, "").iter().any(|w| f.tail().to_lowercase().contains(w.trim_start_matches(':').trim_start())), "{} {}", f.said(), f.tail()),
         Ok(_) => panic!("read"),
     }
     let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind"); format!("http://{}", l.local_addr().expect("addr")) };

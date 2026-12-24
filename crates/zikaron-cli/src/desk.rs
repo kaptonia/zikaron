@@ -48,7 +48,7 @@ pub fn ask(a: &Args) -> Answer {
 
 pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, zikaron_os::machine::Unread> {
     let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    match at.ancestors().skip(1).find(|a| a.join(zikaron_seal::writer::MACHINE_FILE).is_file()) {
+    match at.ancestors().find(|a| a.join(zikaron_seal::writer::MACHINE_FILE).is_file()) {
         Some(m) => Ok(m.to_path_buf()),
         None => zikaron_os::machine::here().map(|(m, _)| m),
     }
@@ -199,7 +199,7 @@ fn reply_answer(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::Entries { entries, rejected, records, unanswered, work } => with_work(verbs::entries_answer(entries, &rejected, &records, &unanswered), work),
         Reply::Queued { count } => verbs::queued(count),
         Reply::OnDesktop => on_desktop(),
-        Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
+        Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" && code != zikaron_glue::door::OUTCOME_LOST => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
         Reply::Refused { code, tail, network, own: Some(own), .. } => crate::named::of(own, &code, &tail, network, home),
         Reply::Refused { tail, zh, en, landing: Some(landing), .. } => out::denied(crate::codes_own::landing_reason(&landing), vec![(Key::Detail, s(&tail))]).telling(out::pick(zh, en)),
         Reply::Refused { code, tail, network, zh, en, .. } => match crate::codes_own::desk_reason(&code) {
@@ -261,6 +261,22 @@ fn with_work(a: Answer, work: Option<zikaron_glue::door::WorkSeen>) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_carries_the_machines_mark_is_its_own_machine_folder() {
+        let at = std::env::temp_dir().join(format!("zk-cli-machine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let own = at.join("own");
+        std::fs::create_dir_all(own.join("ledger")).expect("folders");
+        let mark = |d: &std::path::Path| zikaron_glue::landing::land_bytes(&d.join(zikaron_seal::writer::MACHINE_FILE), "0".repeat(32).as_bytes()).expect("a mark");
+        mark(&at);
+        let of = |p: &std::path::Path| machine_of(p).expect("a machine folder");
+        let real = |p: &std::path::Path| std::fs::canonicalize(p).expect("there");
+        assert_eq!(of(&own), real(&at), "the one above, as before");
+        mark(&own);
+        assert_eq!((of(&own), of(&own.join("ledger"))), (real(&own), real(&own)), "victim: one who opened the window on a folder of their own and whose command line looked elsewhere for the credential");
+        let _ = std::fs::remove_dir_all(&at);
+    }
     use zikaron_glue::doorverbs::{kind, Flag, HOME};
 
     fn args(v: &[&str]) -> Args {

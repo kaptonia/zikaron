@@ -431,8 +431,8 @@ fn the_keys_that_leave_a_sheet_are_laid_in_one_place() {
         }
     }
     own.sort();
-    let pages = ["about.rs: Act::Close =>", "gate.rs: if !locked_out", "grants.rs: cancel = ", "kit.rs: cancel = ", "mod.rs: self.toasts.set_labels(", "update.rs: key: Some(", "watch.rs: let back = states::banner(", "wizard.rs: } else if back.is_some()"];
-    assert_eq!(own.len(), pages.len(), "a sheet's leaving keys go through foot_leave; what is not on a sheet is these: {own:#?}");
+    let pages = ["about.rs: Act::Close =>", "mod.rs: self.toasts.set_labels(", "update.rs: key: Some(", "watch.rs: let back = states::banner(", "wizard.rs: } else if back.is_some()"];
+    assert_eq!(own.len(), pages.len(), "the keys that leave a sheet or a page go through foot_leave; what is neither is these: {own:#?}");
     for (l, p) in own.iter().zip(pages) {
         assert!(l.starts_with(p), "{l} against {p}");
     }

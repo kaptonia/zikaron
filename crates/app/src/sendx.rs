@@ -40,6 +40,10 @@ impl zikaron_send::End for Desk {
         f.which().map(|k| k.as_str().to_string())
     }
 
+    fn put_out(f: Fault, tx: &str) -> Fault {
+        f.sent_out(tx.to_string())
+    }
+
     fn read_queue(&self) -> Result<crate::queue::Queue, Fault> {
         crate::queue::Queue::read(&self.home)
     }

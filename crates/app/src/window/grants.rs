@@ -885,7 +885,7 @@ impl Win {
         });
         formparts::page_bar(ui, |ui| {
             confirm = key::show(ui, key::Key::new(t(Key::GrantConfirm), Role::Guide).enabled(ready).why(&why)).clicked();
-            cancel = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+            cancel = foot_cancel(ui, true);
         });
         if flip {
             self.typed.g_exclusive = !self.typed.g_exclusive;

@@ -138,11 +138,11 @@ impl Drop for Door {
 }
 
 impl Door {
-    fn close(&mut self, doing: Option<Doing>) -> usize {
+    fn close(&mut self, doing: Option<(Doing, Reply)>) -> usize {
         self.closer.close();
         let mut told = 0;
-        if let Some(d) = doing {
-            let _ = d.answer().send(Reply::Closed);
+        if let Some((d, said)) = doing {
+            let _ = d.answer().send(said);
             told += 1;
         }
         let taken = std::mem::replace(&mut self.asked, std::sync::mpsc::channel().1);
@@ -187,6 +187,31 @@ pub enum Doing {
     Bump { answer: Sender<Reply>, serial: u64, then: Box<Action> },
 }
 
+impl Doing {
+    fn begun(&self) -> bool {
+        !matches!(self, Doing::Follow { .. } | Doing::Estimate { .. } | Doing::Fresh { .. } | Doing::Bump { .. })
+    }
+
+    fn ends_by_itself(&self) -> bool {
+        self.begun() && !matches!(self, Doing::Gate { .. } | Doing::Persona { .. })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cut {
+    pub reads: bool,
+    pub look: Option<crate::lang::Words>,
+}
+
+pub fn cut_reply(verb: &str, cut: Cut) -> Reply {
+    if cut.reads {
+        return Reply::Closed;
+    }
+    let (zh, en) = crate::lang::both(crate::lang::Key::DoorCutOff);
+    let look = cut.look.unwrap_or_else(|| crate::lang::both_of(|| crate::lang::t(crate::lang::Key::DoorLookHere).to_string()));
+    Reply::Refused { code: Known::OutcomeLost.as_str().to_string(), tail: verb.to_string(), network: true, zh: zh.to_string(), en: en.to_string(), own: None, landing: None, next: Some((look.zh, look.en)) }
+}
+
 pub enum Turn {
     Act(Action),
     Send { count: usize },
@@ -203,7 +228,7 @@ pub fn turn_of(shell: &Shell, q: &Request) -> Result<Turn, Fault> {
     };
     let act = (row.make)(shell, q)?;
     if let Action::SendBatch { .. } = act {
-        if shell.machine.cli_anchor == zikaron_seal::machine::CliAnchor::Send && shell.queue.submitted().is_empty() && !shell.door_followed && shell.queue_uncovered_now() {
+        if shell.queue.submitted().is_empty() && !shell.door_followed && shell.queue_uncovered_now() {
             return Ok(Turn::Follow);
         }
         let next = shell.sendable_here();
@@ -237,7 +262,7 @@ pub fn refused(f: &Fault) -> Reply {
     let (code, network, (zh, en)) = match f.which() {
         Some(k) => {
             let (zh, en) = crate::lang::both(f.what_key().unwrap_or(k.what()));
-            (k.as_str().to_string(), f.unanswered(), (with_evidence(zh, f.tail_in(crate::lang::Lang::Zh), true), with_evidence(en, f.tail_in(crate::lang::Lang::En), false)))
+            (k.as_str().to_string(), f.unanswered() || k == Known::OutcomeLost, (with_evidence(zh, f.tail_in(crate::lang::Lang::Zh), true), with_evidence(en, f.tail_in(crate::lang::Lang::En), false)))
         }
         None => (f.class().as_str().to_string(), false, (f.said().to_string(), f.said().to_string())),
     };
@@ -352,7 +377,8 @@ fn wait_at(door: zikaron_os::door::Listener, asked: Sender<Asked>, wake: Option<
 impl Drop for Shell {
     fn drop(&mut self) {
         if let Some(mut d) = self.door.take() {
-            d.close(self.door_doing.take());
+            let doing = self.door_cut();
+            d.close(doing);
         }
     }
 }
@@ -391,11 +417,13 @@ impl Shell {
             }
             return;
         }
-        if self.door_first || matches!(self.door_doing, Some(Doing::Landing { .. })) {
+        let waits = |d: &Doing| matches!(d, Doing::Landing { .. }) || (self.unlocked() && d.ends_by_itself());
+        if self.door_first || (!self.door_off && self.door_doing.as_ref().is_some_and(waits)) {
             return;
         }
         if let Some(mut d) = self.door.take() {
-            self.door_answered += d.close(self.door_doing.take());
+            let doing = self.door_cut();
+            self.door_answered += d.close(doing);
             self.tasks.carry(None);
         }
         let Some(home) = want else {
@@ -413,6 +441,21 @@ impl Shell {
                 self.door_too_long = long;
             }
         }
+    }
+
+    fn door_cut(&mut self) -> Option<(Doing, Reply)> {
+        let doing = self.door_doing.take()?;
+        let said = if doing.begun() { self.door_unsure() } else { Reply::Closed };
+        Some((doing, said))
+    }
+
+    fn door_unsure(&self) -> Reply {
+        let (verb, args) = self.door_asked.as_ref().map(|(v, a)| (v.as_str(), a.as_slice())).unwrap_or_default();
+        cut_reply(verb, crate::own::door_cut(verb, args))
+    }
+
+    fn door_moved(&self) -> bool {
+        self.door.as_ref().is_some_and(|d| self.door_wanted().as_ref() != Some(&d.home))
     }
 
     fn door_place_for(&mut self, home: &std::path::Path) -> Result<std::path::PathBuf, Fault> {
@@ -461,6 +504,7 @@ impl Shell {
 
     fn door_do(&mut self, a: Asked) {
         let Asked { req, answer } = a;
+        self.door_asked = Some((req.verb.clone(), req.args.clone()));
         let turn = match turn_of(self, &req) {
             Ok(t) => t,
             Err(f) => {
@@ -772,7 +816,8 @@ impl Shell {
                         if let Some(next) = self.tasks.serial_of(Kind::Gate) {
                             return Some(Doing::Gate { answer, serial: next, verb, args });
                         }
-                        self.door_send(&answer, Reply::Closed)
+                        let unsure = self.door_unsure();
+                        self.door_send(&answer, unsure)
                     }
                     (Ok(_), Some(got)) if verb.is_some() => {
                         let reply = self.local_reply(verb, &args, &got);
@@ -780,7 +825,10 @@ impl Shell {
                         self.door_send(&answer, reply);
                     }
                     (Ok(_), Some(got)) => self.door_answer(answer, got),
-                    (Ok(_), None) => self.door_send(&answer, Reply::Closed),
+                    (Ok(_), None) => {
+                        let unsure = self.door_unsure();
+                        self.door_send(&answer, unsure)
+                    }
                 }
                 None
             }
@@ -796,6 +844,11 @@ impl Shell {
             Doing::Walk { answer, serial, walked } => {
                 if mine(serial).is_none() {
                     return Some(Doing::Walk { answer, serial, walked });
+                }
+                if self.door_moved() {
+                    let unsure = self.door_unsure();
+                    self.door_send(&answer, unsure);
+                    return None;
                 }
                 self.door_walk(answer, walked);
                 self.door_doing.take()

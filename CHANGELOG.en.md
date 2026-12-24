@@ -2,6 +2,117 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.5
+
+This version comes with three main networks, Ethereum Mainnet, OP Mainnet and Base; after a restore, or after writing moves to another machine, the ledger is first checked against the chain, and writing opens once it matches; a transaction that was sent and never reached a block is sent again as it was; reading goes on when a node or a log service limits or fails; an idle window saves power; and preview releases can be received if you choose.
+
+This version includes every change up to preview 0.2.4.2 and the fixes made after it.
+
+### Known issue
+
+- After changing computers or moving the data folder, **do not write with the old copy again**: writing on both sides leaves two entries at the same position, and one is stopped when it is sent.
+
+### Upgrading from 0.2.4
+
+- **Install over it; existing data is used as it is**, with no step by hand; the same from 0.2.4.1 and 0.2.4.2. The formats of ledgers and record kits have not changed.
+- **OP Mainnet, Sepolia and OP Sepolia gain one public node**, run by dRPC. Where a chain's nodes are still exactly the ones it came with, it is added at the end of the list when the data folder opens; nodes you changed are left alone. Questions for these three chains therefore go to dRPC as well. To do without it, remove it under "Settings › Network"; it is not added again.
+- **More chains get a log index node**: every chain the app has one for (Ethereum Mainnet, OP Mainnet, Base, Sepolia, OP Sepolia, Base Sepolia) with at least one public node gets it, including a chain read only through public nodes of your own, and one that read "Not in use" is used from then on. One removed is not added back. Chains whose nodes are all on this machine or a private network, and chains with a registry of your own, get none; where the nodes are all on this machine or a private network, that same address added by hand is not used either.
+- A test-mode data folder, when it opens, gets Base Sepolia as a watched chain once its contracts pass the check. A mainnet data folder does not get Base by itself; add it with "Add network" under "Settings › Network".
+- 0.2.4 still reads data this version has written, with the ledger, the keys and the settings all there; do not have both versions open on one data folder at once. Back on 0.2.4, that version does as it did: a chain whose nodes are all your own does not use its log index node, and a transaction that never reached a block is signed anew.
+- If you have used a preview release, "Receive preview releases" is still on after upgrading; turn it off under "Settings › About" to stop receiving them.
+- For scripts, these answers have changed:
+  - A file or package that cannot be written is refused by its cause instead of `E_LEDGER`: `E_IO` (it could not be written), `E_OCCUPIED` (something is already there; nothing overwritten), `E_BAD_PATH` (a file name that cannot be used inside the package), `E_DUPLICATE_PATH` (two files inside the package with one name). The exit code is still 1.
+  - An item that is not in the list is refused as `E_NOT_IN_LIST` (exit 1), before `E_SETTINGS_SHAPE` or `E_SUBJECT_MISSING`: `log-index-remove`, `rest-remove`, `kit-drop` and `kit-export --leave-out`.
+  - `kit-verify` given a `--work` or `--file` with no matching record in the package answers `E_RECORDS`, exit 1; on a package that holds no record of a work it answers `E_RECORDS`, exit 3, instead of success.
+  - After a whole-machine backup is restored, after `take-writer` takes over data another machine wrote, and after `adopt` takes in new entries, writing an entry answers `E_READ_ONLY` and sending answers `E_SEND_REFUSED`, both with `token` `LEDGER_NOT_FETCHED`. Run `tail-check` first, and write once it matches the chain.
+  - `anchor --ledger`, when the ledger holds entries the queue does not know and the chain's records do not read, answers `E_SEND_REFUSED`, exit 4, with that read's reason as `token`; before, it answered that the queue was empty, exit 1.
+  - The same `anchor` run again answers, while the earlier transaction can still go out, the hash of that transaction as `tx`, no longer a new one.
+  - A command through the desktop that is cut off by a lock or a quit, and may already have been sent or done, answers `E_OUTCOME_LOST`, exit 4, with the verb as `detail`; before, it answered `E_DESKTOP` with `detail` `CLOSED`.
+  - `clean` lists the on-chain proofs folder beside each record package as a `proofs` row; `clean` and `kit-drop` refuse at once, deleting nothing, when a local file they have to change does not read.
+  - `log-index-add`, given the address the app comes with in another spelling, answers and keeps the app's own spelling as `url`, and answers `added` `false` when it is already there.
+
+### Preset networks
+
+- **The three main networks are laid together**: choosing the first row, "Ethereum mainnet/OP Mainnet/Base", when a data folder is made writes to Ethereum Mainnet and watches OP Mainnet and Base. Test mode writes to Sepolia and watches OP Sepolia and Base Sepolia.
+- The app now comes with Base (8453) and Base Sepolia (84532); "Add network" and the command line's `chain-add --preset` have Base.
+- A test-mode data folder can watch chains of your own and remove them; the networks the app comes with are still refused there.
+- A data folder that has a ledger but no writing chain yet, such as an imported identity's, can choose a network directly, and a watched chain can become the writing chain before the ledger has been checked against the chain.
+- Choosing another network takes away only the chains laid with the former one and left as they were; chains you added stay.
+
+### Checked first, then written
+
+- **After a restore from a whole-machine backup, the ledger is first checked against the chain**, since the backup may be older. With a network set the app checks by itself, and writing opens once it matches; when the chain holds newer entries, fetch the newer ledger first.
+- **After "Write from this machine" takes over data another machine wrote, the same check comes first**, and also after "Adopt in place" takes in a ledger.
+- Offline, writing stays closed after these three until the check has been made. Nothing changes otherwise.
+- When the first line of "Local data" says it is paused and a network is set, "Reconcile now" beside it checks against the chain, and writing opens if it matches; otherwise it still checks the ledger on this machine only, and its result says "Checked on this machine".
+
+### Sending
+
+- **A transaction that never reached a block is sent again as it was**: when no node holds it any more, running again first sends the same transaction, signing nothing new; one sent on a chain other than the writing chain too. Only when its fee cap is below the current price, or its gas is too low, is it signed anew at the same nonce, with both fee rates at least a tenth higher; at most one transaction at a nonce reaches a block. When the current price does not read, nothing new is signed.
+- "Send again at the price now" is also at least a tenth above the last one, so nodes do not refuse it for too small a raise.
+- **Moving the balance off an old key after a key change**: a first try that never landed can be signed again, and money received in between goes with it.
+- When the balance looks short before sending, the node is first given time to catch up with the latest block, so funds that have just arrived are no longer missed.
+
+### Reading the chain
+
+- **Log index nodes, in sight and clearable**: "Add network" and the custom page of the first run have a cell "Log index nodes". It is filled in when the chain ID and registry typed are a chain the app comes with, and left empty when the nodes are all on this machine or a private network. One you clear is not filled in again. On the command line, `chain-add` answers `logIndexes`, naming the one in use.
+- Each log a log index node gives counts only once a node's receipt for that transaction holds it; a node whose receipt does not reads the range itself. What has been checked is not checked again.
+- Logs of the preset contracts are read from their deployment block, even when the start block given is earlier.
+- **A node that no longer keeps an old receipt counts as that node not having it**: the nodes are no longer said to disagree, and the whole reading is not slowed down.
+- **A node or REST service that keeps limiting or refusing is left alone for a while**, thirty seconds at most, then tried again; the other nodes are asked meanwhile and the reason is shown. One that refused for its key is tried at once when the API key changes.
+- A node that takes only a few questions at a time is asked in smaller batches, and a node that does not have the block asked for yet is waited for.
+- A node's answers count only once it has named its chain, and only if the chain is the right one.
+- A REST service that needs no key can be added without one; only Etherscan must have it.
+
+### Grants and record kits
+
+- **Grants show what replaces what**: the list and the details say "Replaces #N" or "Replaced by #N", and a press opens the other one; before revoking, the sheet says the other one is revoked with it.
+- A grant signed in the window can have a custom length past 999 days, up to the same limit as the command line.
+- For a grant taken in by its code that the issuer's ledger copy does not hold yet, the time on chain is read from the chain and no longer shows as not read.
+- A record kit or grant file made right after anchoring names that anchor.
+- A plain record kit exported on the command line with a credential is listed under "Record packages exported on this machine" too, and "Clear plain exports" lists one package once.
+- Clearing plain exports, and deleting a local copy, delete the on-chain proofs folder beside the package; a folder holding other files is kept, and the answer says so. The local files to be changed are read first; if one does not read, it is refused and nothing is deleted.
+- **A fetch address set by hand stays with its package**: after a package is moved away and another is exported to the same place, the new one no longer takes the old one's address.
+
+### Preview releases and updates
+
+- "Settings › About" has **"Receive preview releases"**: with it on, the update check looks at stable and preview releases and takes the highest; it is off by default on a stable release. A preview release has a four-part version number, such as 0.2.4.2. It has no on-chain record: only its checksum is checked after download, the card says "Not on chain; only its checksum was checked", and it is never downloaded by itself. Turning the switch off deletes a preview installer already downloaded.
+- The update check knows two forms of package file name: today's, and one with `-preview` or `-stable` after the version.
+
+### Command line and AI apps
+
+- A refusal says what to do on a line of its own, through the desktop as well.
+- **A command through the desktop that is cut off by a lock or a quit no longer always says the desktop closed**: when it may already have gone out, the answer says where to look before running it again. When another data folder opens, what is in progress is finished first.
+- With "Queue only", `anchor` compares the queue with the ledger too, so entries written from the command line are no longer left out.
+- Every command-line verb that reads the chain through `--endpoint` takes `--log-index`, and so does `mcp`.
+- When a "Recorded for" field is given a character it does not take, the field and the character are named.
+- Deleting a program key asks first.
+- With the environment variable `ZIKARON_ASKS_OUT` set to a file path, each question asked of a node adds a line to that file, to see where a chain read spends its time. Neither a node's address nor a key is written to it.
+
+### Less power
+
+- **With many records, an idle window no longer keeps the processor busy**: with 1,500 records an idle window used almost a whole core; it now uses about a quarter of a second a minute.
+- A window left idle no longer wakes twice a second where the data folder has no ledger or auto-lock is off.
+- Spinning marks stand still where the system asks for less motion.
+
+### Interface
+
+- The keys that leave ("Cancel", "Close", "Return", "Back", "Later", "Exit" and the like) are at the lower left, apart from the main key at the right, in sheets and on the New grant, Export record kit and forgotten-passcode pages.
+- In menus and pickers the whole row under the pointer lights up, clear of the dividers and the edges.
+- Notices inside sheets and cards no longer have a frame of their own, and sheets leave the same space between the title and what is under it.
+- When fetching a ledger, the backup file is one row: its name at the left, "Choose a file" at the right.
+- Choosing another file clears the last one's failure when restoring from a backup, importing a key file, or recovering the passcode with a backup. When a restore moves aside old files that do not open, the message saying the restore succeeded says where they went.
+- "Sync failed" at the lower left shows only when a sync could not read.
+- "Last reconciled" says when; the self-check says "Passed" or what is missing; the line on the send card is now "Gas units".
+- The sidebar's small words are a step lighter in the dark, tips have a shadow, and names in a table are no longer squeezed away in a narrow window.
+
+### Fixes
+
+- A second window on the same data folder opens read-only; before, with the command line allowed to write alone, both could write. Once the first window is closed, the later one can write: come back to it or click in it, with no need to open it again.
+- A node address with `?` straight after the host, such as one with a key in its query, now connects, and errors do not show the key.
+- When `ZIKARON_DATA` is not usable and the window cannot open, macOS and Windows show an alert saying why.
+- A row that opens something also opens when the value on it is pressed.
+
 ## 0.2.4.2
 
 A preview release on top of 0.2.4.1: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page; 0.2.4.1's update check offers it, and a full release's does not unless "Receive preview releases" is on under "Settings › About".

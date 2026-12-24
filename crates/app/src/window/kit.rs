@@ -280,11 +280,10 @@ impl Win {
                 });
                 let ready = !reading && !in_pick.is_empty() && !blocked;
                 stagger(ui, 5, |ui| {
-                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tk::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = tk::S2;
+                    sheet::page_keys_here(ui, |ui| {
                         let why = t(if reading { Key::PeekReading } else if in_pick.is_empty() { Key::U3KitNothingPicked } else { Key::KitNameRefused });
                         export_open = key::show(ui, key::Key::new(t(Key::U3KitKey), Role::Primary).enabled(ready).phase(phase).why(why)).clicked();
-                        cancel = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        cancel = foot_cancel(ui, true);
                     });
                     self.stage_line(ui, crate::task::Kind::Kit);
                     let made_here = self.ux.u3.kit_made_for.as_deref() == Some(self.kit_pick_key().as_str());

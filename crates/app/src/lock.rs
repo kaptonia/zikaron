@@ -325,6 +325,10 @@ pub fn take(home: &Home) -> Result<Lock, Fault> {
     take_as(home, false)
 }
 
+pub fn turn_free(home: &Home, alone: bool) -> bool {
+    take_as(home, alone).is_ok_and(|l| l.mode() != Mode::Reader)
+}
+
 static COMMAND_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn as_command_line() {

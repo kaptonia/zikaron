@@ -282,9 +282,9 @@ fn a_node_line_typed_wrong_is_refused_without_its_key() {
     let Applied::Trouble(f) = a else { panic!("refused on the spot: {a:?}") };
     assert_eq!(f.which(), Some(app::fault::Known::SettingsShape));
     assert!(!seen(&f).contains(KEY), "the check page says the key: {}", seen(&f));
-    for line in &lines {
-        assert!(f.tail().contains(&zikaron_net::sayable(line)) || f.tail().contains(&zikaron_net::sayable(line.split_once('=').map(|(_, u)| u).unwrap_or(line))), "each line said as a node is: {}", f.tail());
-    }
+    let told: Vec<&str> = f.tail().split(" \u{b7} ").collect();
+    assert_eq!(told.len(), lines.len(), "each line has what is wrong with it: {}", f.tail());
+    assert!(told.iter().all(|w| !w.is_empty() && !w.starts_with(['(', ':'])), "and none begins with a count of its bytes: {}", f.tail());
     let base = std::env::temp_dir().join(format!("zk-r20b4-nodes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     answers!(apply(&mut shell, Action::OpenHome { root: base.display().to_string() }), Applied::Homed { .. });

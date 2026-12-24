@@ -33,8 +33,8 @@ pub fn id_chip(ui: &mut egui::Ui, name: &str, kind: &str) -> egui::Response {
     let heavy = egui::FontId::new(Type::Small.size(), crate::fonts::strong());
     let fit = crate::width::elide_to(ui, name, heavy.clone(), room);
     p.text(pos2(rect.left() + 8.0, rect.top() + 6.0), egui::Align2::LEFT_TOP, fit, heavy, c(C::Ink));
-    crate::paint::at(p, ui, pos2(rect.left() + 8.0, rect.top() + 24.0), egui::Align2::LEFT_TOP, kind, Type::Micro, c(C::Ink3), room);
-    icons::glyph_at(p, Glyph::Down, pos2(rect.right() - 14.0, rect.center().y), 12.0, c(C::Ink3));
+    crate::paint::at(p, ui, pos2(rect.left() + 8.0, rect.top() + 24.0), egui::Align2::LEFT_TOP, kind, Type::Micro, small(), room);
+    icons::glyph_at(p, Glyph::Down, pos2(rect.right() - 14.0, rect.center().y), 12.0, small());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -53,6 +53,10 @@ pub enum Line<'a> {
 }
 
 pub const BLOCK: f32 = 0.42 * crate::tokens::PACE;
+
+fn small() -> egui::Color32 {
+    palette::mix(palette::c(C::Ink3), palette::c(C::Ink2), palette::blend())
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Trail<'a> {
@@ -83,7 +87,7 @@ pub fn item(ui: &egui::Ui, id: egui::Id, r: Rect, glyph: Glyph, label: &str, on:
             mark::count_live(ui, id.with("count"), r.right() - 10.0, r.center().y, n, if on { Count::Selected } else { Count::Alert });
         }
         Trail::Kbd(k) if !k.is_empty() => {
-            p.text(pos2(r.right() - 10.0, r.center().y), egui::Align2::RIGHT_CENTER, k, Type::MonoSmall.font(), c(C::Ink3));
+            p.text(pos2(r.right() - 10.0, r.center().y), egui::Align2::RIGHT_CENTER, k, Type::MonoSmall.font(), small());
         }
         _ => {}
     }
@@ -122,7 +126,7 @@ pub fn nav(ui: &mut egui::Ui, lines: &[Line], lit: Option<usize>) -> Option<usiz
     let mut group = crate::flow::Group::new(ui, id, area.min, w);
     for (ty, t) in &titles {
         let s = group.start(ui.ctx());
-        p.text(pos2(area.left() + 10.0, *ty), egui::Align2::LEFT_TOP, *t, Type::Tiny.font(), c(C::Ink3));
+        p.text(pos2(area.left() + 10.0, *ty), egui::Align2::LEFT_TOP, *t, Type::Tiny.font(), small());
         group.row(ui.ctx(), motion::key_of(&("title", *t)), Rect::from_min_size(pos2(area.left(), *ty - 14.0), vec2(w, 36.0)), s);
     }
     let mut hit = None;
@@ -211,7 +215,7 @@ pub fn status(ui: &mut egui::Ui, words: &str, voice: Voice, progress: Option<Opt
         out.line_clicked = resp.clicked();
     }
     let colour = match voice {
-        Voice::Quiet => c(C::Ink3),
+        Voice::Quiet => small(),
         Voice::Task => c(C::AccentInk),
         Voice::Bad => c(C::BadInk),
     };

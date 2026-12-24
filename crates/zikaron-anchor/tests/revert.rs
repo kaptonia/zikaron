@@ -81,3 +81,12 @@ fn the_data_is_found_where_nodes_put_it_and_the_member_stays_the_same() {
         assert_eq!(refusal_of(err), Refusal::Reverted, "{form}: the member is the same");
     }
 }
+
+#[test]
+fn a_declared_error_is_named_from_the_table_a_product_gives() {
+    let data = |sel: [u8; 4]| reverted_of(&[sel.to_vec(), word(7)].concat()).evidence();
+    assert_eq!(data([0xca, 0xfe, 0x00, 0x01]), "custom error 0xcafe0001 with 32 bytes of arguments", "no table given: the selector alone");
+    zikaron_anchor::said::name_errors_by(|sel| (sel == [0xca, 0xfe, 0x00, 0x01]).then_some("OrderClosed"));
+    assert_eq!(data([0xca, 0xfe, 0x00, 0x01]), "custom error OrderClosed 0xcafe0001 with 32 bytes of arguments");
+    assert_eq!(data([0xca, 0xfe, 0x00, 0x02]), "custom error 0xcafe0002 with 32 bytes of arguments", "a selector the table does not hold");
+}

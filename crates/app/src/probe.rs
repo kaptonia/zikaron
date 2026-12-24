@@ -23,6 +23,11 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn outcome(&self) -> String {
+        use crate::lang::{fill1, t, Key};
+        if self.missing.is_empty() { t(Key::AuditPass).to_string() } else { fill1(Key::SelfCheckLacks, &self.missing.join(t(Key::ListJoin))) }
+    }
+
     pub fn found(&self) -> usize {
         self.faces.len()
     }

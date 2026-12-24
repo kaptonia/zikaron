@@ -99,6 +99,7 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
         crate::auditx::Pen::Held
     };
     shell.reconciled = Some((got.label.clone(), got.complete, got.linked));
+    shell.reconciled_at = Some(crate::when::wall_secs());
     tail_if_due(shell);
     Ok(got)
 }
