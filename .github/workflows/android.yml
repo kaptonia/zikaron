@@ -40,4 +40,6 @@ jobs:
         run: ./gradlew --no-daemon :app:testDebugUnitTest
       - name: the Kotlin binding is the one the phone library writes
         working-directory: android
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: none
         run: ./gradlew --no-daemon bindingsCheck
