@@ -25,13 +25,13 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - name: rust android target
         run: rustup target add aarch64-linux-android
-      - name: app without the desktop feature
-        run: cargo check --release --locked -p app --no-default-features --lib
       - name: dependencies of the phone library and the packaging tool
         run: |
           cargo fetch --locked --manifest-path android/rust/Cargo.toml
           cargo fetch --locked --manifest-path android/rust/uniffi-bindgen/Cargo.toml
           cargo fetch --locked
+      - name: app without the desktop feature
+        run: cargo check --release --locked -p app --no-default-features --lib
       - name: unsigned release package
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
