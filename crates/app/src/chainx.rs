@@ -59,6 +59,7 @@ pub fn log_indexes_of(s: &crate::settings::Settings) -> Vec<(u64, String)> {
 
 pub use zikaron_send::node::IndexTable;
 pub use zikaron_send::kitsindex;
+pub use zikaron_send::node::read_index_table_by_default;
 
 pub fn index_table(s: &crate::settings::Settings) -> zikaron_send::node::IndexTable {
     zikaron_send::node::index_table(&s.ground())
@@ -244,6 +245,8 @@ pub fn said_of(w: &Why) -> String {
         Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::NonceUnread { node } => filln(Key::TailNonceUnread, &[node]),
+        Why::NonceGap { next, nonce } => format!("nextNonce={next} nonce={nonce}"),
+        Why::InTheWay { tx, why } => format!("{} · {tx}", said_of(why)),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }
 }

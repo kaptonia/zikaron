@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="photo"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_photo"
+        android:shortcutShortLabel="@string/shortcut_photo">
+        <intent
+            android:action="com.kaptonia.zikaron.app.PHOTO"
+            android:targetClass="com.kaptonia.zikaron.app.MainActivity"
+            android:targetPackage="com.kaptonia.zikaron.app" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_new"
+        android:shortcutShortLabel="@string/shortcut_new">
+        <intent
+            android:action="com.kaptonia.zikaron.app.NEW"
+            android:targetClass="com.kaptonia.zikaron.app.MainActivity"
+            android:targetPackage="com.kaptonia.zikaron.app" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan"
+        android:enabled="true"
+        android:icon="@drawable/shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent
+            android:action="com.kaptonia.zikaron.app.SCAN"
+            android:targetClass="com.kaptonia.zikaron.app.MainActivity"
+            android:targetPackage="com.kaptonia.zikaron.app" />
+    </shortcut>
+</shortcuts>

@@ -233,7 +233,7 @@ fn with_home_a_verb_takes_exactly_its_home_row() {
                 None => assert_eq!((first.as_str(), second.as_str()), ("E_ARGS --home", "not among this verb's flags"), "{verb}: --home refused"),
                 Some(row) if row.contains(&f) => assert_eq!(first, "E_UNREADABLE #3 (15 bytes)", "{verb} --{f} is taken with --home; the home is judged next: {err}"),
                 Some(_) => {
-                    let said = if own.contains(&f) || (f == zikaron_cli::args::KEY_FILE && own.contains(&"key")) { "not taken together with --home (the desktop uses its own identity and ledger)" } else { "not among this verb's flags" };
+                    let said = if (verb, f) == ("kit-export", "file") { "through the desktop, add other files under Attachments on its export page" } else if own.contains(&f) || (f == zikaron_cli::args::KEY_FILE && own.contains(&"key")) { "not taken together with --home (the desktop uses its own identity and ledger)" } else { "not among this verb's flags" };
                     assert_eq!((first.as_str(), second.as_str()), (format!("E_ARGS --{f}").as_str(), said), "{verb} --home --{f}: {err}");
                 }
             }

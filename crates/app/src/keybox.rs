@@ -2,7 +2,7 @@ use crate::fault::{Fault, Known};
 use zikaron_seal::keybox as vault;
 
 pub use vault::{
-    begin_lock, below_floor, floor, lock, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
+    begin_lock, below_floor, finish_lock, floor, lock, lock_waits, member, params, pin_digits_only, pin_trouble, set_light_kdf, Held, LocalKey, NewBook, PinFor, PinTrouble, Plain, PrimaryKind, State, BIND_DOMAIN, IV_LEN, LOCAL_INFO, MEMBER_INFO, NAMES_INFO, NEXT, PIN_LEN, PROBE_KDF, SHAPE, SHAPE_V1, SHAPE_V2,
     WRONG_LIMIT,
 };
 

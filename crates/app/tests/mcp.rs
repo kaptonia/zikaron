@@ -175,6 +175,7 @@ fn the_handshake_answers_one_of_two_versions() {
         let small = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../zikaron-os/small-version")).expect("the small number's one place");
         let want = if small.trim() == "0" { env!("CARGO_PKG_VERSION").to_string() } else { format!("{}.{}", env!("CARGO_PKG_VERSION"), small.trim()) };
         assert_eq!(r.member("serverInfo").and_then(|x| x.member("version")).and_then(Value::as_str), Some(want.as_str()), "the program's version, its small number and all");
+        assert!(r.member("instructions").and_then(Value::as_str).is_some_and(|x| x.contains("history") && x.contains("anchor")), "the order the tools are used in");
         s.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
         let pong = s.ask(r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#);
         assert_eq!(pong.member("id").and_then(Value::as_str), Some("p"), "the next line answers the ping: {pong:?}");
@@ -265,7 +266,10 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
         Some(Value::Arr(xs.iter().map(|x| Value::Obj(vec![("required".to_string(), Value::Arr(vec![Value::Str(x.to_string())]))])).collect()))
     };
     assert_eq!(schema("kit-export", "required"), names(&["home", "out"]));
-    assert_eq!(schema("grant-package", "required"), names(&["home", "out"]));
+    assert_eq!(schema("grant-package", "required"), names(&["home", "out", "grant"]));
+    assert_eq!((schema("grant", "required"), schema("grant", "anyOf")), (names(&["home", "grantee", "work"]), branches(&["terms", "terms-file"])));
+    assert_eq!(schema("annotate", "required"), names(&["home", "note"]));
+    assert_eq!(schema("retract", "required"), names(&["home", "subject"]));
     assert_eq!((schema("history", "required"), schema("history", "oneOf")), (names(&["home"]), branches(&["file", "dir", "repo"])));
     assert_eq!(schema("diligence", "required"), names(&["home", "address"]));
     assert_eq!(schema("adopt", "required"), names(&["home", "dir"]));
@@ -276,7 +280,7 @@ fn the_tools_are_the_verb_tables_and_no_withheld_one_appears() {
     assert_eq!(schema("badge", "required"), names(&["decode"]));
     assert_eq!((schema("audit", "required"), schema("audit", "anyOf")), (None, branches(&["ledger", "input"])));
     assert_eq!((schema("show", "required"), schema("show", "oneOf")), (None, branches(&["path", "entry"])));
-    assert_eq!((schema("chain-check", "required"), schema("contract", "required")), (None, None));
+    assert_eq!((schema("chain-check", "required"), schema("contract", "required")), (names(&["hop"]), None));
     let kit = tools.iter().find(|t| t.member("name").and_then(Value::as_str) == Some("kit-export")).expect("kit-export");
     let entry = kit.member("inputSchema").and_then(|i| i.member("properties")).and_then(|p| p.member("entry")).expect("entry");
     assert_eq!(entry.member("type").and_then(Value::as_str), Some("array"));

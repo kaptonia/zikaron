@@ -29,6 +29,7 @@ pub mod pack;
 pub mod read;
 pub mod recordanchor;
 pub mod recordcheck;
+pub mod recordcode;
 pub mod recording;
 pub mod retraction;
 pub mod sealed;

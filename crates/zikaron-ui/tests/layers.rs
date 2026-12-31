@@ -782,7 +782,7 @@ fn a_leaving_layer_fades_every_colour_but_the_placeholder() {
     assert_eq!(layer::leaving_colour(c, 0.5), c.gamma_multiply(0.5));
     assert_eq!(layer::leaving_colour(c, 1.0), c);
     assert_eq!(layer::leaving_colour(c, 0.0), egui::Color32::TRANSPARENT);
-    let id = egui::Id::new("b13-leave");
+    let id = egui::Id::new("leaving-page");
     let mut f = Frames::new();
     menu::set(&f.ctx, id, true);
     for _ in 0..4 {

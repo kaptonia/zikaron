@@ -85,6 +85,19 @@ fn table_of(shell: &Shell) -> Result<Table, String> {
     }
 }
 
+pub fn consent_read(shell: &Shell, typed: &str) -> Result<(String, String), Fault> {
+    let refused = |w: &str| barred(Barred::Consent(w.to_string()));
+    let c = zikaron_glue::face::Consent::parse(typed.trim()).map_err(|_| refused("FORM"))?;
+    let root = table_of(shell).ok().and_then(|x| Address::parse(&x.root));
+    if root.is_some_and(|r| r.0 != c.root) {
+        return Err(refused("ROOT"));
+    }
+    if !c.holds() {
+        return Err(refused("SIGNER"));
+    }
+    Ok((Address(c.address).hex(), c.role))
+}
+
 pub(super) fn ready(shell: &Shell) -> Result<gate::Ready, Fault> {
     shell.may_write_entries()?;
     let home = shell.home.as_ref().ok_or_else(|| Fault::known(Known::NoHome, String::new()))?;

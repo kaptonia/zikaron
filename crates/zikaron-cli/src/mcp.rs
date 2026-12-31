@@ -1,7 +1,7 @@
 use crate::args::Args;
 use crate::codes::Reason;
 use crate::out::{self, Said, Subject};
-use crate::verbs;
+use crate::verbs::{self, Takes};
 use std::io::{BufRead, Read};
 use std::sync::{mpsc, Arc, Mutex};
 use zikaron::json::{self, Value};
@@ -24,6 +24,8 @@ pub struct Table {
     pub alone_home: (&'static str, &'static str),
     pub alone_more: &'static [&'static str],
     pub told: fn(&str) -> &'static str,
+    pub says: fn(&str, &str) -> Option<(Takes, &'static str, &'static str)>,
+    pub guide: fn() -> &'static str,
 }
 
 struct Tool {
@@ -78,12 +80,13 @@ const ALONE_LEDGER: &str = "ledger";
 fn needs_of(name: &str, homed: bool, params: &[&'static str], as_param: &dyn Fn(&'static str) -> &'static str) -> Vec<(verbs::Need, Vec<&'static str>)> {
     let need: Vec<verbs::Need> = if homed { verbs::homed_needs(name) } else { verbs::required(name, false).to_vec() };
     need.into_iter()
+        .chain(verbs::asked(name).iter().copied())
         .map(|n| (n, n.flags().into_iter().map(as_param).filter(|p| params.contains(p)).collect::<Vec<_>>()))
         .filter(|(_, ps)| !ps.is_empty())
         .collect()
 }
 
-fn required_members(tool: &Tool, home_needed: bool) -> Vec<(&'static str, Value)> {
+fn required_members(t: &Table, tool: &Tool, home_needed: bool) -> Vec<(&'static str, Value)> {
     let mut names: Vec<&str> = Vec::new();
     if home_needed {
         names.push(HOME);
@@ -91,9 +94,15 @@ fn required_members(tool: &Tool, home_needed: bool) -> Vec<(&'static str, Value)
     let mut groups: Vec<(&'static str, Value)> = Vec::new();
     for (need, ps) in &tool.needs {
         match (need, ps.as_slice()) {
+            (_, [one]) if names.contains(one) || filled(t, tool.name, one) => {}
             (_, [one]) => names.push(one),
-            (verbs::Need::OneOf(_), many) => groups.push(("oneOf", branches(many))),
-            (_, many) => groups.push(("anyOf", branches(many))),
+            (verbs::Need::AnyOf(_), many) if many.iter().any(|p| filled(t, tool.name, p)) => {}
+            (need, many) => {
+                let group = (if matches!(need, verbs::Need::OneOf(_)) { "oneOf" } else { "anyOf" }, branches(many));
+                if !groups.contains(&group) {
+                    groups.push(group);
+                }
+            }
         }
     }
     let mut out = Vec::new();
@@ -130,19 +139,49 @@ fn is_path(t: &Table, tool: &str, param: &str) -> bool {
     }
 }
 
-fn param_schema(t: &Table, tool: &str, param: &str, shape: &Value) -> Value {
-    if !is_path(t, tool, param) {
-        return shape.clone();
+fn kind_of(t: &Table, tool: &str, param: &str) -> Takes {
+    if is_path(t, tool, param) {
+        return Takes::Path;
     }
-    let said = if t.joined.contains(&param) {
-        out::say("本机上的绝对路径,以 = 相连;给路径,不给内容", "Absolute paths on this machine joined by =; the paths, not their content")
-    } else {
-        out::say("本机上的绝对路径;给路径,不给内容", "An absolute path on this machine; the path, not its content")
+    (t.says)(tool, param).map(|(k, _, _)| k).unwrap_or(Takes::Text)
+}
+
+fn filled(t: &Table, tool: &str, param: &str) -> bool {
+    matches!(kind_of(t, tool, param), Takes::Moment { by_clock: true })
+}
+
+fn moment_said(by_clock: bool) -> String {
+    let unit = out::say("Unix 秒", "Unix seconds");
+    match by_clock {
+        true => format!("{unit}{}", out::say(";不给即用本机此刻", "; without it, this machine's clock")),
+        false => unit.to_string(),
+    }
+}
+
+fn param_schema(t: &Table, tool: &str, param: &str, many: bool) -> Value {
+    let kind = kind_of(t, tool, param);
+    let words = |ws: &[&str]| vec![("type", st("string")), ("enum", Value::Arr(ws.iter().map(|w| st(w)).collect()))];
+    let said = |zh: &'static str, en: &'static str| out::say(zh, en).to_string();
+    let (mut shape, form) = match kind {
+        Takes::Whole => (vec![("type", st("integer"))], None),
+        Takes::Moment { by_clock } => (vec![("type", st("integer"))], Some(moment_said(by_clock))),
+        Takes::OnOff => (words(&["on", "off"]), None),
+        Takes::Words(ws) => (words(ws), None),
+        Takes::Address => (vec![("type", st("string"))], Some(said("0x 加 40 位十六进制", "0x and 40 hex digits"))),
+        Takes::Hash => (vec![("type", st("string"))], Some(said("0x 加 64 位十六进制", "0x and 64 hex digits"))),
+        Takes::Path if t.joined.contains(&param) => (vec![("type", st("string"))], Some(said("本机上的绝对路径,以 = 相连;给路径,不给内容", "Absolute paths on this machine joined by =; the paths, not their content"))),
+        Takes::Path => (vec![("type", st("string"))], Some(said("本机上的绝对路径;给路径,不给内容", "An absolute path on this machine; the path, not its content"))),
+        Takes::Text => (vec![("type", st("string"))], None),
     };
-    match shape {
-        Value::Obj(m) => Value::Obj(m.iter().cloned().chain(std::iter::once(("description".to_string(), st(said)))).collect()),
-        other => other.clone(),
+    if many {
+        shape = vec![("type", st("array")), ("items", o(shape))];
     }
+    let what = (t.says)(tool, param).map(|(_, zh, en)| said(zh, en)).filter(|x| !x.is_empty());
+    let parts: Vec<String> = what.into_iter().chain(form).collect();
+    if !parts.is_empty() {
+        shape.push(("description", st(&parts.join(out::say("。", ". ")))));
+    }
+    o(shape)
 }
 
 fn o(members: Vec<(&str, Value)>) -> Value {
@@ -154,15 +193,13 @@ fn st(x: &str) -> Value {
 }
 
 pub fn listed(t: &Table) -> Value {
-    let text = o(vec![("type", st("string"))]);
-    let texts = o(vec![("type", st("array")), ("items", text.clone())]);
     let items = tools(t)
         .into_iter()
         .map(|tool| {
-            let props = Value::Obj(tool.params.iter().map(|p| (p.to_string(), param_schema(t, tool.name, p, if repeated(tool.name, flag_of(t, tool.name, p)) { &texts } else { &text }))).collect());
+            let props = Value::Obj(tool.params.iter().map(|p| (p.to_string(), param_schema(t, tool.name, p, repeated(tool.name, flag_of(t, tool.name, p))))).collect());
             let mut input = vec![("type", st("object")), ("properties", props), ("additionalProperties", Value::Bool(false))];
             let home_needed = tool.through && tool.params.contains(&HOME) && !t.home_optional.contains(&tool.name);
-            input.extend(required_members(&tool, home_needed));
+            input.extend(required_members(t, &tool, home_needed));
             let output = o(vec![
                 ("type", st("object")),
                 ("properties", o(vec![("exit", o(vec![("type", st("integer"))])), ("answer", o(vec![]))])),
@@ -272,10 +309,19 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
             if tool.through && *param == HOME && !t.home_optional.contains(&tool.name) {
                 return Err(refusal(Subject::flag(HOME), Said::Missing));
             }
+            if filled(t, tool.name, param) {
+                argv.extend([format!("--{}", flag_of(t, tool.name, param)), verbs::now_secs().to_string()]);
+            }
             continue;
         };
         let flag = flag_of(t, tool.name, param);
+        let whole_number = matches!(kind_of(t, tool.name, param), Takes::Whole | Takes::Moment { .. });
+        let digits = match v {
+            Value::Int(n) if whole_number => n.to_string(),
+            _ => String::new(),
+        };
         let values: Vec<&str> = match (repeated(tool.name, flag), v) {
+            (_, Value::Int(_)) if whole_number => vec![digits.as_str()],
             (_, Value::Str(x)) => vec![x.as_str()],
             (true, Value::Arr(xs)) if xs.iter().all(|x| x.as_str().is_some()) => xs.iter().filter_map(Value::as_str).collect(),
             (false, _) => return Err(refusal(Subject::flag(param), Said::McpNotText)),
@@ -440,14 +486,16 @@ fn take(t: &Table, line: &[u8], calls: &mpsc::Sender<Call>, shared: &Arc<Mutex<S
         "initialize" => {
             let asked = params.and_then(|p| p.member("protocolVersion")).and_then(Value::as_str);
             let version = VERSIONS.iter().find(|x| Some(**x) == asked).unwrap_or(&VERSIONS[0]);
-            reply(
-                &id,
-                o(vec![
-                    ("protocolVersion", st(version)),
-                    ("capabilities", o(vec![("tools", o(vec![("listChanged", Value::Bool(false))]))])),
-                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(&zikaron_os::version::of(env!("CARGO_PKG_VERSION"))))])),
-                ]),
-            );
+            let mut hello = vec![
+                ("protocolVersion", st(version)),
+                ("capabilities", o(vec![("tools", o(vec![("listChanged", Value::Bool(false))]))])),
+                ("serverInfo", o(vec![("name", st(t.name)), ("version", st(&zikaron_os::version::of(env!("CARGO_PKG_VERSION"))))])),
+            ];
+            let guide = (t.guide)();
+            if !guide.is_empty() {
+                hello.push(("instructions", st(guide)));
+            }
+            reply(&id, o(hello));
         }
         "ping" => reply(&id, o(vec![])),
         "tools/list" => reply(&id, listed(t)),

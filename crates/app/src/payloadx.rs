@@ -72,6 +72,12 @@ fn code_in(b: &[u8]) -> Option<Vec<u8>> {
     written_as_code(&code).then_some(code)
 }
 
+pub fn code_of(text: &str) -> Result<String, Fault> {
+    let code = code_in(text.as_bytes()).unwrap_or_else(|| b"-".to_vec());
+    decode(&code)?;
+    String::from_utf8(code).map_err(|_| Fault::known(Known::PayloadRefused, String::new()))
+}
+
 fn unseen(c: char) -> bool {
     matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{00AD}' | '\u{FEFF}')
 }

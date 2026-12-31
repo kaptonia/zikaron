@@ -530,6 +530,28 @@ fn a_home_with_no_ledger_is_not_woken_for_an_audit_that_never_starts() {
 }
 
 #[test]
+fn a_program_started_on_the_wall_clock_does_not_read_everything_on_its_first_turn() {
+    if super::alone_in(module_path!(), "a_program_started_on_the_wall_clock_does_not_read_everything_on_its_first_turn") {
+        return;
+    }
+    use app::turn::{turn, Beat, Open};
+    let mut shell = a_home("wall-clock");
+    reads_a_chain(&mut shell);
+    shell.rooted = true;
+    shell.audit_asked = Some(shell.book_mark);
+    let now = 1_790_000_000.0;
+    shell.resumed_at = now;
+    let before = shell.tasks.starts(Kind::Audit);
+    let mut beat = Beat::starting(now);
+    let t = turn(&mut shell, &mut beat, Open::default(), now, now + 1.0);
+    assert_eq!(shell.tasks.starts(Kind::Audit), before, "victim: one who opens the phone and has the whole chain read at once");
+    assert!(!t.locked && t.wake.is_some_and(|w| (0.0..=300.0).contains(&w)), "{:?}", t.wake);
+    turn(&mut shell, &mut beat, Open::default(), now, now + 301.0);
+    assert_eq!(shell.tasks.starts(Kind::Audit), before + 1, "and its time does come");
+    settle(&mut shell);
+}
+
+#[test]
 fn an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it() {
     if super::alone_in(module_path!(), "an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it") {
         return;

@@ -2,6 +2,79 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.6
+
+This version is the first to come with an Android app. The desktop app sends, reads and reports better: a new transaction no longer skips an empty nonce, the rest of a batch goes out when one entry in it is already on chain, ledgers are read much faster, and a reading that is not complete says so.
+
+Relative to 0.2.5.
+
+### The Android app
+
+- **The desktop app's ledger features, plus recording by camera and verifying by scanning.** Take one photo or several, choose from photos or files, or share from another app to record; scan the records, grants and identities others show, and show QR codes of your own.
+- Issuing, renewing and revoking grants, verifying record kits and grant packages, linking accounts and addresses, changing keys and roots, moving chain and cross-chain deposits, and handing a ledger over to another device are all done on the phone; it can watch the chain and notify you while the app is closed (off to begin with).
+- **Installing**: as an APK only, not from an app store. It needs a phone with Android 11 or later on 64-bit ARM. Check the SHA-256 and the signing certificate first, then open the APK and allow installs from that source when the system asks; the steps are under "Install" in the README and in chapter 13 of the manual.
+- Ledgers, record kits, grant packages and full backups are the same as the desktop app's. **One identity may write on one device only**: writing on both sides leaves two entries at the same position, and one is stopped when it is sent.
+- Not in the Android app: the command line and AI control, keyboard shortcuts, drag and drop, more than one window, linking a Git repository, changing the data folder, and a landscape layout.
+- The originals the app keeps are encrypted copies and are not in a full backup; uninstalling the app deletes them, so save another copy.
+
+### Upgrading from 0.2.5
+
+- **Install over it; existing data is used as it is**, with no step by hand. The formats of ledgers and record kits have not changed.
+- **Preset chains now come with four public nodes.** In a data folder made before, a chain whose nodes are still exactly those some version shipped with takes the new ones as a set when it opens; nodes you added, removed or changed are left alone, and what you change or remove afterwards is not put back. The providers added are PublicNode, 1RPC, dRPC and thirdweb, so questions about these chains go to them too; which nodes are in use is under Settings › Network.
+- 0.2.5 still reads data this version has written; do not have both open on one data folder at once.
+- An Android trial package carries a different signature from the released one: export a full backup and the kept originals, uninstall it, then install this version.
+- If you write scripts, note that these answers have changed:
+  - Sending again a transaction that stands behind an empty nonce answers `E_NONCE_GAP` (exit 1), `detail` giving the missing nonce and its own; nothing is sent.
+  - `anchor --ledger`, and `anchor` through the desktop: when a batch holds entries already on chain, the others are sent all the same. The answer has two more keys, `held` (entries that left the queue this time because they were on chain) and `owed` (entries still to send); with all of them on chain, or only some nodes knowing them, it is `E_ON_CHAIN` as before.
+  - A gas estimate past 200,000 is sent and no longer answers `E_GAS_REFUSED`.
+  - `leftOut` of `kit-export` also lists the records whose original is not in the package, by their work digests.
+
+### Sending
+
+- **A new transaction no longer takes a nonce past an empty one.** Before, a transaction only one node knew of and later dropped kept every later one off the chain. Resending a transaction that stands behind an empty nonce is no longer sent in vain either: the app says which nonce is missing and how to fill it.
+- **When one entry of a batch is already on chain, put there by another machine, the others are sent all the same** instead of the whole batch being refused. When only some nodes know that entry, nothing in the batch is sent, as before.
+- Anchoring many entries at once, or on a chain that counts gas higher, is no longer refused because the estimate passes 200,000: the gas limit of every transaction is one and a half times its estimate, with no other ceiling.
+- A transaction the nodes dropped can be sent again once at least two nodes have answered and none of them holds it; before, one node that never answered kept it from being sent again. With a single node set, its answer decides.
+- **On Base and OP Mainnet, moving the whole of an old key's balance to the new key no longer hangs for good when the L1 data fee rises**: trying again works the amount out anew at the fee of the moment and replaces the hanging transaction at a higher price. Some room is also left beforehand. If a node still finds the price too low, the app names the earlier transaction that is in the way.
+
+### Reading the chain
+
+- **Ledgers are read and checked much faster on a chain with a log index node**: the logs it gives are used as given, no longer checked one by one against the nodes. A contract with many logs used to take minutes and run into the public nodes' rate limits. In return, a log the index leaves out goes unnoticed; to have the nodes read the logs themselves, remove the log index node under Settings › Network.
+- **When a node does not answer and the chain is not read in full, the app says so**: Alerts and the Ledger page turn yellow and name the nodes, and a chain move held for this names them too instead of asking you to wait for the check.
+- A public node that once answers that it lacks a method is no longer left out for a day: it is asked again after a few seconds and used as before once it answers.
+- A node that is over its limit or cannot be reached no longer slows pages and commands down: once it fails to answer during an operation it is left alone until the next one.
+
+### Record packages and identities
+
+- After a record package is exported, the chosen records whose original is not in it are named one by one.
+- After a ledger's key is changed to another identity on the same machine, deleting either identity no longer deletes the key they share.
+- An identity with a role whose key does not come from its recovery words can be deleted only once that key's file is exported.
+
+### Command line and AI apps
+
+- Through an AI app, each tool's parameters say what they are and the kind of value they take, and everything a call needs is listed at once, so the AI no longer finds out by trial.
+- `kit-export --file` through the desktop is refused with words that say where to add other files.
+- The command-line reference `CLI-SCHEMA.md` now lists `E_NO_ENDPOINT` (no node set for the chain, exit 4) and names the two refusals of recovery words, `E_PHRASE_WORDS` and `E_PHRASE_INVALID`.
+
+### Interface
+
+- Waiting lines, status icons, status labels and keys show work in progress as a small moving bar, and an icon turns smoothly into a check when the work is done.
+- In the light look the small words of the sidebar are one step darker, so they are easier to read over a dark desktop; so are the steps ahead in the first-run panel.
+- The "Appearance" group in Settings is now called "Display"; the row in it that picks light or dark is still called "Appearance".
+- "Waiting to go on chain" is no longer cut short in the Recent list and on the Records page when they are narrow.
+- With the window at its narrowest and the app in English, the status card on the Ledger page keeps its title; what is cut short is the status beside it, shown whole on hover.
+- Words with line breaks are shown whole and no longer lie over the rows below them.
+
+### Fixes
+
+- Locking the app while something is still being written and then entering the right passcode no longer locks it again; locking it while a passcode change is under way now leaves it locked.
+- The time of the last reconciliation moves only once the chain has been read; before, working it out again on this machine moved it too.
+
+### Not yet verified
+
+- **The Android app has been walked through on an Android 15 emulator (arm64-v8a) only, not on a real phone.** How the camera, the fingerprint, the background watch and installing behave on real phones has not been checked.
+- The download and check of an in-app update have not been carried out on Android. If an update does not go through, download the new APK from the release page and install it over this one; the data stays.
+
 ## 0.2.5
 
 This version comes with three main networks, Ethereum Mainnet, OP Mainnet and Base; after a restore, or after writing moves to another machine, the ledger is first checked against the chain, and writing opens once it matches; a transaction that was sent and never reached a block is sent again as it was; reading goes on when a node or a log service limits or fails; an idle window saves power; and preview releases can be received if you choose.

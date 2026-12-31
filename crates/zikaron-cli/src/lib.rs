@@ -15,6 +15,7 @@ pub mod deskport;
 pub mod entropy;
 pub mod entry;
 pub mod faceverbs;
+pub mod flagsays;
 pub mod grantpack;
 pub mod handoff;
 pub mod hopin;

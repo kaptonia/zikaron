@@ -326,7 +326,15 @@ fn measure_key(ctx: &egui::Context, spec: &Spec, n: usize) -> u64 {
     h.finish()
 }
 
-pub fn table_with(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, mut row: impl FnMut(usize) -> Row) -> Hit {
+pub fn table_with(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, row: impl FnMut(usize) -> Row) -> Hit {
+    table_of(ui, id_salt, spec, n, row, None)
+}
+
+pub fn table_known(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, row: impl FnMut(usize) -> Row, item: &dyn Fn(usize) -> u64) -> Hit {
+    table_of(ui, id_salt, spec, n, row, Some(item))
+}
+
+fn table_of(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, mut row: impl FnMut(usize) -> Row, item: Option<&dyn Fn(usize) -> u64>) -> Hit {
     let id = ui.id().with(("zikaron-table", id_salt));
     let mid = id.with("measured");
     let key = measure_key(ui.ctx(), &spec, n);
@@ -352,12 +360,12 @@ pub fn table_with(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, mut ro
             let top = ui.cursor().min;
             let out = crate::scroll::nested(ui, egui::ScrollArea::horizontal().id_salt(id.with("wide")), |ui| {
                 ui.set_min_width(natural);
-                table_body(ui, id, &spec, &cols, &m, natural, n, &mut row, &mut drawn)
+                table_body(ui, id, &spec, &cols, &m, natural, n, &mut row, item, &mut drawn)
             });
             let (hit, card) = out.inner;
             (hit, Rect::from_min_size(top, vec2(w, card.height())))
         } else {
-            table_body(ui, id, &spec, &cols, &m, w, n, &mut row, &mut drawn)
+            table_body(ui, id, &spec, &cols, &m, w, n, &mut row, item, &mut drawn)
         }
     });
     ui.painter().set(slot, egui::Shape::Vec(crate::material::shapes(shown, Radius::Card, crate::material::Level::Card, 0.0)));
@@ -366,7 +374,7 @@ pub fn table_with(ui: &mut egui::Ui, id_salt: &str, spec: Spec, n: usize, mut ro
 }
 
 #[allow(clippy::too_many_arguments)]
-fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: &Measured, w: f32, n: usize, row: &mut dyn FnMut(usize) -> Row, drawn: &mut usize) -> (Hit, Rect) {
+fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: &Measured, w: f32, n: usize, row: &mut dyn FnMut(usize) -> Row, item: Option<&dyn Fn(usize) -> u64>, drawn: &mut usize) -> (Hit, Rect) {
     let top = ui.cursor().min;
     let mut hit = Hit::default();
     let inner_x = top.x + tokens::LIST_PAD_X;
@@ -374,6 +382,7 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
     let cell_room = inner_w - tokens::ROW_INSET * 2.0;
     let ws = widths_kept(cols, cell_room, &m.keep);
     let row_h = m.row_h;
+    let ctx = ui.ctx().clone();
     let mut y = top.y + tokens::LIST_PAD_Y;
     let mut head_rule = y;
     let mut head_line = None;
@@ -478,7 +487,11 @@ fn table_body(ui: &mut egui::Ui, id: egui::Id, spec: &Spec, cols: &[Column], m: 
                         keyed = true;
                     }
                 } else {
-                    paint_cell(ui, &p, rid, cell, (x, cy), *cw, col.right, (this.gone, hot, this.click));
+                    let mut paint = || paint_cell(ui, &p, rid, cell, (x, cy), *cw, col.right, (this.gone, hot, this.click));
+                    match item {
+                        Some(of) if matches!(cell, Cell::Mark(_) | Cell::Lamp(..)) => mark::item(&ctx, (id, of(i), ci), paint),
+                        _ => paint(),
+                    }
                 }
                 x += cw + tokens::CELL_GAP;
             }
@@ -563,12 +576,14 @@ fn paint_cell(ui: &mut egui::Ui, p: &egui::Painter, id: egui::Id, cell: &Cell, a
         }
         Cell::Lamp(m, s) => {
             let room = (w - tokens::MARK - tokens::S2).max(0.0);
+            let turned = mark::turn(ui.ctx(), *m);
+            let ink = c(C::Ink).gamma_multiply(mark::come(turned));
             if right {
-                mark::paint_mark(ui.ctx(), p, pos2(x + w - tokens::MARK / 2.0, cy), *m, tokens::MARK);
-                paint::at(p, ui, pos2(x + room, cy), egui::Align2::RIGHT_CENTER, s, Type::Body, c(C::Ink), room);
+                mark::paint_turn(ui.ctx(), p, pos2(x + w - tokens::MARK / 2.0, cy), *m, tokens::MARK, turned);
+                paint::at(p, ui, pos2(x + room, cy), egui::Align2::RIGHT_CENTER, s, Type::Body, ink, room);
             } else {
-                mark::paint_mark(ui.ctx(), p, pos2(x + tokens::MARK / 2.0, cy), *m, tokens::MARK);
-                paint::at(p, ui, pos2(x + tokens::MARK + tokens::S2, cy), egui::Align2::LEFT_CENTER, s, Type::Body, c(C::Ink), room);
+                mark::paint_turn(ui.ctx(), p, pos2(x + tokens::MARK / 2.0, cy), *m, tokens::MARK, turned);
+                paint::at(p, ui, pos2(x + tokens::MARK + tokens::S2, cy), egui::Align2::LEFT_CENTER, s, Type::Body, ink, room);
             }
         }
         Cell::Note(s) => {

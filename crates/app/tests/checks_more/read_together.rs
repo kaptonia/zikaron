@@ -1,4 +1,4 @@
-use super::a8_send::{chain, node, Node, Reply, PLENTY};
+use super::send_gates::{chain, node, Node, Reply, PLENTY};
 use std::sync::{Arc, Condvar, Mutex};
 
 const FAST: u64 = 31_337;

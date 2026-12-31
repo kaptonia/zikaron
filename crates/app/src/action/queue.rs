@@ -290,11 +290,32 @@ pub(super) fn anchor_batch(
     ask: crate::exitgate::Ask,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted)
+    let chain = b.chain;
+    let mut gone: Vec<String> = Vec::new();
+    let mut b = b;
+    loop {
+        let tried = b.clone();
+        let f = match zikaron_send::batch::anchor(&desk, b, &secret, gas, fees, ask.clone()) {
+            Ok(s) => return Ok(submitted(s, gone)),
+            Err(f) => f,
+        };
+        let on = zikaron_cli::sealedsend::leaving(&zikaron_send::keep::read(&desk)?, f.held_by_all(), chain);
+        b = without(tried, &on);
+        if on.is_empty() || b.ids.is_empty() {
+            return Err(f.once_gone(gone));
+        }
+        zikaron_send::keep::follow(&desk, &on, &[], &[], crate::when::wall_secs())?;
+        gone.extend(on.into_iter().map(|(id, _)| id));
+    }
 }
 
-fn submitted(s: zikaron_send::batch::Sent) -> Done {
-    Done::Submitted { tx: s.tx, chain: s.chain, url: s.url, ids: s.ids, gas: s.gas, queue: s.queue }
+fn without(b: Batch, on: &[(String, u64)]) -> Batch {
+    let (ids, hashes) = b.ids.iter().cloned().zip(b.hashes.iter().copied()).filter(|(id, _)| !on.iter().any(|(x, _)| x == id)).unzip();
+    Batch { ids, hashes, ..b }
+}
+
+fn submitted(s: zikaron_send::batch::Sent, held: Vec<String>) -> Done {
+    Done::Submitted { tx: s.tx, chain: s.chain, url: s.url, ids: s.ids, gas: s.gas, queue: s.queue, held }
 }
 
 pub(super) fn bump_batch(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, crate::fault::Fault> {
@@ -382,7 +403,7 @@ fn with_whole(mut d: Done, root: &std::path::Path) -> Done {
 
 fn resend_batch(b: Batch, stuck: crate::task::Stuck, fees: zikaron_anchor::send::Fees, secret: crate::key::Secret, root: std::path::PathBuf, ask: crate::exitgate::Ask) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    zikaron_send::batch::resend(&desk, b, stuck, fees, &secret, ask).map(submitted)
+    zikaron_send::batch::resend(&desk, b, stuck, fees, &secret, ask).map(|s| submitted(s, Vec::new()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -477,7 +498,7 @@ pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         match (zikaron_send::batch::again_at(&l, switch), again) {
             (Some((stuck, fees)), Some((b, secret, ask))) if zikaron_send::batch::out_on(&zikaron_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids, chain).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
                 let desk = crate::sendx::Desk::open(&root)?;
-                zikaron_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(submitted)
+                zikaron_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(|s| submitted(s, Vec::new()))
             }
             _ => Ok(anchored(l)),
         }

@@ -1,87 +1,25 @@
 use super::*;
 use super::own::OwnChainPress;
-use crate::bridge::{self, Amount, Gate, Row, Sheet};
-use zikaron_ethbridge::judge::State;
+use crate::bridge::{self, Amount, Sheet};
 use zikaron_ethbridge::table as eb;
 
 fn chain_name(s: &crate::settings::Settings, chain: u64) -> String {
     crate::readnets::chain_name(chain, s.chain(chain).and_then(|c| c.name.as_deref()))
 }
 
-fn targets_said(s: &crate::settings::Settings, from: u64) -> String {
-    eb::targets(from).into_iter().map(|c| chain_name(s, c)).collect::<Vec<_>>().join(t(Key::BridgeOr))
-}
-
-fn state_said(s: &crate::settings::Settings, r: &Row) -> String {
-    if let Some(f) = &r.unread {
-        let why = match f.which() {
-            Some(crate::fault::Known::BridgeUnread) => f.shown(),
-            _ => f.line(),
-        };
-        return fill1(Key::BridgeUnreadNow, &why);
-    }
-    let to = chain_name(s, r.flow.to);
-    match r.state {
-        State::Signing => t(Key::BridgeSigning).to_string(),
-        State::Sent => t(Key::BridgeSent).to_string(),
-        State::Arriving => t(Key::BridgeArriving).to_string(),
-        State::Late => t(Key::BridgeLate).to_string(),
-        State::Unfinished => fill1(Key::BridgeUnfinished, &to),
-        State::Failed => fill1(Key::BridgeFailed, &to),
-    }
-}
-
 impl Win {
-    fn bridge_amount(&self, chain: u64, wei: &str) -> String {
-        match wei.parse::<u128>() {
-            Ok(w) => self.gas_words(Some(chain), &bridge::eth_text(w)),
-            Err(_) => wei.to_string(),
-        }
-    }
-
-    fn bridge_lines(&self, rows: &[&Row]) -> Vec<crate::ethbridge::Line> {
-        let s = &self.shell.settings;
-        rows.iter()
-            .map(|r| {
-                let head = fill2(Key::BridgeLineHead, &self.bridge_amount(r.flow.from, &r.flow.amount), &chain_name(s, r.flow.to));
-                let warn = r.unread.is_some() || matches!(r.state, State::Late | State::Failed | State::Unfinished);
-                let late = bridge::hands_tx(r.state) && !r.tx().is_empty();
-                crate::ethbridge::Line { id: r.flow.id.clone(), head, sub: state_said(s, r), warn, late }
-            })
-            .collect()
-    }
-
-    fn bridge_shown(&self) -> Option<&bridge::Shown> {
-        let home = self.shell.home.as_ref()?;
-        self.shell.bridge.as_ref().filter(|b| b.home == home.root())
-    }
-
     pub(super) fn bridge_rows(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
-        let shown = self.bridge_shown()?;
-        let s = &self.shell.settings;
-        let busy = self.shell.tasks.in_flight(crate::task::Kind::BridgeSend);
+        let seen = self.seen();
+        let shown = seen.bridge_shown()?;
         let mut press = None;
-        for g in shown.gates_on(chain) {
-            let to = g.to().unwrap_or_default();
-            let here = s.chain(to).is_some();
-            let (title, why) = match g {
-                Gate::NotHome { .. } if !here => (fill1(Key::BridgeKeyNone, super::own::GAS_UNIT), fill1(Key::BridgeAddFirst, &targets_said(s, chain))),
-                Gate::Unread { why, .. } => (fill2(Key::BridgeKey, super::own::GAS_UNIT, &chain_name(s, to)), why.line()),
-                _ => (fill2(Key::BridgeKey, super::own::GAS_UNIT, &chain_name(s, to)), g.refusal().map(|f| f.human().to_string()).unwrap_or_default()),
-            };
-            let open = matches!(g, Gate::Open { .. }) && !busy;
-            f.key(("chain-bridge", chain, to));
-            if f.go(ui, &title, "", open, &why).clicked() {
-                press = Some(OwnChainPress::Bridge(chain, to));
+        for k in seen.bridge_keys(chain) {
+            f.key(("chain-bridge", chain, k.to));
+            if f.go(ui, &k.title, "", k.open, &k.why).clicked() {
+                press = Some(OwnChainPress::Bridge(chain, k.to));
             }
         }
-        let rows = shown.on(chain);
-        let mut lines = self.bridge_lines(&rows);
-        if let (Err(why), false) = (&shown.rows, shown.gates_on(chain).is_empty()) {
-            lines.push(crate::ethbridge::Line { id: String::new(), head: fill1(Key::BridgeUnreadNow, &why.line()), sub: String::new(), warn: true, late: false });
-        }
-        if let Some(i) = super::ethbridge::flow_lines(ui, f, chain, &lines, t(Key::BridgeCopyTx)) {
-            if let Some(r) = rows.get(i) {
+        if let Some((i, _)) = super::ethbridge::flow_lines(ui, f, chain, &seen.bridge_lines(chain)) {
+            if let Some(r) = shown.on(chain).get(i) {
                 ui.ctx().copy_text(r.tx());
                 press = Some(OwnChainPress::Copied);
             }
@@ -107,8 +45,8 @@ impl Win {
         for o in landed.iter().filter(|o| !o.stale) {
             if let Ok(Done::Bridges { shown, .. }) = &o.result {
                 for to in &shown.arrived {
-                    let said = fill1(Key::SaidBridgeArrived, &chain_name(&self.shell.settings, *to));
-                    self.toasts.say_keys(said, "", "", Tone::Note, now, Vec::new());
+                    let line = said::bridge_arrived(&self.shell, *to);
+                    self.say_line(Some(line), now);
                 }
                 for tx in &shown.reverted {
                     self.say_fault(&crate::fault::Fault::known(crate::fault::Known::BridgeReverted, tx.clone()), now);
@@ -223,6 +161,7 @@ impl Win {
                             crate::ethbridge::SheetRow::Arrive { arb: false } => (t(Key::BridgeArrive).to_string(), fill1(Key::BridgeArriveOp, &expect)),
                             crate::ethbridge::SheetRow::Arrive { arb: true } => (t(Key::BridgeArrive).to_string(), fill1(Key::BridgeArriveArb, &expect)),
                             crate::ethbridge::SheetRow::Txs(c) => (t(Key::SendTx).to_string(), fill1(Key::BridgeTxsOne, &chain_name(&settings, c))),
+                            crate::ethbridge::SheetRow::Wait | crate::ethbridge::SheetRow::TwoMore { .. } => continue,
                         };
                         f.key(("chain-bridge-row", head.clone()));
                         let _ = f.info(ui, &head, card::Show::Text(&said));

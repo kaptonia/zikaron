@@ -69,8 +69,8 @@ fn the_count_online_takes_only_chains_read_and_up() {
     assert_eq!(cp::order(vec![(7, 2u8), (5, 0), (6, 1), (8, 2)], |c| c.1), vec![(5, 0), (6, 1), (7, 2), (8, 2)], "ranked, and kept in their order within a rank");
 }
 
-fn r39_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
-    let at = std::env::temp_dir().join(format!("zk-r39-{}-{tag}", std::process::id()));
+fn author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("zk-author-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     std::fs::create_dir_all(&at).expect("a scratch folder");
     super::vault_open();
@@ -88,7 +88,7 @@ fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows
         return;
     }
     use zikaron_seal::ground::{Chain, Standing};
-    let (mut s, _) = r39_author("gas");
+    let (mut s, _) = author("gas");
     super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
@@ -129,7 +129,7 @@ fn a_fee_is_said_in_eth_only_on_a_chain_whose_coin_is_eth() {
     let _ = zikaron_ui::skin::dress(&ctx);
     let log = app::nav::Place::View(app::nav::View::Log, 0);
     for (chain, eth) in [(777_777u64, false), (11_155_111, true)] {
-        let (mut s, _) = r39_author(&format!("fee-{chain}"));
+        let (mut s, _) = author(&format!("fee-{chain}"));
         super::write_on(&mut s.settings, chain, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         for scene in [SheetScene::Send, SheetScene::Upgrade] {
             let (back, g) = app::window::probe_geometry(&ctx, s, Scene::Sheet(log, scene), 1180.0, 1600.0);
@@ -151,7 +151,7 @@ fn a_shortfall_names_a_coin_only_when_every_chain_it_could_be_on_has_that_coin()
     let _ = zikaron_ui::skin::dress(&ctx);
     let short = || app::fault::Fault::known(app::fault::Known::InsufficientFunds, app::action::funds_tail(2_000_000_000_000_000, 1_000_000_000_000_000));
     for (earlier, eth) in [(777_777u64, false), (10, true)] {
-        let (mut s, _) = r39_author(&format!("short-{earlier}"));
+        let (mut s, _) = author(&format!("short-{earlier}"));
         super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         s.settings.put_chain(Chain::new(earlier, Standing::Earlier, [0x22; 20], 0));
         let (_, said) = app::window::probe_fault_toast(&ctx, s, short(), 900.0, 700.0);
@@ -168,10 +168,10 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
     }
     use zikaron_seal::ground::{Chain, Standing};
     zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
-    let (mut s, _) = r39_author("rest-gas");
+    let (mut s, _) = author("rest-gas");
     super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
-    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("r39-rest-gas") });
+    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("rest-gas-key") });
     assert!(matches!(added, app::action::Applied::RestAdded { .. }), "{added:?}");
     let no_nodes = app::lang::t(app::lang::Key::FaultWhatNoEndpoint).to_string();
     for on in [true, false] {
@@ -201,7 +201,7 @@ fn a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on() {
     let _ = zikaron_ui::skin::dress(&ctx);
     let log = app::nav::Place::View(app::nav::View::Log, 0);
     for (write, earlier) in [(11_155_111u64, 777_777u64), (777_777, 11_155_111)] {
-        let (mut s, _) = r39_author(&format!("lane-{write}"));
+        let (mut s, _) = author(&format!("lane-{write}"));
         super::write_on(&mut s.settings, write, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         s.settings.put_chain(Chain::new(earlier, Standing::Earlier, [0x22; 20], 0));
         for lane in [write, earlier] {
@@ -221,7 +221,7 @@ fn a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on() {
 
 fn gas_author(tag: &str) -> (app::shell::Shell, app::key::Address) {
     use zikaron_seal::ground::{Chain, Standing};
-    let (mut s, _) = r39_author(tag);
+    let (mut s, _) = author(tag);
     super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
@@ -341,7 +341,7 @@ fn installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_open
         return;
     }
     use app::lang::{fill1, t, Key};
-    let (mut s, at) = r39_author("open-changed");
+    let (mut s, at) = author("open-changed");
     for (form, swap) in [("changed", true), ("gone", false)] {
         let dir = at.join(format!("update-{form}"));
         std::fs::create_dir_all(&dir).expect("a folder");

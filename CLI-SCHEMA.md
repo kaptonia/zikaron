@@ -59,6 +59,7 @@ Each line: reason, exit, when.
 - `E_SCAN` 4: the anchoring layer refused the scan (`token`; `E_NO_BASIS` with no chain or registry set).
 - `E_ENDPOINTS_DISAGREE` 4: no two places give one reading, or two readings each given twice.
 - `E_UNREACHABLE` 4: no node answered, the send failed, or the wait ran out.
+- `E_NO_ENDPOINT` 4: no node is set for the chain the verb has to read or send on; nothing sent.
 - `E_TX_STATUS` 1: included with status other than 1.
 - `E_TX_NOT_YET` 4: the wait ran out before inclusion (`tx`, `count`).
 - `E_TX_VOID` 1: what was sent will never be included; its nonce went to another transaction.
@@ -72,7 +73,7 @@ Each line: reason, exit, when.
 - `E_RETRACTION` 1: `retract` refused by the retraction rule (`token`).
 - `E_WOULD_BREAK` 1: the entry would add a chain finding (`entryId`, `names`; `token` `NOT_IN_LINEAGE` for a key outside the lineage).
 - `E_GRANT_FILE` 1: a grant file or package does not open (`token`).
-- `E_GAS_REFUSED` 1: the node refused the gas estimate for the call itself, or past the ceiling.
+- `E_GAS_REFUSED` 1: the node refused the gas estimate for the call itself, or gave a number larger than a transaction can carry.
 - `E_OUTCOME_LOST` 4: through the desktop, the desktop locked, quit or left the data folder after this was begun (`detail` the verb): it may have been done or sent. Look before running it again; stderr names the verb to look with.
 - `E_DESKTOP` 4: `--home` got no answer, and nothing was begun or only read; `detail` one of `NOT_OPEN`, `CLOSED`, `PATH_TOO_LONG`, `NOT_YOU`, `BROKEN`, `NO_MACHINE`, `ALONE`.
 - `E_ON_DESKTOP` 1: done on the desktop only (`init --ledger` naming a home with no entry yet; `key-words`, `key-primary`, `vault-reseal`; `key-export`, `key-delete`, `vault-status`, `vault-backup`, `vault-reset` with `--home`).
@@ -88,8 +89,9 @@ Each line: reason, exit, when.
 - `E_RECORDS` 1 or 3: `kit-verify`, not every record holds (1 for an original that is not the one recorded, or a `--work` or `--file` with no matching record; 3 also when the package holds no record of a work: `records` is empty).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
-- `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue first; a queue that cannot be written answers `E_UNREADABLE` (`token`) instead.
+- `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `tx`, `blockNumber`); nothing sent. On a home, the entries every answering node holds leave the queue and the rest are sent in the same run, so this answers only when none is left to send or when only some of the nodes hold them; `owed` then names those still to send. A queue that cannot be written answers `E_UNREADABLE` (`token`) instead.
 - `E_TOO_EARLY` 4: the head is not yet later in time than the last anchor (`detail` `chainId= headTime= after=`).
+- `E_NONCE_GAP` 1: what was sent before and is sent again stands behind an empty nonce of this account on this chain, so it cannot be included (`detail` `nextNonce= nonce=`, the next nonce to use and its own); nothing sent, the records stay. Any other transaction this account sends on this chain fills the gap.
 - `E_SEND_REFUSED` 1 or 4: refused before anything went out (`token`, e.g. `INSUFFICIENT_FUNDS`, `QUEUE_EMPTY`, `GAS_NOT_ESTIMATED`; `CHAIN_SHAPE` for an L1 data fee that does not read); 4 for a network refusal; 1 with `token` `BROADCAST_REFUSED` when every node given refused the transaction itself (`tx`, `detail` each node's words; the record is kept, and a run again asks by its hash first).
 - `E_READ_ONLY` 1: the home is read-only (`token` `READ_ONLY`, `LEDGER_NOT_FETCHED`, `NEWER_ELSEWHERE`, `BROKEN`).
 - `E_GRANT_WITHHELD` 1: `grant` refused by the gate before signing (`token`, `names`).
@@ -120,7 +122,7 @@ Ledger verbs:
 - `annotate`: a note on an entry or the ledger; needs `--ledger`; as `history`.
 - `retract`: delete a record; needs `--ledger`; as `history`.
 - `migrate`: continue a `zikaron/1` plain ledger under `zikaron/2`; needs `--ledger`; `closing`, `continuing`, `entries`, `ledger`; on a home it walks the upgrade: `stage`, `queued`, `wait`; with `--estimate on`: `stage`, `txs`, `feeWei`.
-- `anchor`: send an anchoring transaction (`--key` direct, `--ledger` a home's queue or a plain folder's batch, `--home` through the desktop); `blockNumber`, `tx`.
+- `anchor`: send an anchoring transaction (`--key` direct, `--ledger` a home's queue or a plain folder's batch, `--home` through the desktop); `blockNumber`, `tx`, `held?`, `owed?`. On a home, `held` names the entries that left the queue in this run because they were on chain already, and a refusal after that, or one of entries only some nodes hold, carries `owed`, those still to send.
 - `scan`: read anchors on chain; needs any of `--ledger`, `--fixture`, `--endpoint`; `fragment`, `sources`, `singleSource`, `singleSourceChains`, `singleSourceHistory`, `unanswered`, `unproven`, `differed`, `book`, `bookUnread`.
 - `audit`: audit a ledger; needs any of `--ledger`, `--input`; base answer; `--out` writes the audit input.
 - `check-grant`: six checks of a grant; needs `--grant`; base answer, `gaps?`.
@@ -248,7 +250,8 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `names`: names (hashes, findings, items).
 - `records`: per record of a package, or a count of records.
 - `content`, `original`, `anchored`, `firstAt`, `deleted`: a record's content, original match, anchoring (`anchored`, `notAnchored`, `unread`, `needsLedger` when a reading was given and the files hold no ledger-creation entry), first anchor time, deleting entry.
-- `originals`, `leftOut`, `companion`: originals taken into a package, places not taken, the package for 0.1.x written beside it.
+- `originals`, `leftOut`, `companion`: originals taken into a package; those not taken, each by the place this machine keeps for it or, with none, by its record's work digest; the package for 0.1.x written beside it.
+- `held`, `owed`: entry ids: those that left the queue in this run as on chain already; those still to send.
 - `workFound`, `mismatches`: whether the work given was found, and what did not match; a work not found is exit 1, `E_RECORDS`.
 - `fileFound`, `fileDigest`, `fileEntryId`: `kit-verify --file`: whether the file given matches a record, its fingerprint computed as when signed, the matching record; `mismatches` holds `file absent` when it does not, and the answer is exit 1, `E_RECORDS`.
 - `handoff`: a handoff's id.
@@ -297,7 +300,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - `--estimate`: `migrate` on a home, `on` estimates the fee only.
 - `--subject`: the entry named (`annotate`, `retract`, `face-release`).
 - `--endpoint`: `<chain id>=<url>`, repeatable.
-- `--log-index`: `<chain id>=<url>`, repeatable; taken by every verb that reads the chain through the `--endpoint` nodes it is given. The logs are asked of it alone (with its head and chain id); each of its logs counts on a node only once that node's receipt for its transaction holds it, and a node whose receipt does not reads the range itself, as without it. The blocks past its head, and the facts, come from `--endpoint`; when it fails they read as without it.
+- `--log-index`: `<chain id>=<url>`, repeatable; taken by every verb that reads the chain through the `--endpoint` nodes it is given. The logs are asked of it alone (with its head and chain id); the logs it gives are used as given. The blocks past its head, and the facts, come from `--endpoint`; when it fails they read as without it.
 - `--form`: `registry`.
 - `--registry`: hex20 registry address.
 - `--hash`: hex32, repeatable.
@@ -414,7 +417,7 @@ Each line: flag, value. `--key-file` stands for `--key`.
 
 - A machine with no window builds its vault with `vault-init`, from the home folder alone (`HOME`, or `ZIKARON_DATA`): the passcode from `--passcode-file`, the 12 words from `--mnemonic-file`, or 12 new words written to `--mnemonic-out` (readable by its owner only, never printed), `--label`, `--name` (a deployment name, its test network for test mode, or `custom`), `--statement`. It sets the passcode, imports or makes the identity, opens its home on that network and writes the home's genesis, as the desktop's first run does (imported words: once the chain's tail is checked, as on the desktop); no credential and no program key. `data` is the machine folder for `--data`.
 - Imported words whose chain tail cannot be checked yet (no chain, nodes not answering) leave the vault and the identity built and the home shut: `state` `awaitsTailCheck`. Run `vault-init --passcode-file` again (only `--statement` beside it; another flag `E_ARGS`) once a chain reads: it checks the tail and writes the genesis; `newerElsewhere` means the chain holds a newer ledger of this identity, fetched with `ledger-fetch`. A first run already finished answers `E_PIN_SET`.
-- Refused before anything is written: a passcode not 8 letters or digits, or too plain, `E_PIN_SHAPE`; words that are not 12 valid words `E_PHRASE`; a secret file others can read or past 4096 bytes `E_KEY` 2.
+- Refused before anything is written: a passcode not 8 letters or digits, or too plain, `E_PIN_SHAPE`; words that are not 12 `E_PHRASE_WORDS`, 12 words with one not on the English word list or a checksum that does not match `E_PHRASE_INVALID`; a secret file others can read or past 4096 bytes `E_KEY` 2.
 - Afterwards every verb that opens the vault takes `--passcode-file` in place of the credential: the ledger verbs with `--ledger <home>/ledger`, the local verbs with `--data <machine folder>`, and `mcp`. The master key is derived from the passcode each time (about 256 MiB of memory).
 - A wrong passcode answers `E_PIN_WRONG` (`detail` the tries left); five wrong in a row lock the vault, `E_LOCKED_OUT`, and only its words or a key file recover it, on the desktop. A service retrying with a wrong passcode file locks the vault. No vault here: `E_KEYBOX_MISSING`.
 - Settings only the window changes have no verb here either; test mode is chosen once, by `vault-init --name`.
@@ -426,6 +429,8 @@ Each line: flag, value. `--key-file` stands for `--key`.
 - Flags: `--rest-keys`; the key road `--key-file` with `--endpoint` (repeatable) and `--proxy`; `--log-index` (repeatable), given to each call whose verb takes it; `--passcode-file`, given to each call that opens the vault (section 12b).
 - Each call runs the verb as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
 - Tools: every verb but `mcp`, `keygen`, `vault-init` and the four done on the desktop (`init`, `key-words`, `key-primary`, `vault-reseal`); parameters are the verb's flags, plus `home` (so `kit-verify` takes `file`).
+- A parameter's schema: `description` says what it is; `type` is `integer` for a whole number (its digits as text are taken too), else `string`, with `enum` for `on`/`off` or a closed set of words; a repeatable flag is an `array` of these. A moment is an `integer` in Unix seconds, its `description` saying what leaving it out means; any moment is taken as given. `required`, `oneOf`, `anyOf`: what a call is refused without, whether the command line or the entry itself asks it.
+- `initialize` answers `instructions` too: the order the tools are used in.
 - `home`: with the credential of the machine `home` lies in (this machine's, for a home under none) or `--passcode-file` a ledger verb gets `--ledger <home>/ledger` and a local verb `--data <this machine's folder> --ledger <home>/ledger`; else `--home <home>`; on the key road a plain folder as `--ledger <home>`: the entry writes and `anchor` with `--key-file` whatever `home` is; when `home` is a plain folder (not a desktop home) also `face-table` and `face-joined` with `--endpoint` and `--proxy`, and `vault-backup-peek`, which reads the backup file given.
 - No tool takes a private key; a secret is a file path; a path parameter is an absolute path on this machine.
 - Cancelling stops a read; a write runs to its end and is answered.

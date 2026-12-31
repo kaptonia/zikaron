@@ -14,7 +14,6 @@ impl Win {
         use crate::nav::Step;
         let Some(want) = self.ux.wizard else { return };
         let pr = self.progress();
-        let role = self.shell.settings.role;
         let step = pr.gate(want);
         self.ux.wizard = Some(step);
         let at = Step::ALL.iter().position(|s| *s == step).unwrap_or(0);
@@ -94,7 +93,7 @@ impl Win {
                                 })
                                 .inner;
                             let later = t(if last { Key::WizLaterDo } else { Key::WizLater });
-                            let later_on = step.deferrable(role) && !done;
+                            let later_on = self.seen().later(step, done);
                             let words_shown = step == Step::Key && !done && fresh.is_some() && !self.ux.id_confirming;
                             let has_keys = done || step != Step::Pin || busy;
                             if !has_keys {
@@ -343,23 +342,16 @@ impl Win {
         }
         row
     }
-
 }
 
 const WIZ_CARD_W: f32 = 520.0;
 
 impl Win {
     pub(super) fn gas_step_card(&mut self, ui: &mut egui::Ui) {
-        let gas = match self.chain_read() {
-            Err(f) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, f.human()))),
-            Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => (if *w > 0 { Mark::Ok } else { Mark::Bad }, held_amount(*w, |x| self.write_gas_words(x))),
-            _ => (Mark::Todo, no_amount(t(Key::SetNotRead))),
-        };
-        let addr = self.shell.anchor.map(|a| a.hex());
-        let code = addr.as_deref().zip(self.shell.settings.chain_id()).map(|(a, chain)| gas_request(a, chain));
-        let (copied, _) = gas_face(ui, addr.as_deref(), code.as_deref(), &gas);
+        let g = self.seen().gas_step();
+        let (copied, _) = gas_face(ui, g.addr.as_deref(), g.code.as_deref(), &(g.mark, g.said));
         tell_copied(ui.ctx(), copied);
-        if addr.is_some() && code.is_none() {
+        if g.addr.is_some() && g.code.is_none() {
             hint(ui, t(Key::WizGasNoCode));
         }
         self.stage_line(ui, crate::task::Kind::Chain);
@@ -469,20 +461,10 @@ fn qr_plate(ui: &mut egui::Ui, text: &str) -> egui::Rect {
     }
 }
 
-fn gas_request(address: &str, chain_id: u64) -> String {
-    format!("ethereum:{address}@{chain_id}")
-}
-
 #[cfg(test)]
 mod gas_address {
-    #[test]
-    fn the_gas_code_names_the_chosen_networks_chain() {
-        let a = "0x5d5a0de8ac3b41b649e0985c141d1735832cbf8f";
-        assert_eq!(super::gas_request(a, 11_155_111), "ethereum:0x5d5a0de8ac3b41b649e0985c141d1735832cbf8f@11155111");
-        assert_eq!(super::gas_request(a, 1), "ethereum:0x5d5a0de8ac3b41b649e0985c141d1735832cbf8f@1");
-    }
-
     use super::*;
+    use crate::shown::wizard::gas_request;
 
     const ADDR: &str = "0x5d5a0de8ac3b41b649e0985c141d1735832cbf8f";
 
@@ -494,7 +476,7 @@ mod gas_address {
         };
         ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let (c, r) = gas_face(ui, Some(ADDR), Some(&gas_request(ADDR, 11_155_111)), &(Mark::Ok, no_amount("0.0000 ETH")));
+                let (c, r) = gas_face(ui, Some(ADDR), Some(&gas_request(ADDR, 11_155_111)), &(Mark::Ok, crate::shown::words::no_amount("0.0000 ETH")));
                 list.set(r);
                 if c.is_some() {
                     *copied.borrow_mut() = c;

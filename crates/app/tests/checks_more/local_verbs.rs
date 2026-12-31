@@ -1034,8 +1034,8 @@ fn a_ledger_fetched_lands_whole_or_is_refused_unwritten() {
 }
 
 
-fn receipts_node(included: std::sync::Arc<std::sync::atomic::AtomicBool>) -> super::a8_send::Node {
-    use super::a8_send::{chain, first_param, node, Reply as Says, PLENTY};
+fn receipts_node(included: std::sync::Arc<std::sync::atomic::AtomicBool>) -> super::send_gates::Node {
+    use super::send_gates::{chain, first_param, node, Reply as Says, PLENTY};
     node(move |m, b| match m {
         "eth_getTransactionReceipt" if included.load(std::sync::atomic::Ordering::SeqCst) => Says::Result(format!(
             "{{\"blockHash\":\"0x{}\",\"blockNumber\":\"0x40\",\"logs\":[],\"status\":\"0x1\",\"transactionHash\":\"{}\"}}",
@@ -1098,7 +1098,7 @@ fn the_queue_verbs_answer_through_the_desktop() {
     }
     let raws = n.raws();
     assert_eq!(raws.len(), 1, "one batch out");
-    let tx = super::a8_send::hash_of(&raws[0]);
+    let tx = super::send_gates::hash_of(&raws[0]);
     let r = through(&mut shell, &["anchor-resume", "--home", &h], &user);
     assert_eq!((r.exit, r.reason(), r.word("tx")), (4, "E_TX_NOT_YET".to_string(), tx.clone()), "waited on, as anchor answers: {}", r.stdout);
     let r = through(&mut shell, &["anchor-bump", "--home", &h, "--tx", &hex32("ee"), "--cap", "1"], &user);
@@ -1210,7 +1210,7 @@ fn the_queue_verbs_answer_by_the_credential() {
 
 #[test]
 fn a_batch_out_is_waited_on_then_resent_higher_by_the_credential() {
-    use super::a8_send::{chain, first_param, hash_of, node, Reply as Says, PLENTY};
+    use super::send_gates::{chain, first_param, hash_of, node, Reply as Says, PLENTY};
     if super::alone_in(module_path!(), "a_batch_out_is_waited_on_then_resent_higher_by_the_credential") {
         return;
     }
@@ -1269,7 +1269,7 @@ fn reason_of(a: &zikaron_cli::out::Answer) -> (zikaron_cli::codes::Exit, String,
 
 #[test]
 fn the_queue_verbs_name_each_cause_on_the_road_they_take() {
-    use super::a8_send::{chain, node, Reply as Says, PLENTY};
+    use super::send_gates::{chain, node, Reply as Says, PLENTY};
     use zikaron_cli::codes::Exit;
     if super::alone_in(module_path!(), "the_queue_verbs_name_each_cause_on_the_road_they_take") {
         return;
@@ -1458,8 +1458,8 @@ fn the_window_the_door_and_the_credential_each_write_the_questions_their_own_pro
     assert_eq!(asks_in(&file).len(), door.len(), "the window's file takes none of the command line's");
 }
 
-fn node_that_may_be_down(up: std::sync::Arc<std::sync::atomic::AtomicBool>) -> super::a8_send::Node {
-    use super::a8_send::{node, Reply as Says};
+fn node_that_may_be_down(up: std::sync::Arc<std::sync::atomic::AtomicBool>) -> super::send_gates::Node {
+    use super::send_gates::{node, Reply as Says};
     node(move |m, _| match on_chain(m).filter(|_| up.load(std::sync::atomic::Ordering::SeqCst)) {
         Some(v) => Says::Result(v),
         None => Says::Close,
@@ -1670,8 +1670,8 @@ fn a_package_exported_by_the_credential_where_another_was_moved_away_takes_none_
     let root = scratch("handlink");
     let mut shell = boot();
     let home = homed(&mut shell, &root.join("h"));
-    let node = super::a8_send::node(|m, _| {
-        use super::a8_send::Reply;
+    let node = super::send_gates::node(|m, _| {
+        use super::send_gates::Reply;
         match m {
             "eth_chainId" => Reply::Result("\"0x7a69\"".into()),
             "eth_blockNumber" => Reply::Result("\"0x10\"".into()),
@@ -1895,5 +1895,120 @@ fn a_home_opened_by_another_spelling_of_its_path_is_the_same_home_when_its_check
     assert!(app::restorex::read(&app::home::Home::open(&home).expect("home")).expect("reads").is_none(), "lifted on disk");
     assert!(shell.unfetched.is_none(), "and in hand; victim: one whose data folder is reached through a link, who restores, is checked, and stays paused");
     assert_eq!(a_note(&mut shell, &home), Ok(()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_record_whose_original_is_not_in_the_package_is_named_on_every_road() {
+    if super::alone_in(module_path!(), "a_record_whose_original_is_not_in_the_package_is_named_on_every_road") {
+        return;
+    }
+    let root = scratch("bare");
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let node = node_that_may_be_down(up);
+    let mut shell = boot();
+    let home = homed(&mut shell, &root.join("h"));
+    chained(&home, &node.url);
+    shell.hydrate(&app::home::Home::open(&home).expect("home")).expect("reread");
+    answers!(apply(&mut shell, Action::Genesis { statement: "一本账".into() }), Applied::Genesised { .. });
+    let machine = app::home::machine_dir().expect("machine");
+    let user = user_pointing_at(&machine, &root);
+    let folder = root.join("田野 笔记");
+    std::fs::create_dir_all(folder.join("day")).expect("a folder");
+    std::fs::write(folder.join("day").join("1.txt"), b"first day").expect("a file");
+    let (kept, lost) = (root.join("kept.txt"), root.join("春夜.txt"));
+    std::fs::write(&kept, b"kept here").expect("a file");
+    std::fs::write(&lost, "春夜".as_bytes()).expect("a file");
+    let mut ids = Vec::new();
+    for (source, p) in [(app::anchorx::Source::File, &kept), (app::anchorx::Source::File, &lost), (app::anchorx::Source::Dir, &folder)] {
+        let _ = apply_settled(&mut shell, Action::TakeContent { source, path: p.display().to_string() });
+        let _ = apply_settled(&mut shell, Action::RecordWork { note_md: p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), files: Vec::new(), for_: None });
+        let items = app::home::Home::open(&home).expect("home").ledger().expect("ledger").pile().expect("pile").items;
+        let last = items.iter().filter_map(|b| zikaron_glue::book::check(b).ok()).filter(|e| e.kind == zikaron_glue::book::Kind::History).max_by_key(|e| e.seq).expect("a record");
+        ids.push((last.id_hex(), zikaron_glue::recordcheck::work_of(last.kind, &last.body).expect("its work")));
+    }
+    let rows: Vec<app::recordsx::Row> = app::recordsx::read(&machine).expect("the index").into_iter().filter(|r| r.id == ids[0].0).collect();
+    assert_eq!(rows.len(), 1, "one place kept by this machine; the other two as a ledger adopted or signed elsewhere brings them");
+    app::local::put(&machine.join(app::recordsx::DIR), app::recordsx::FILE, app::local::Doc::Records, &zikaron_seal::records::render(&rows)).expect("the index");
+    let (work_lost, work_folder) = (ids[1].1.clone(), ids[2].1.clone());
+
+    let (h, ledger) = (home.display().to_string(), home.join("ledger").display().to_string());
+    let list = |r: &Ran, k: &str| -> Vec<String> {
+        assert_eq!(r.exit, 0, "{} / {}", r.stdout, r.stderr);
+        let mut out: Vec<String> = rows_of(r, k).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        out.sort();
+        out
+    };
+    let sorted = |xs: &[&str]| {
+        let mut out: Vec<String> = xs.iter().map(|x| x.to_string()).collect();
+        out.sort();
+        out
+    };
+    let mut n = 0;
+    let mut place = || {
+        n += 1;
+        root.join(format!("k{n}.zkit")).display().to_string()
+    };
+    let missing = |kit: &str| -> Vec<String> {
+        let r = alone(&["kit-verify", "--kit", kit], &user, &[]);
+        let mut out: Vec<String> = rows_of(&r, "records").iter().filter(|x| x.member("original").and_then(Value::as_str) == Some("missing")).filter_map(|x| x.member("content").and_then(Value::as_str).map(str::to_string)).collect();
+        out.sort();
+        out
+    };
+    let both = sorted(&[&work_lost, &work_folder]);
+
+    let at = place();
+    let r = through(&mut shell, &["kit-export", "--home", &h, "--out", &at], &user);
+    assert_eq!((list(&r, "originals"), list(&r, "leftOut")), (vec!["kept.txt".to_string()], both.clone()), "through the desktop; victim: an author who takes the package for whole");
+    assert_eq!(missing(&at), both, "as the one it is given to reads it");
+    let r = through(&mut shell, &["kit-export", "--home", &h, "--out", &place(), "--originals", "none"], &user);
+    assert!(list(&r, "originals").is_empty() && list(&r, "leftOut").is_empty(), "none asked for: none told of: {}", r.stdout);
+    let r = through(&mut shell, &["kit-export", "--home", &h, "--out", &place(), "--leave-out", &ids[0].0], &user);
+    assert_eq!((list(&r, "originals"), list(&r, "leftOut")), (Vec::new(), both.clone()), "one left out by its asker is not told of");
+
+    let _ = apply(&mut shell, Action::ReadLedger);
+    flown(&mut shell, Kind::Ledger);
+    let mut pressed = |attach: &[&Path], leave_out: Vec<String>| {
+        let attach = attach.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        let started = apply(&mut shell, Action::ExportKit { from: String::new(), to: String::new(), ids: String::new(), attach, note: String::new(), out: place(), form: "file".into(), recipient: String::new(), recipient_key: String::new(), originals: app::kitx::ORIGINALS_LISTED.into(), companion: false, since: String::new(), until: String::new(), leave_out });
+        assert_eq!(started, Applied::Started(Kind::Kit));
+        flown(&mut shell, Kind::Kit);
+        match shell.kit.clone() {
+            Some(d @ app::task::Done::Kit { .. }) => {
+                let said = app::shown::said::landed(&d, &app::shown::said::Ctx { shell: &shell, word: None, label: "", deleted: None, landing: None, quiet_wait: false }).map(|l| l.text).unwrap_or_default();
+                let app::task::Done::Kit { mut bare, .. } = d else { unreachable!() };
+                bare.sort_by(|a, b| a.work.cmp(&b.work));
+                (bare.into_iter().map(|b| b.work).collect::<Vec<_>>(), said)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (bare, said) = pressed(&[&kept], Vec::new());
+    assert_eq!(bare, both, "on the export page");
+    assert!(said.contains("春夜") && said.contains("#2") && said.contains("#3"), "the records named to the one who pressed: {said}");
+    assert_eq!(pressed(&[&kept, &lost, &folder], Vec::new()).0, Vec::<String>::new(), "added under Attachments, the folder too");
+    assert_eq!(pressed(&[&lost, &folder], vec![ids[0].0.clone()]).0, Vec::<String>::new(), "one taken off the list by hand is not told of");
+
+    let gone = sorted(&[&kept.display().to_string(), &work_lost, &work_folder]);
+    let away = root.join("away.txt");
+    std::fs::rename(&kept, &away).expect("moved away");
+    let r = through(&mut shell, &["kit-export", "--home", &h, "--out", &place()], &user);
+    assert_eq!(list(&r, "leftOut"), gone, "a place kept that holds it no more: the place, once");
+    std::fs::rename(&away, &kept).expect("and back");
+
+    let key = credentialed(&mut shell);
+    let pass = [(zikaron_seal::credential::PASS_ENV, key.as_str())];
+    let at = place();
+    let r = alone(&["kit-export", "--ledger", &ledger, "--out", &at], &user, &pass);
+    assert_eq!((list(&r, "originals"), list(&r, "leftOut")), (vec!["kept.txt".to_string()], both.clone()), "with the credential");
+    assert_eq!(missing(&at), both);
+    let given = format!("spring.txt={}", lost.display());
+    let r = alone(&["kit-export", "--ledger", &ledger, "--out", &place(), "--file", &given], &user, &pass);
+    assert_eq!(list(&r, "leftOut"), sorted(&[&work_folder]), "one given by hand is in the package");
+    let r = alone(&["kit-export", "--ledger", &ledger, "--out", &place(), "--originals", "none"], &user, &pass);
+    assert!(list(&r, "originals").is_empty() && list(&r, "leftOut").is_empty(), "none asked for: none told of: {}", r.stdout);
+    std::fs::remove_file(&kept).expect("moved away");
+    let r = alone(&["kit-export", "--ledger", &ledger, "--out", &place()], &user, &pass);
+    assert_eq!(list(&r, "leftOut"), gone);
     let _ = std::fs::remove_dir_all(&root);
 }

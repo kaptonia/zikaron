@@ -31,7 +31,7 @@ fn walk(shell: app::shell::Shell, steps: &[Walk]) -> (app::shell::Shell, Vec<Vec
 
 fn migrated(tag: &str) -> (app::shell::Shell, app::grantx::Row, app::grantx::Row, PathBuf) {
     let at = base(tag);
-    let (mut a, old, _, _) = super::r30b3::author(&at, "迁移的那一件");
+    let (mut a, old, _, _) = super::grant_packages::author(&at, "迁移的那一件");
     let v = super::venue::venue();
     super::venue::in_venue(&mut a, &v);
     let before = rows(&a);
@@ -93,7 +93,7 @@ fn a_grant_never_migrated_has_no_link_and_draws_no_more_words() {
         return;
     }
     let at = base("plain");
-    let (a, grant, _, _) = super::r30b3::author(&at, "从没迁过的那一件");
+    let (a, grant, _, _) = super::grant_packages::author(&at, "从没迁过的那一件");
     let row = rows(&a).into_iter().find(|r| r.id.eq_ignore_ascii_case(&grant)).expect("the grant");
     assert_eq!((row.supersedes.as_deref(), row.superseded_by.as_deref()), (None, None), "both cells empty");
     let (_, said) = walk(a, &[Walk::Press(format!("#{}", row.seq)), Walk::Press(t(app::lang::Key::PageRevoke))]);
@@ -170,7 +170,7 @@ fn a_grant_that_replaces_one_not_in_this_ledger_names_it_by_short_id_alone() {
     }
     use app::lang::{fill1, Key as K};
     let at = base("absent");
-    let (mut a, _, _, _) = super::r30b3::author(&at, "替代账外一份的那一件");
+    let (mut a, _, _, _) = super::grant_packages::author(&at, "替代账外一份的那一件");
     let absent = format!("0x{}", "77".repeat(32));
     let id = land_member_grant(&mut a, &absent);
     let row = rows(&a).into_iter().find(|r| r.id.eq_ignore_ascii_case(&id)).expect("the grant");

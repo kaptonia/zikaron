@@ -100,3 +100,169 @@ fn a_backup_picked_anew_leaves_the_last_ones_failure_behind() {
         assert!(!r.reopened, "{}: nor on the card opened again", r.sheet);
     }
 }
+
+struct Writing {
+    end: std::sync::mpsc::Sender<()>,
+}
+
+fn write_under_way(shell: &mut app::shell::Shell) -> Writing {
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let started = shell.tasks.spawn(app::task::Kind::Record, move || {
+        let _ = ended.recv();
+        Err(app::fault::Fault::known(app::fault::Known::Unreachable, "the write this test holds".to_string()))
+    });
+    assert_eq!(started, app::task::Spawned::Started);
+    Writing { end }
+}
+
+impl Writing {
+    fn ends(self, shell: &mut app::shell::Shell) {
+        let _ = self.end.send(());
+        settled(shell, app::task::Kind::Record);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while shell.tasks.flying().into_iter().any(|k| k.writes_local()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            shell.drain();
+        }
+        let left: Vec<_> = shell.tasks.flying().into_iter().filter(|k| k.writes_local()).collect();
+        assert!(left.is_empty(), "every write has landed: {left:?}, {} times", shell.tasks.landings(app::task::Kind::Keep));
+    }
+}
+
+struct AtTheVault {
+    done: std::sync::mpsc::Receiver<bool>,
+    land: std::sync::mpsc::Sender<()>,
+}
+
+fn at_the_vault(shell: &mut app::shell::Shell, work: impl FnOnce() -> Result<app::task::Vault, app::fault::Fault> + Send + 'static) -> AtTheVault {
+    let ((said, done), (land, landing)) = (std::sync::mpsc::channel::<bool>(), std::sync::mpsc::channel::<()>());
+    let started = shell.tasks.spawn(app::task::Kind::Vault, move || {
+        let got = work();
+        let _ = said.send(got.is_ok());
+        let _ = landing.recv();
+        got.map(app::task::Done::Vault)
+    });
+    assert_eq!(started, app::task::Spawned::Started);
+    AtTheVault { done, land }
+}
+
+impl AtTheVault {
+    fn worked(&self) -> bool {
+        self.done.recv().expect("the vault answers")
+    }
+
+    fn lands(self, shell: &mut app::shell::Shell) {
+        let _ = self.land.send(());
+        settled(shell, app::task::Kind::Vault);
+        assert!(shell.vault_said.take().is_some(), "the vault's answer has landed");
+    }
+}
+
+const NEXT_PIN: &str = "59372846";
+
+fn open_shell() -> app::shell::Shell {
+    super::vault_open();
+    let shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&zikaron_ui::egui::Context::default()));
+    assert!(shell.unlocked(), "open to begin with");
+    shell
+}
+
+fn wiped(shell: &app::shell::Shell, form: &str) {
+    assert!(!shell.unlocked(), "{form}: the window stays locked");
+    assert!(app::keybox::local_key().is_err(), "{form}: the master key is out of memory");
+}
+
+#[test]
+fn a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it() {
+    if super::alone_in(module_path!(), "a_lock_waiting_for_a_write_is_called_off_by_the_passcode_typed_after_it") {
+        return;
+    }
+    let mut shell = open_shell();
+    for write_first in [true, false] {
+        let writing = write_under_way(&mut shell);
+        answers!(apply(&mut shell, Action::Lock), Applied::LockedUp);
+        assert!(!shell.unlocked(), "locked to look at while the write ends");
+        assert!(app::keybox::local_key().is_ok(), "the write under way keeps the key it needs");
+        let vault = at_the_vault(&mut shell, || app::keybox::unlock("27618394").map(|_| app::task::Vault::Opened));
+        assert!(vault.worked(), "the right passcode");
+        if write_first {
+            writing.ends(&mut shell);
+            vault.lands(&mut shell);
+        } else {
+            vault.lands(&mut shell);
+            writing.ends(&mut shell);
+        }
+        assert!(shell.unlocked(), "victim: a person who types the right passcode as the last write ends is left at the lock (write first: {write_first})");
+        assert!(app::keybox::local_key().is_ok(), "and the key is there (write first: {write_first})");
+    }
+}
+
+#[test]
+fn a_passcode_changed_under_a_lock_leaves_it_locked() {
+    if super::alone_in(module_path!(), "a_passcode_changed_under_a_lock_leaves_it_locked") {
+        return;
+    }
+    let mut shell = open_shell();
+    let mut pins = ["27618394", NEXT_PIN];
+    let mut opened = Vec::new();
+    for form in ["changed, landed, write ends", "changed, write ends, landed", "write ends, changed, landed", "no write"] {
+        let [old, new] = pins;
+        let writing = (form != "no write").then(|| write_under_way(&mut shell));
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let vault = at_the_vault(&mut shell, move || {
+            let _ = going.recv();
+            app::keybox::change_pin(old, new).map(|_| app::task::Vault::Changed)
+        });
+        answers!(apply(&mut shell, Action::Lock), Applied::LockedUp);
+        match (form, writing) {
+            ("changed, landed, write ends", Some(w)) => {
+                let _ = go.send(());
+                assert!(vault.worked());
+                vault.lands(&mut shell);
+                w.ends(&mut shell);
+            }
+            ("changed, write ends, landed", Some(w)) => {
+                let _ = go.send(());
+                assert!(vault.worked());
+                w.ends(&mut shell);
+                vault.lands(&mut shell);
+            }
+            (_, w) => {
+                if let Some(w) = w {
+                    w.ends(&mut shell);
+                }
+                let _ = go.send(());
+                assert!(vault.worked());
+                vault.lands(&mut shell);
+            }
+        }
+        if shell.unlocked() || app::keybox::local_key().is_ok() {
+            opened.push(form);
+        }
+        pins.swap(0, 1);
+        app::keybox::lock();
+        shell.reread_vault();
+        answers!(app::action::apply_settled(&mut shell, Action::Unlock { pin: new.into() }), Applied::Unlocked);
+    }
+    assert!(opened.is_empty(), "victim: a person who locks the app while the passcode change counts and walks away from it open: {opened:?}");
+}
+
+#[test]
+fn a_lock_nobody_calls_off_falls_when_the_write_ends() {
+    if super::alone_in(module_path!(), "a_lock_nobody_calls_off_falls_when_the_write_ends") {
+        return;
+    }
+    let mut shell = open_shell();
+    let writing = write_under_way(&mut shell);
+    answers!(apply(&mut shell, Action::Lock), Applied::LockedUp);
+    writing.ends(&mut shell);
+    wiped(&shell, "nobody at the gate");
+    answers!(app::action::apply_settled(&mut shell, Action::Unlock { pin: pin() }), Applied::Unlocked);
+    let writing = write_under_way(&mut shell);
+    answers!(apply(&mut shell, Action::Lock), Applied::LockedUp);
+    let wrong = app::action::apply_settled(&mut shell, Action::Unlock { pin: "00000000".into() });
+    assert!(matches!(&wrong, Applied::Trouble(f) if f.which() == Some(app::fault::Known::PinWrong)), "{wrong:?}");
+    assert!(app::keybox::local_key().is_ok(), "the write under way still has its key");
+    writing.ends(&mut shell);
+    wiped(&shell, "a wrong passcode");
+}

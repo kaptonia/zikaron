@@ -336,7 +336,6 @@ fn logs_node(head: u64, logs: bool) -> String {
                             let (from, to) = (n(first.member("fromBlock")).unwrap_or(0), n(first.member("toBlock")).unwrap_or(head));
                             if (from..=to).contains(&7) { format!("[{}]", kept_log()) } else { "[]".into() }
                         }
-                        "eth_getTransactionReceipt" if !logs => format!(r#"{{"blockHash":"0x{:064x}","blockNumber":"0x7","logs":[{}],"status":"0x1","transactionHash":"0x{}"}}"#, 7, kept_log(), "cd".repeat(32)),
                         "eth_getBlockByNumber" => {
                             let b = n(Some(&first)).unwrap_or(head);
                             format!(r#"{{"baseFeePerGas":"0x3b9aca00","hash":"0x{b:064x}","number":"0x{b:x}","timestamp":"0x64"}}"#)
@@ -357,8 +356,8 @@ fn logs_node(head: u64, logs: bool) -> String {
 }
 
 #[test]
-fn a_scan_read_again_asks_no_receipt_for_the_logs_its_record_holds() {
-    let at = scratch("vouched-again");
+fn a_scan_through_the_log_index_asks_the_node_no_receipt_for_the_logs_it_gives() {
+    let at = scratch("index-scan");
     let public = logs_node(0x200, false);
     let index = logs_node(0x200, true);
     let basis = at.join("basis.json");
@@ -377,9 +376,9 @@ fn a_scan_read_again_asks_no_receipt_for_the_logs_its_record_holds() {
         (o.status.code(), receipts, all, String::from_utf8_lossy(&o.stderr).to_string())
     };
     let (code, first, all, err) = run(&at.join("first.jsonl"));
-    assert_eq!((code, first), (Some(0), 1), "the first read checks the index's log on the node: {all} / {err}");
+    assert_eq!((code, first), (Some(0), 0), "victim: one whose scan asks a receipt for every log of the contract: {all} / {err}");
     let (code, again, all, err) = run(&at.join("again.jsonl"));
-    assert_eq!((code, again), (Some(0), 0), "read again on the same node and record: no receipt asked: {all} / {err}");
+    assert_eq!((code, again), (Some(0), 0), "nor read again on the same node and record: {all} / {err}");
     let _ = std::fs::remove_dir_all(&at);
 }
 

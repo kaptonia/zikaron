@@ -118,6 +118,7 @@ impl zikaron_send::Facts for Desk {
 
 pub use zikaron_send::checked::Notice;
 pub use zikaron_send::issue::{member_of, Member};
+pub use zikaron_send::withdraw::pair as withdrawal_of;
 pub use zikaron_send::withdraw::standing;
 pub use zikaron_send::withdraw::{judged, Back};
 pub use zikaron_send::withdraw::unsettled;

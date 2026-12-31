@@ -46,7 +46,7 @@ impl Args {
             if !taken {
                 let own = |a: &[&str]| a.contains(&k.as_str()) || STANDS_FOR.iter().any(|(flag, of)| k == flag && a.contains(of));
                 let said = match (self.homed(), crate::verbs::accepts(&self.verb, false)) {
-                    (true, Some(row)) if own(&row) => out::Said::NotWithHome,
+                    (true, Some(row)) if own(&row) => if out::file_on_desktop(&self.verb, k) { out::Said::FileOnDesktop } else { out::Said::NotWithHome },
                     _ => out::Said::NotThisVerbsFlag,
                 };
                 out::misuse(Reason::Args, flag_or_place(k, *at - 1), said);

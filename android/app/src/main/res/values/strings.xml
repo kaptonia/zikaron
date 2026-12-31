@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_photo">Photo record</string>
+    <string name="shortcut_new">New record</string>
+    <string name="shortcut_scan">Scan</string>
+</resources>

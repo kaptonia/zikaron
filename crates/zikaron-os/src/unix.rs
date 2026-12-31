@@ -69,7 +69,10 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_env = "musl")]
+use crate::musl::renameat2;
+
+#[cfg(not(any(target_os = "macos", target_env = "musl")))]
 unsafe extern "C" {
     fn renameat2(olddir: i32, from: *const std::ffi::c_char, newdir: i32, to: *const std::ffi::c_char, flags: u32) -> i32;
 }

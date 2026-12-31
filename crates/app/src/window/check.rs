@@ -1,4 +1,5 @@
 use super::*;
+use crate::shown::verify::{audit_said, supply, AuditSaid, AuditState, Checked};
 use zikaron_ui::inform;
 
 impl Win {
@@ -176,48 +177,21 @@ impl Win {
         let x = crate::checkx::as_shown(&x, &self.shell.audits.state(&x.audit_key));
         let mut go = false;
         let mut go_settings = false;
-        let grant_tone = crate::checkx::tone(&x.judged.verdict);
-        let (grant_pill, grant_badge) = match grant_tone {
-            crate::checkx::Tone::Green => (Key::BadgeLive, PillTone::Ok),
-            crate::checkx::Tone::Red => (Key::OsInvalid, PillTone::Bad),
-            crate::checkx::Tone::Amber | crate::checkx::Tone::Grey => (Key::OsOpen, PillTone::Warn),
+        let r = self.seen().grant_read(&x);
+        let (glyph, tint) = match r.mark {
+            Mark::Ok => (Glyph::Ok, card::Tint::Ok),
+            Mark::Bad => (Glyph::No, card::Tint::Bad),
+            _ => (Glyph::Warn, card::Tint::Warn),
         };
-        let (verdict, glyph, tint) = match crate::checkx::summary(&x) {
-            crate::checkx::Summary::AllMatch => (t(Key::U4NoMismatch).to_string(), Glyph::Ok, card::Tint::Ok),
-            crate::checkx::Summary::Mismatched(n) => (fill1(Key::OsMismatchN, &n.to_string()), Glyph::No, card::Tint::Bad),
-            crate::checkx::Summary::Incomplete => (t(Key::OsIncomplete).to_string(), Glyph::Warn, card::Tint::Warn),
-            crate::checkx::Summary::Undecided => (t(Key::CheckUndecided).to_string(), Glyph::Warn, card::Tint::Warn),
-        };
-        let side_line = |side: &crate::checkx::Side| match side {
-            crate::checkx::Side::Refused(f) => f.human().to_string(),
-            _ => side_face(side).0.unwrap_or_default(),
-        };
-        let mut gaps: Vec<crate::checkx::Gap> = Vec::new();
-        for (i, h) in x.judged.hops.iter().enumerate() {
-            for (tok, state) in &h.lights {
-                if let Some(g) = crate::checkx::gap(&x, i, tok, state) {
-                    if !gaps.iter().any(|y| std::mem::discriminant(y) == std::mem::discriminant(&g)) {
-                        gaps.push(g);
-                    }
-                }
-            }
-        }
-        let last = x.judged.hops.last();
-        let record = last.map(|h| self.record_name_of(&h.work, x.record.as_deref())).unwrap_or_default();
-        let grantor = last.map(|h| card::short(&h.author)).unwrap_or_default();
-        let window = last.map(|h| self.window_days(h.window)).unwrap_or_default();
-        let undecided_last = x.undecided.iter().any(|(i, _)| *i + 1 == x.judged.hops.len());
-        let first = last.map(|h| if undecided_last { t(Key::FirstAnchorNotRead).to_string() } else { first_anchor_say(h.anchored_at) }).unwrap_or_default();
-        let take_why = x.takes.as_ref().map(|(_, plan)| super::verify::extract_why(plan));
         let mut take = false;
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
-                take = f.summary(ui, glyph, tint, &verdict, None, &record, |ui| match take_why {
+                take = f.summary(ui, glyph, tint, &r.verdict, None, &r.record, |ui| match r.take_why {
                     Some(why) => key::show(ui, key::Key::new(t(Key::DoExtract), Role::Secondary).enabled(why.is_none()).why(why.unwrap_or(""))).clicked(),
                     None => false,
                 });
-                if last.is_some() {
-                    f.facts(ui, &[(t(Key::OsGrantor), card::Fact::Mono(&grantor)), (t(Key::U3Window), card::Fact::Text(&window)), (t(Key::U4RecordFirstAt), card::Fact::Mono(&first))]);
+                if let Some(x) = &r.facts {
+                    f.facts(ui, &[(t(Key::OsGrantor), card::Fact::Mono(&x.grantor)), (t(Key::U3Window), card::Fact::Text(&x.window)), (t(Key::U4RecordFirstAt), card::Fact::Mono(&x.first))]);
                 }
             });
         });
@@ -227,50 +201,18 @@ impl Win {
         stagger(ui, 4, |ui| {
             card::section(ui, t(Key::OsSixChecks), "", |ui| {
                 card::form(ui, |ui, f| {
-                    if grant_tone != crate::checkx::Tone::Green {
-                        let _ = f.line(ui, None, t(Key::KindGrant), verdict_human(&x.judged.verdict), false, false, c(C::Ink), |ui| mark::pill(ui, t(grant_pill), grant_badge));
-                    }
-                    for (side, name) in [(&x.file, Key::U3File), (&x.terms, Key::OsTerms)] {
-                        if !matches!(side, crate::checkx::Side::NotGiven) {
-                            let (_, p, tone) = side_face(side);
-                            let _ = f.line(ui, None, t(name), &side_line(side), false, false, c(C::Ink), |ui| mark::pill(ui, t(p), tone));
-                        }
-                    }
-                    for g in &gaps {
-                        if *g == crate::checkx::Gap::NoNode {
-                            go_settings |= f.act(ui, t(gap_note(g)), "", key::Key::new(t(Key::CheckGoSettings), Role::Secondary)).clicked();
-                        } else {
-                            f.note(ui, t(gap_note(g)));
-                        }
-                    }
-                    for m in &x.missed {
-                        let _ = f.info(ui, &m.name, card::Show::Mark(Mark::Warn, t(m.key())));
-                    }
-                    for r in &x.refused {
-                        let _ = f.info(ui, &width::file_name(&r.file), card::Show::Mark(Mark::Warn, &r.human()));
-                    }
-                    let several = x.judged.hops.len() > 1;
-                    for (i, h) in x.judged.hops.iter().enumerate() {
-                        if several {
-                            let head = fill3(Key::U3HopHead, &(i + 1).to_string(), &self.issuer_name(&h.author), verdict_human(&h.verdict));
-                            let _ = f.row_with(ui, Some(tone_mark(crate::checkx::tone(&h.verdict))), &head, "", card::Value::None, |_| {});
-                        } else if i + 1 < x.judged.hops.len() {
-                            continue;
-                        }
-                        for (tok, state) in &h.lights {
-                            let gap = crate::checkx::gap(&x, i, tok, state).map(|g| gap_words(&g)).unwrap_or_default();
-                            let _ = f.info(ui, t(u3_check_name(tok)), card::Show::Mark(state_mark(state), &gap));
-                        }
-                    }
-                    if several {
-                        if let Some(ch) = x.judged.chain.as_ref() {
-                            for (k, l) in ch.links.iter().enumerate() {
-                                let m = match l {
-                                    Some(true) => Mark::Ok,
-                                    Some(false) => Mark::Bad,
-                                    None => Mark::Todo,
-                                };
-                                let _ = f.info(ui, &fill2(Key::U3LinkRow, &(k + 1).to_string(), &(k + 2).to_string()), card::Show::Mark(m, ""));
+                    for l in &r.lines {
+                        match l {
+                            Checked::Pill { title, sub, word, tone } => {
+                                let _ = f.line(ui, None, title, sub, false, false, c(C::Ink), |ui| mark::pill(ui, word, *tone));
+                            }
+                            Checked::Settings(note) => go_settings |= f.act(ui, note, "", key::Key::new(t(Key::CheckGoSettings), Role::Secondary)).clicked(),
+                            Checked::Note(note) => f.note(ui, note),
+                            Checked::Info(title, m, said) => {
+                                let _ = f.info(ui, title, card::Show::Mark(*m, said));
+                            }
+                            Checked::Hop(m, head) => {
+                                let _ = f.row_with(ui, Some(*m), head, "", card::Value::None, |_| {});
                             }
                         }
                     }
@@ -295,136 +237,57 @@ impl Win {
                 });
             });
         });
-        let several = x.judged.hops.len() > 1;
-        let mut rows: Vec<(String, Val)> = Vec::new();
-        if let Some(h) = last {
-            rows.push((t(Key::OsGrantor).to_string(), Val::mono(h.author.clone())));
-            rows.push((t(Key::U3ToWhom).to_string(), Val::mono(h.grantee.clone())));
-            rows.push((t(Key::OsWork).to_string(), Val::mono(h.work.clone())));
-        }
-        rows.push((t(Key::U3Verdict).to_string(), Val::text(verdict_human(&x.judged.verdict).to_string())));
-        if let Ok(b) = &x.basis {
-            rows.push((t(Key::BasisRead).to_string(), Val::mono(format!("{} \u{b7} {} \u{b7} {}\u{2013}{}", b.chain, b.registry, b.from_block, b.to_block))));
-        }
-        for (i, n) in x.notes.per.iter().enumerate() {
-            if let Some(n) = n {
-                let label = if several { format!("{} \u{b7} {}", fill1(Key::CheckHop, &(i + 1).to_string()), t(Key::NoticesBasis)) } else { t(Key::NoticesBasis).to_string() };
-                rows.push((label, Val::mono(crate::noticex::basis_line(n))));
-            }
-        }
-        if !x.refused.is_empty() {
-            rows.push((t(Key::RefusedFiles).to_string(), Val::text(x.refused.iter().map(|r| format!("{} \u{b7} {}", width::file_name(&r.file), r.human())).collect::<Vec<_>>().join("\n"))));
-        }
-        for (side, name) in [(&x.file, Key::U3File), (&x.terms, Key::OsTerms)] {
-            if let crate::checkx::Side::Refused(f) = side {
-                rows.push((t(name).to_string(), Val::mono(f.shown())));
-            }
-        }
-        rows.push((t(Key::EquivalentVerb).to_string(), Val::mono(x.verb().to_string())));
-        for (i, h) in x.judged.hops.iter().enumerate() {
-            for (tok, state) in &h.lights {
-                let name = t(u3_check_name(tok));
-                let label = if several { format!("{} \u{b7} {name}", fill1(Key::CheckHop, &(i + 1).to_string())) } else { name.to_string() };
-                rows.push((label, Val::text(state_human(state).to_string())));
-            }
-        }
-        if let Some(ch) = x.judged.chain.as_ref() {
-            let at = ch.failing_index.map(|i| fill1(Key::CheckHop, &(i + 1).to_string()));
-            rows.push((t(Key::U3Hops).to_string(), Val::text([Some(verdict_human(&ch.verdict).to_string()), at].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} "))));
-        }
-        for (which, side) in [(OneStop::File, &x.file), (OneStop::Terms, &x.terms)] {
-            if let crate::checkx::Side::Compared(d) = side {
-                rows.push((t(which.title()).to_string(), Val::mono(format!("{} \u{b7} {} \u{b7} {}", d.bytes, d.got_hex(), d.want_hex()))));
-            }
-        }
-        let refs: Vec<(&str, Val)> = rows.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let refs: Vec<(&str, Val)> = r.details.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         stagger(ui, 7, |ui| details_card(ui, "check-evidence", &refs));
         if go_settings {
             self.go(Place::Settings(Section::Network), now);
         }
         go
     }
-
 }
 
-pub(super) fn audit_rows(ui: &mut egui::Ui, f: &mut card::Form, state: &crate::sendx::behind::State<crate::checkx::Audit, crate::fault::Fault>) -> bool {
-    use crate::sendx::behind::State;
+pub(super) fn audit_rows(ui: &mut egui::Ui, f: &mut card::Form, state: &AuditState) -> bool {
     let room = (ui.available_width() * 0.5).max(80.0);
-    match state {
-        State::Unaudited => {
-            let (_, go) = f.line(ui, None, t(Key::AuditWhole), "", false, false, c(C::Ink), |ui| {
-                let go = key::show_w(ui, key::Key::new(t(Key::AuditDo), Role::Secondary), 92.0).clicked();
-                paint::line(ui, t(Key::AuditNone), Type::Note, c(C::Ink2), room);
-                go
-            });
+    let row = |ui: &mut egui::Ui, f: &mut card::Form, title: Key, word: Key, said: &str, font: Type, ink: C| {
+        let (_, go) = f.line(ui, None, t(title), "", false, false, c(C::Ink), |ui| {
+            let go = key::show_w(ui, key::Key::new(t(word), Role::Secondary), 92.0).clicked();
+            paint::line(ui, said, font, c(ink), room);
             go
-        }
-        State::Auditing | State::Before(_) | State::Partial(_) => {
+        });
+        go
+    };
+    match audit_said(state) {
+        AuditSaid::None => row(ui, f, Key::AuditWhole, Key::AuditDo, t(Key::AuditNone), Type::Note, C::Ink2),
+        AuditSaid::Running => {
             let _ = f.info(ui, t(Key::AuditWhole), card::Show::Mark(Mark::Work, t(Key::AuditRunning)));
             false
         }
-        State::Failed(why) => {
-            let (_, go) = f.line(ui, None, t(Key::AuditWhole), "", false, false, c(C::Ink), |ui| {
-                let go = key::show_w(ui, key::Key::new(t(Key::AuditAgain), Role::Secondary), 92.0).clicked();
-                paint::line(ui, &format!("{} \u{b7} {}", t(Key::PsNotReadPill), why.human()), Type::Note, c(C::Ink2), room);
-                go
-            });
-            go
-        }
-        State::Done(a) => {
-            let (words, tone) = match crate::checkx::tone(&a.verdict) {
-                crate::checkx::Tone::Green => (Key::BadgeLive, PillTone::Ok),
-                crate::checkx::Tone::Red => (Key::OsInvalid, PillTone::Bad),
-                crate::checkx::Tone::Amber | crate::checkx::Tone::Grey => (Key::OsOpen, PillTone::Warn),
-            };
-            if !a.verdict.is_empty() {
-                let _ = f.info(ui, t(Key::U3Verdict), card::Show::Pill(t(words), tone));
+        AuditSaid::Failed(why) => row(ui, f, Key::AuditWhole, Key::AuditAgain, &why, Type::Note, C::Ink2),
+        AuditSaid::Done { verdict, label, to } => {
+            if let Some((words, tone)) = verdict {
+                let _ = f.info(ui, t(Key::U3Verdict), card::Show::Pill(words, tone));
             }
-            if !a.label.is_empty() {
-                use zikaron::v2::tokens::Label;
-                let tone = if a.label == Label::Complete.as_str() {
-                    PillTone::Ok
-                } else if a.label == Label::BrokenChain.as_str() {
-                    PillTone::Bad
-                } else {
-                    PillTone::Warn
-                };
+            if let Some((entries, words, tone)) = &label {
                 let _ = f.line(ui, None, t(Key::WbAudit), "", false, false, c(C::Ink), |ui| {
-                    paint::line(ui, &fill1(Key::U3EntriesCount, &a.entries.to_string()), Type::Note, c(C::Ink2), room);
-                    mark::pill(ui, &label_human(&a.label), tone)
+                    paint::line(ui, entries, Type::Note, c(C::Ink2), room);
+                    mark::pill(ui, words, *tone)
                 });
             }
-            let at = a.at.map(crate::when::when).unwrap_or_default();
-            let to = fill2(Key::AuditToAt, &at, &a.block.to_string());
-            let (_, go) = f.line(ui, None, t(Key::AuditTo), "", false, false, c(C::Ink), |ui| {
-                let go = key::show_w(ui, key::Key::new(t(Key::AuditAgain), Role::Secondary), 92.0).clicked();
-                paint::line(ui, &to, Type::Mono, c(C::Ink), room);
-                go
-            });
-            go
+            row(ui, f, Key::AuditTo, Key::AuditAgain, &to, Type::Mono, C::Ink)
         }
     }
 }
 
 impl Win {
     fn check_source(&mut self, ui: &mut egui::Ui, f: &mut card::Form, x: &crate::checkx::Checked, hop: usize, go: &mut bool) {
-        let src = x.found.get(hop).cloned().unwrap_or_default();
-        let (said, open_key, m) = match &src.from {
-            Some((level, _)) => (t(level_key(*level)).to_string(), Key::U3TermsSwap, Mark::Ok),
-            None => (t(Key::Nothing).to_string(), Key::ReadNetAdd, Mark::Warn),
-        };
-        let title = fill1(Key::CheckSourceLine, &said);
-        let settled = crate::checkx::source_settled(x, hop);
+        let s = supply(x, hop);
+        let settled = s.settled;
         let mut open = !settled && self.ux.u3.ck_source_open == Some(hop);
-        let remote = match (&src.from, src.files) {
-            (Some((crate::supplyx::Level::Remote, url)), Some(n)) => Some(fill2(Key::CheckFromAddress, url, &n.to_string())),
-            _ => None,
-        };
-        let open_k = key::Key::new(t(open_key), Role::Secondary);
+        let open_k = key::Key::new(s.open, Role::Secondary);
         let again_k = key::Key::new(t(Key::CheckRefetch), Role::Secondary);
-        let kw = key::size_of(ui, &open_k).x.max(if remote.is_some() { key::size_of(ui, &again_k).x } else { 0.0 });
+        let kw = key::size_of(ui, &open_k).x.max(if s.remote.is_some() { key::size_of(ui, &again_k).x } else { 0.0 });
         let mut hit = false;
-        let _ = f.row_with(ui, Some(m), &title, "", card::Value::None, |ui| {
+        let _ = f.row_with(ui, Some(s.mark), &s.title, "", card::Value::None, |ui| {
             if !settled {
                 hit = key::show_w(ui, open_k, kw).clicked();
             }
@@ -432,15 +295,15 @@ impl Win {
         if hit {
             open = !open;
         }
-        if let Some(r) = &remote {
+        if let Some(r) = &s.remote {
             let _ = f.row_with(ui, None, r, "", card::Value::None, |ui| {
                 if key::show_w(ui, again_k, kw).clicked() {
                     *go = true;
                 }
             });
         }
-        for (level, miss) in &src.misses {
-            let _ = f.row_with(ui, Some(Mark::Warn), &fill2(Key::CheckMissRow, t(level_key(*level)), miss.human()), "", card::Value::None, |_| ());
+        for miss in &s.misses {
+            let _ = f.row_with(ui, Some(Mark::Warn), miss, "", card::Value::None, |_| ());
         }
         self.ux.u3.ck_source_open = if open { Some(hop) } else if self.ux.u3.ck_source_open == Some(hop) { None } else { self.ux.u3.ck_source_open };
         if open {
@@ -473,27 +336,6 @@ impl Win {
                 self.typed.ck_ledgers = lines.join("\n");
             }
         }
-    }
-
-    pub(super) fn record_name_of(&self, work: &str, read: Option<&str>) -> String {
-        let read = read.map(str::to_string).filter(|n| !n.trim().is_empty());
-        let mine = read.or_else(|| self.shell.rows.as_ref().and_then(|(rows, _)| {
-            rows.iter()
-                .filter(|r| r.kind == zikaron_glue::book::Kind::History)
-                .find(|r| r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
-                .and_then(|r| r.facts.record_name())
-        }));
-        let noted = || {
-            let held = self.shell.held.as_ref()?.iter().find(|h| h.work.eq_ignore_ascii_case(work))?;
-            let g = crate::lastread::grant_form(&held.id);
-            self.shell.settings.grant_notes.iter().find(|(x, n)| *x == g && !n.trim().is_empty()).map(|(_, n)| n.clone())
-        };
-        mine.or_else(noted)
-            .or_else(|| {
-                self.shell.cards.as_ref().and_then(|(cards, _)| cards.iter().find(|c| c.work.eq_ignore_ascii_case(work)).and_then(|c| c.record_name.clone()))
-            })
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| t(Key::UnnamedRecord).to_string())
     }
 
     pub(super) fn files_of(&mut self, id: &str, now: f64) -> Vec<String> {

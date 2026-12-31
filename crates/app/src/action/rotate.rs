@@ -530,7 +530,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     if !super::audit::recount(shell) {
                         let _ = start_audit(shell);
                     }
-                    return Err(Fault::known(Known::AuditBehind, String::new()));
+                    return Err(crate::own::behind(shell));
                 }
                 Stage::Owed { n } => return Err(Fault::known(Known::RotateOwed, n.to_string())),
                 Stage::Bookless { chains } => return Err(bookless(&chains)),
@@ -754,7 +754,7 @@ pub(super) fn rotate(shell: &mut Shell, step: RotateStep) -> Result<Applied, cra
                     if !super::audit::recount(shell) {
                         let _ = start_audit(shell);
                     }
-                    return Err(Fault::known(Known::AuditBehind, String::new()));
+                    return Err(crate::own::behind(shell));
                 }
                 Some(Stage::Bookless { chains }) => return Err(bookless(&chains)),
                 Some(Stage::Unseated { n }) => return Err(unseated_fault(n)),
@@ -920,6 +920,14 @@ pub fn words_note(reg: &crate::identity::Registry, id: &str, seat: crate::roles:
     }
     let row = reg.rows.iter().find(|r| r.id.eq_ignore_ascii_case(id))?;
     row.seats().into_iter().any(|x| x != seat && crate::identity::seat_ledger(row, x) == crate::identity::SeatLedger::None).then_some(WordsNote::OthersFollow)
+}
+
+pub fn new_words_refused(shell: &Shell) -> Option<crate::fault::Fault> {
+    let (row, _) = shell.identities.as_ref().and_then(crate::identity::now_row)?;
+    if words_pending(&row.id) {
+        return None;
+    }
+    new_words_may_start(&row).err()
 }
 
 fn new_words_may_start(row: &crate::identity::Row) -> Result<(), crate::fault::Fault> {
@@ -1098,7 +1106,7 @@ mod tests {
     use crate::rotatex::{Book, Chain, Fell};
 
     #[test]
-    fn a_transfer_is_gone_only_when_every_node_said_none_holds_it() {
+    fn a_transfer_is_gone_only_when_the_nodes_that_answered_say_none_holds_it() {
         assert_eq!(out_of(crate::chainx::AsHeld::Nobody), Some(0));
         assert_eq!(out_of(crate::chainx::AsHeld::Unread), None);
         assert_eq!(out_of(crate::chainx::AsHeld::NoNode), None);

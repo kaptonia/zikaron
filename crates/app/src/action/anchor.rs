@@ -33,13 +33,16 @@ fn recorded(shell: &mut Shell, c: &crate::anchorx::Content, id: &str) -> Result<
             }
         }
     }
-    Ok(())
+    crate::originals::signed(&c.subject)
 }
 
 pub(super) fn hash_files(files: &[String]) -> Vec<(String, Result<crate::anchorx::Content, crate::fault::Fault>)> {
     let mut out = Vec::new();
     for p in files {
-        let c = dropped_source(p).and_then(|(source, at)| crate::anchorx::of(source, &at));
+        let c = match crate::originals::of(p) {
+            Some(kept) => kept,
+            None => dropped_source(p).and_then(|(source, at)| crate::anchorx::of(source, &at)),
+        };
         let stop = c.is_err();
         out.push((p.clone(), c));
         if stop {
@@ -95,7 +98,7 @@ pub(super) fn index_record(shell: &mut Shell, c: &crate::anchorx::Content, id: &
             content: c.hex(),
             id: id.to_string(),
             seq,
-            name: path.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+            name: crate::originals::name_at(&c.subject).or_else(|| path.file_name().map(|x| x.to_string_lossy().to_string())).unwrap_or_default(),
             path: match std::fs::canonicalize(path) {
                 Ok(p) => crate::home::plain_path(p),
                 Err(_) => crate::home::kept(&c.subject)?,

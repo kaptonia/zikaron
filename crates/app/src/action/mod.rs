@@ -43,6 +43,17 @@ macro_rules! closed_actions {
                 }
             }
         }
+
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Name { $($name),* }
+
+        impl Name {
+            pub const ALL: &'static [Name] = &[$(Name::$name),*];
+
+            pub fn of(name: &str) -> Option<Name> {
+                Name::ALL.iter().zip($closed::NAMES).find(|(_, n)| **n == name).map(|(x, _)| *x)
+            }
+        }
     };
 }
 
@@ -1223,7 +1234,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
         }
         Ok(Vault::Gate(a)) => {
             shell.reread_vault();
-            if shell.lock_pending {
+            if shell.lock_waits() {
                 return shell.trouble(crate::fault::Fault::known(crate::fault::Known::Locked, String::new()));
             }
             if let Some(k) = held_back(shell, &a) {
@@ -2492,7 +2503,7 @@ mod rest;
 mod delivery;
 mod diligence;
 mod face;
-pub use self::face::{face_cleared, face_entries, reroot_nodes, reroot_reading, reroot_row, unseated, unseated_of, FeeReading};
+pub use self::face::{consent_read, face_cleared, face_entries, reroot_nodes, reroot_reading, reroot_row, unseated, unseated_of, FeeReading};
 #[cfg(feature = "desktop")]
 pub(crate) use self::face::barred as face_barred;
 pub(crate) use self::face::said_of as face_said;
@@ -2553,7 +2564,7 @@ fn set_lang(shell: &mut Shell, lang: crate::lang::Lang) -> Result<crate::lang::L
 
 pub use self::check::*;
 pub use self::reader::OthersAsk;
-pub use self::rotate::{old_words_held_elsewhere, words_note, words_pending, words_settle, WordsNote};
+pub use self::rotate::{new_words_refused, old_words_held_elsewhere, words_note, words_pending, words_settle, WordsNote};
 pub use crate::identity::{seat_ledger, SeatLedger};
 use self::delivery::*;
 use self::diligence::*;
@@ -2564,7 +2575,7 @@ use self::issue::{grant_first, migrate_first, revoke_first};
 pub use self::issue::{issued, migratable, withdrew, Notice};
 use self::grant_file::*;
 use self::upgrade::*;
-pub use self::rotate::{follow_office, last_move, ledger_root, seat_before, LedgerFaces, rotation_owed, rotation_stage, start_stage, sweep_key, sweep_open, swept_now, RotateStep};
+pub use self::rotate::{follow_office, last_move, ledger_root, ledger_root_read, seat_before, LedgerFaces, rotation_owed, rotation_stage, start_stage, sweep_key, sweep_open, swept_now, RotateStep};
 use self::rotate::enrolment_read;
 use self::rotate::rotate;
 pub use self::chain::{carried, chain_checked, moved_ids, record_of, test_chain_landed, to_carry, Cells, Then};

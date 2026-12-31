@@ -14,13 +14,9 @@ pub const PRIORITY_FEE: u64 = 1_000_000_000;
 pub const MAX_FEE: u64 = 3_000_000_000;
 pub const GAS_LIMIT: u64 = 200_000;
 
-pub const PLAIN_GAS_MAX: u64 = u64::MAX / 3 * 2;
+pub const GAS_MAX: u64 = u64::MAX / 3 * 2;
 
 pub fn limit_for(estimate: u64) -> u64 {
-    estimate.saturating_mul(3).div_ceil(2).min(GAS_LIMIT)
-}
-
-pub fn plain_limit_for(estimate: u64) -> u64 {
     u64::try_from((estimate as u128 * 3).div_ceil(2)).unwrap_or(u64::MAX)
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -59,22 +55,10 @@ pub fn estimate_gas<E>(
         other => return Err(NoGas::NotText(other.clone())),
     };
     let n = quantity_128(&hex).ok_or_else(|| NoGas::Unreadable(hex.clone()))?;
-    if n > GAS_LIMIT as u128 {
+    if n > GAS_MAX as u128 {
         return Err(NoGas::OverCap(n));
     }
     Ok(n as u64)
-}
-
-pub fn estimate_plain_gas<E>(
-    head: impl FnOnce() -> Result<u64, E>,
-    ask: impl FnOnce(&Value) -> Result<Value, E>,
-    call: Value,
-    is_network: impl Fn(&E) -> bool,
-) -> Result<u64, NoGas<E>> {
-    match estimate_gas(head, ask, call, is_network) {
-        Err(NoGas::OverCap(n)) if n <= PLAIN_GAS_MAX as u128 => Ok(n as u64),
-        other => other,
-    }
 }
 
 fn quantity_128(x: &str) -> Option<u128> {
@@ -117,6 +101,14 @@ impl Fees {
         Fees { max_fee, priority, gas_limit: old.gas_limit, from_chain: now.from_chain, data: now.data }
     }
 
+    pub fn higher(self, other: Fees) -> Fees {
+        Fees { max_fee: self.max_fee.max(other.max_fee), priority: self.priority.max(other.priority), ..self }
+    }
+
+    pub fn emptying(self) -> Fees {
+        Fees { data: self.data.saturating_mul(DATA_FEE_ROOM), ..self }
+    }
+
     pub fn of_raw(raw: &[u8]) -> Option<Fees> {
         let (2, list) = (*raw.first()?, rlp::decode_all(&raw[1..])?) else { return None };
         let cell = |i: usize| list.list()?.get(i)?.u64();
@@ -125,10 +117,6 @@ impl Fees {
 
     pub fn with_estimate(self, estimate: u64) -> Fees {
         Fees { gas_limit: limit_for(estimate), ..self }
-    }
-
-    pub fn with_plain_estimate(self, estimate: u64) -> Fees {
-        Fees { gas_limit: plain_limit_for(estimate), ..self }
     }
 
     pub fn with_data(self, data: u128) -> Fees {
@@ -166,6 +154,8 @@ pub fn again(old: Fees, base: Option<u64>, estimate: Option<u64>, now: Fees) -> 
         _ => Again::Same(Fees { data: now.data, ..old }),
     }
 }
+
+pub const DATA_FEE_ROOM: u128 = 2;
 
 pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
 
@@ -337,6 +327,30 @@ impl Unsigned {
         p
     }
 
+    pub fn of_raw(raw: &[u8]) -> Option<(Unsigned, [u8; 20])> {
+        let (2, list) = (*raw.first()?, rlp::decode_all(&raw[1..])?) else { return None };
+        let cells = list.list()?;
+        let n = |i: usize| cells.get(i)?.u64();
+        let word = |i: usize| -> Option<[u8; 32]> {
+            let b = cells.get(i)?.bytes()?;
+            let mut w = [0u8; 32];
+            w.get_mut(32usize.checked_sub(b.len())?..)?.copy_from_slice(b);
+            Some(w)
+        };
+        let tx = Unsigned {
+            chain_id: n(0)?,
+            nonce: n(1)?,
+            max_priority_fee: n(2)?,
+            max_fee: n(3)?,
+            gas: n(4)?,
+            to: cells.get(5)?.bytes()?.try_into().ok()?,
+            value: value_of_raw(raw)?,
+            data: cells.get(7)?.bytes()?.to_vec(),
+        };
+        let from = cryptox::recover_address(&cryptox::keccak256(&tx.payload()), &word(10)?, &word(11)?, u8::try_from(n(9)?).ok()?)?;
+        Some((tx, from))
+    }
+
     pub fn sign(&self, key: &[u8; 32]) -> Option<(Vec<u8>, [u8; 32])> {
         let digest = cryptox::keccak256(&self.payload());
         let (r, s, v) = cryptox::sign_digest(key, &digest)?;
@@ -494,7 +508,7 @@ pub fn anchor_at(
     let nonce = match at {
         At::Nonce(n) | At::Again { nonce: n, .. } => n,
         At::Next => {
-            let v = crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(&from)).map_err(NotSent::Send)?;
+            let v = next_nonce(ep, &from).map_err(NotSent::Send)?;
             tx::hex_qty(&v).ok_or_else(|| NotSent::Nonce(crate::wire::to_core(&v)))?
         }
     };
@@ -632,9 +646,16 @@ pub fn sign_for(
 ) -> Result<(Vec<u8>, [u8; 32]), Trouble> {
     crate::seam();
     let from = cryptox::address_of_privkey(key).ok_or(Trouble::Transport(Broke::KeyRange))?;
-    let v = crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(&from))?;
+    let v = next_nonce(ep, &from)?;
     let nonce = tx::hex_qty(&v).ok_or(Trouble::Transport(Broke::Unread { method: "eth_getTransactionCount".into() }))?;
     sign_at(key, chain_id, form, registry, hashes, calldata_override, fees, nonce)
+}
+
+fn next_nonce(ep: &mut dyn Endpoint, from: &[u8; 20]) -> Result<crate::wire::W, Trouble> {
+    match ep.picked_nonce(from) {
+        Some(n) => Ok(crate::wire::from_core(&Value::Str(format!("0x{n:x}")))),
+        None => crate::patience::ask(ep, "eth_getTransactionCount", &nonce_params(from)),
+    }
 }
 
 pub fn nonce_params(from: &[u8; 20]) -> Value {
@@ -1113,7 +1134,7 @@ mod fee_tests {
         assert_eq!((Fees::of_raw(&raw), value_of_raw(&raw)), (Some(old), Some(5_000_000_000_000)), "read back from the bytes");
         assert_eq!((Fees::of_raw(&[]), Fees::of_raw(b"\x02nothing")), (None, None), "bytes that do not read say nothing");
         for estimate in [1u64, 2, 3, 21_000, 30_001] {
-            assert_eq!(estimate_within(plain_limit_for(estimate)), estimate, "the estimate a limit came of");
+            assert_eq!(estimate_within(limit_for(estimate)), estimate, "the estimate a limit came of");
         }
     }
 
@@ -1124,9 +1145,9 @@ mod fee_tests {
         assert_eq!(limit_for(21_000), 31_500);
         assert_eq!(limit_for(25_001), 37_502);
         assert_eq!(limit_for(133_333), 200_000);
-        assert_eq!(limit_for(133_334), 200_000);
-        assert_eq!(limit_for(GAS_LIMIT), GAS_LIMIT);
-        assert_eq!(limit_for(u64::MAX), GAS_LIMIT);
+        assert_eq!(limit_for(133_334), 200_001);
+        assert_eq!(limit_for(GAS_LIMIT), 300_000);
+        assert_eq!(limit_for(u64::MAX), u64::MAX);
         let f = Fees::of(Some(10), Some(3)).with_estimate(30_000);
         assert_eq!((f.max_fee, f.priority, f.gas_limit), (23, 3, 45_000));
         assert_eq!(f.cap_wei(), 23 * 45_000);

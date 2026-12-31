@@ -125,6 +125,8 @@ fn names_the_refusal_gives_with_0x_match_the_queue_either_way() {
     };
     let named = vec![format!("0x{}", hex(0xa1)), format!("0x{}", hex(0xb2).to_ascii_uppercase())];
     assert_eq!(zikaron_cli::sealedsend::leaving(&q, &named, 31337), vec![(format!("0x{}", hex(0xa1)), 31337), (hex(0xb2).to_ascii_uppercase(), 31337)], "a name with 0x, as the refusal gives it, matches the queue's row with or without 0x");
+    let before_a_chain = Queue { items: vec![Queued { id: format!("0x{}", hex(0xa1)), at: 1, step: Step::Queued, chain: 0 }], chain: 31337, ..Queue::default() };
+    assert_eq!(zikaron_cli::sealedsend::leaving(&before_a_chain, &named, 31337).len(), 1, "victim: one who recorded before a network was set, whose row names no chain and never leaves");
 }
 
 #[test]

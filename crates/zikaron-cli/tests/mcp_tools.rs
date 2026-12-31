@@ -66,14 +66,18 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
             }
             let refused = matches!(zikaron_cli::mcp::argv_of(&T, name, &call, false), Some(Err(e)) if e.contains(zikaron_cli::out::Said::McpAbsolute.text()));
             let said = schema.member("description").and_then(Value::as_str);
-            assert_eq!(said.is_some(), refused, "{name} {param}: {schema:?}");
-            described += usize::from(said.is_some());
+            let path_said = said.is_some_and(|x| x.contains("本机上的绝对路径") || x.to_lowercase().contains("absolute path"));
+            assert_eq!(path_said, refused, "{name} {param}: {schema:?}");
+            let says = zikaron_cli::flagsays::says(name, param);
+            assert_eq!(says.map(|(k, _, _)| k == verbs::Takes::Path), Some(refused), "{name} {param}: the flag table says so too");
+            assert!(says.is_some_and(|(_, zh, en)| !zh.is_empty() && !en.is_empty()), "{name} {param} says what it is in both languages");
+            described += usize::from(path_said);
             let mut kept: Vec<&String> = match schema {
-                Value::Obj(m) => m.iter().map(|(k, _)| k).filter(|k| k.as_str() != "description").collect(),
+                Value::Obj(m) => m.iter().map(|(k, _)| k).filter(|k| !["description", "enum"].contains(&k.as_str())).collect(),
                 _ => Vec::new(),
             };
             kept.sort();
-            assert!(kept == ["type"] || kept == ["items", "type"], "{name} {param}: the type is as before");
+            assert!(kept == ["type"] || kept == ["items", "type"], "{name} {param}: one type, or a list of one");
         }
     }
     assert!(described > 0, "some parameter takes a path");

@@ -301,7 +301,7 @@ pub(super) fn move_chain(shell: &mut Shell, chain: &str) -> Result<usize, Fault>
         }
         if shell.audit_report_in_step().is_none() {
             let _ = super::audit::start_audit(shell);
-            return Err(Fault::known(if shell.audit.is_none() { Known::NotAudited } else { Known::AuditBehind }, String::new()));
+            return Err(if shell.audit.is_none() { Fault::known(Known::NotAudited, String::new()) } else { crate::own::behind(shell) });
         }
     }
     let ids = carried(&items, &shell.queue, c);

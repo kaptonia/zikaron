@@ -79,7 +79,7 @@ pub(crate) fn by_home(a: &Args) -> Answer {
     let homed = crate::verbs::accepts(a.verb(), true).unwrap_or_default();
     for f in crate::verbs::accepts(a.verb(), false).unwrap_or_default().into_iter().filter(|f| *f != "ledger" && *f != crate::verbs_own::PASSCODE_FILE && !homed.contains(f)).chain(std::iter::once(crate::args::KEY_FILE)) {
         if !a.many(f).is_empty() {
-            out::misuse(Reason::Args, Subject::flag(f), Said::NotWithHomeFlags);
+            out::misuse(Reason::Args, Subject::flag(f), if out::file_on_desktop(a.verb(), f) { Said::FileOnDesktop } else { Said::NotWithHomeFlags });
         }
     }
     let mut args = checked(p, a);

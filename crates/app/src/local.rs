@@ -386,6 +386,9 @@ pub fn machine_doc(rel: &str) -> Option<Doc> {
     if rel == format!("{}/{}", crate::recordsx::DIR, crate::recordsx::FILE) {
         return Some(Doc::Records);
     }
+    if rel == crate::originals::rel() {
+        return Some(Doc::Records);
+    }
     if rel == format!("{}/{}", crate::kitsindex::DIR, crate::exports::FILE) {
         return Some(Doc::Exports);
     }

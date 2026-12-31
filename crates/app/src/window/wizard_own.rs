@@ -115,11 +115,11 @@ impl Win {
     }
 
     fn wiz_chosen_raw(&self) -> String {
-        self.wiz_network_chosen().unwrap_or_else(|| crate::machine::pick(&self.shell.machine))
+        self.seen().network_raw()
     }
 
     pub(super) fn wiz_pick(&self) -> crate::own::NetPick {
-        crate::own::net_pick(self.shell.home.as_ref().map(|_| &self.shell.settings), self.ux.wiz_network.as_deref(), &self.wiz_chosen_raw())
+        self.seen().network_pick(self.ux.wiz_network.as_deref())
     }
 
     fn wiz_tabs(&self) -> Vec<(String, Vec<String>)> {

@@ -201,7 +201,7 @@ fn an_answer_breaks_the_row_and_a_time_out_rests_the_node_at_once() {
     let limit: Result<W, Trouble> = Err(Trouble::Node(WORDS.into()));
     let hear = |got: &Result<W, Trouble>| {
         move_limit_clock(std::time::Duration::from_secs(1));
-        heard(place, M, got, false);
+        heard(place, M, &Value::Null, got, false);
     };
     hear(&limit);
     hear(&limit);
@@ -248,4 +248,114 @@ fn a_batchs_limits_are_left_to_the_batch_table() {
     move_limit_clock(std::time::Duration::from_secs(1));
     assert!(ep.call(M, &Value::Arr(Vec::new())).is_err());
     assert!(resting("batch-row", M).is_none(), "the single question's limit is the first in a row");
+}
+
+const LACKS: &str = r#"{"code":-32601,"message":"the method does not exist/is not available"}"#;
+
+#[derive(Clone)]
+struct Lacking {
+    place: String,
+    lacks: Arc<Mutex<bool>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    batch: Option<&'static str>,
+}
+
+impl Lacking {
+    fn new(place: &str) -> Lacking {
+        forget_limits_of(place);
+        Lacking { place: place.to_string(), lacks: Arc::new(Mutex::new(true)), asked: Default::default(), batch: None }
+    }
+    fn asked(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Endpoint for Lacking {
+    fn call(&mut self, m: &str, _: &Value) -> Result<W, Trouble> {
+        self.asked.lock().unwrap().push(m.to_string());
+        if *self.lacks.lock().unwrap() {
+            Err(Trouble::Node(LACKS.into()))
+        } else {
+            Ok(W::of(Body::Str("0x1".into())))
+        }
+    }
+    fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
+        if let Some(said) = self.batch {
+            return Some(Err(Trouble::Node(said.into())));
+        }
+        Some(Ok(asks.iter().map(|(m, p)| Some(self.call(m, p))).collect()))
+    }
+    fn name(&self) -> String {
+        self.place.clone()
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+#[test]
+fn a_method_said_missing_once_is_asked_again_after_a_short_rest_and_its_answer_taken() {
+    let node = Lacking::new("lack-once");
+    let mut ep = remembering(&node.place, Box::new(node.clone()));
+    let q = Value::Arr(Vec::new());
+    assert_eq!(crate::patience::ask(ep.as_mut(), "eth_blockNumber", &q), Err(Trouble::Node(LACKS.into())));
+    *node.lacks.lock().unwrap() = false;
+    assert_eq!(crate::patience::ask(ep.as_mut(), "eth_blockNumber", &q), Err(Trouble::Node(LACKS.into())), "resting: the node's words at once");
+    assert_eq!(node.asked(), 1, "nobody asked it while it rests");
+    assert!(crate::patience::ask(ep.as_mut(), "eth_getCode", &q).is_ok(), "by method: another is asked");
+    move_limit_clock(REST_FIRST);
+    assert!(crate::patience::ask(ep.as_mut(), "eth_blockNumber", &q).is_ok(), "asked again and its answer taken; victim: one whose node, silent a minute on a method it has, stayed out for a day");
+    assert!(resting(&node.place, "eth_blockNumber").is_none());
+    assert!(crate::patience::ask(ep.as_mut(), "eth_blockNumber", &q).is_ok(), "asked as before");
+}
+
+#[test]
+fn a_method_always_said_missing_is_asked_by_the_length_of_its_rest_not_by_the_number_of_reads() {
+    let node = Lacking::new("lack-always");
+    let mut ep = remembering(&node.place, Box::new(node.clone()));
+    let q = Value::Arr(Vec::new());
+    let mut at = Vec::new();
+    for second in 0..300 {
+        for _ in 0..5 {
+            let before = node.asked();
+            assert!(crate::patience::ask(ep.as_mut(), M, &q).is_err());
+            if node.asked() > before {
+                at.push(second);
+            }
+        }
+        move_limit_clock(std::time::Duration::from_secs(1));
+    }
+    assert_eq!(at, [0, 2, 6, 14, 30, 60, 90, 120, 150, 180, 210, 240, 270], "1500 questions in five minutes, 13 sent: two seconds, doubling, at most thirty");
+}
+
+#[test]
+fn a_batch_leaves_out_a_method_resting_as_missing_and_its_probe_still_said_missing_rests_it_longer() {
+    let node = Lacking::new("lack-batch");
+    let mut ep = remembering(&node.place, Box::new(node.clone()));
+    let q = Value::Arr(Vec::new());
+    let one = |n: &str| (M, Value::Arr(vec![Value::Str(n.into())]));
+    let asks: Vec<crate::rpc::Ask<'_>> = vec![one("a"), one("b")];
+    assert!(ep.call(M, &q).is_err());
+    assert_eq!(ep.call_batch(&asks), Some(Ok(vec![None, None])), "left to be asked alone, never answered as refused in a batch");
+    assert_eq!(node.asked(), 1);
+    move_limit_clock(REST_FIRST);
+    let got = ep.call_batch(&asks).expect("a batch").expect("answered");
+    assert!(matches!(got.as_slice(), [Some(Err(Trouble::Node(_))), None]), "the probe alone: {got:?}");
+    move_limit_clock(REST_FIRST);
+    assert!(resting(&node.place, M).is_some(), "the probe was refused: the rest twice as long, not let go");
+    move_limit_clock(REST_FIRST);
+    assert!(resting(&node.place, M).is_none());
+}
+
+#[test]
+fn a_node_refusing_a_whole_batch_as_not_supported_rests_from_no_method() {
+    let node = Lacking { batch: Some(r#"{"code":-32601,"message":"batch requests are not supported"}"#), ..Lacking::new("batch-refuser") };
+    *node.lacks.lock().unwrap() = false;
+    let mut ep = remembering(&node.place, Box::new(node.clone()));
+    let q = Value::Arr(Vec::new());
+    assert!(matches!(ep.call_batch(&[(M, q.clone()), ("eth_blockNumber", q.clone())]), Some(Err(_))));
+    for m in [M, "eth_blockNumber"] {
+        assert!(resting(&node.place, m).is_none(), "{m}: its words are about the batch; victim: one whose node takes no batch");
+        assert!(ep.call(m, &q).is_ok(), "{m}: asked alone at once");
+    }
 }

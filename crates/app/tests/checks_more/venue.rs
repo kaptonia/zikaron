@@ -1,4 +1,4 @@
-use super::a8_send::{first_param, method_of, node, Node, Reply};
+use super::send_gates::{first_param, method_of, node, Node, Reply};
 use std::sync::{Arc, Mutex};
 use zikaron::json::Value;
 

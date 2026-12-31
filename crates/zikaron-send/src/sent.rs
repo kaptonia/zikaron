@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use zikaron::json::Value;
+use zikaron_anchor::nonce::Own;
 
 pub const DIR: &str = "cli-sent";
 
@@ -84,8 +85,28 @@ pub fn raw_at(dir: &Path, seal: &Seal, nonce: u64) -> Result<Option<Vec<u8>>, St
     Ok(last.and_then(|tx| f.raws.into_iter().find(|(x, _)| *x == tx)).map(|(_, raw)| raw))
 }
 
+pub fn highest_at(dir: &Path, seal: &Seal, nonce: u64) -> Result<Option<zikaron_anchor::send::Fees>, String> {
+    let f = files(dir, seal)?;
+    let there = f.sends.iter().filter(|(n, tx)| *n == nonce && !f.void.contains(tx));
+    Ok(there.filter_map(|(_, tx)| f.raws.iter().find(|(x, _)| x == tx).and_then(|(_, raw)| zikaron_anchor::send::Fees::of_raw(raw))).reduce(zikaron_anchor::send::Fees::higher))
+}
+
 pub fn raw_of(dir: &Path, seal: &Seal, tx: &str) -> Result<Option<Vec<u8>>, String> {
     Ok(files(dir, seal)?.raws.into_iter().find(|(x, _)| zikaron::hexfmt::encode(x).eq_ignore_ascii_case(tx)).map(|(_, raw)| raw))
+}
+
+pub fn own(machine: &Path, chain: u64, from: &[u8; 20], seal: &dyn Fn(&Path) -> Option<Seal>) -> Vec<Own> {
+    let Ok(records) = std::fs::read_dir(machine.join(DIR)) else { return Vec::new() };
+    let mut out = Vec::new();
+    for dir in records.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let Some(Ok(f)) = seal(&dir).map(|s| files(&dir, &s)) else { continue };
+        for (nonce, tx) in f.sends.into_iter().filter(|(_, tx)| !f.void.contains(tx)) {
+            let raw = f.raws.iter().find(|(x, _)| *x == tx).and_then(|(_, raw)| Own::of_raw(raw));
+            out.push(raw.unwrap_or(Own { chain: None, from: Some(*from), nonce, tx }));
+        }
+    }
+    out.retain(|o| o.chain.is_none_or(|c| c == chain));
+    out
 }
 
 struct Files {

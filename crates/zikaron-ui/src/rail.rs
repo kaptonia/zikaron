@@ -54,8 +54,12 @@ pub enum Line<'a> {
 
 pub const BLOCK: f32 = 0.42 * crate::tokens::PACE;
 
+pub(crate) fn quiet(dark: C) -> egui::Color32 {
+    palette::mix(palette::LIGHT[C::Ink2 as usize], palette::DARK[dark as usize], palette::blend())
+}
+
 fn small() -> egui::Color32 {
-    palette::mix(palette::c(C::Ink3), palette::c(C::Ink2), palette::blend())
+    quiet(C::Ink2)
 }
 
 #[derive(Clone, Copy, Debug)]

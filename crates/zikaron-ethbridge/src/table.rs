@@ -33,6 +33,107 @@ pub const LANES: [EthLane; 3] = [TO_OP, TO_ARBITRUM, TO_OP_SEPOLIA];
 
 pub const DEPOSIT_MIN_GAS: u32 = 200_000;
 
+pub const FLOW_SCAN_SECS: u64 = 86_400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WithdrawLane {
+    pub from: u64,
+    pub to: u64,
+    pub portal: &'static str,
+    pub passer: &'static str,
+    pub l2_bridge: &'static str,
+    pub tokens: &'static [&'static str],
+}
+
+pub const L2_PASSER: &str = "0x4200000000000000000000000000000000000016";
+pub const OP_OLD_USDT: &str = "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58";
+pub const BASE_USDT: &str = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2";
+
+pub const OP_WITHDRAW: WithdrawLane = WithdrawLane { from: 10, to: 1, portal: "0xbEb5Fc579115071764c7423A4f12eDde41f106Ed", passer: L2_PASSER, l2_bridge: L2_BRIDGE, tokens: &[OP_OLD_USDT] };
+pub const BASE_WITHDRAW: WithdrawLane = WithdrawLane { from: 8453, to: 1, portal: "0x49048044D57e1C92A77f79988d21Fa8fAF74E97e", passer: L2_PASSER, l2_bridge: L2_BRIDGE, tokens: &[BASE_USDT] };
+
+pub const WITHDRAW_LANES: [WithdrawLane; 2] = [OP_WITHDRAW, BASE_WITHDRAW];
+
+impl WithdrawLane {
+    pub fn takes(&self, token: &str) -> bool {
+        self.tokens.iter().any(|t| t.eq_ignore_ascii_case(token.trim()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameShape {
+    Block,
+    SuperTime,
+    SequenceBlock,
+}
+
+pub const GAME_SHAPES: [(u32, GameShape); 12] = [
+    (0, GameShape::Block),
+    (1, GameShape::Block),
+    (2, GameShape::Block),
+    (3, GameShape::Block),
+    (6, GameShape::Block),
+    (8, GameShape::Block),
+    (10, GameShape::Block),
+    (4, GameShape::SuperTime),
+    (5, GameShape::SuperTime),
+    (7, GameShape::SuperTime),
+    (9, GameShape::SuperTime),
+    (621, GameShape::SequenceBlock),
+];
+
+pub fn game_shape(game_type: u32) -> Option<GameShape> {
+    GAME_SHAPES.iter().find(|(t, _)| *t == game_type).map(|(_, s)| *s)
+}
+
+pub fn withdraw_lane(from: u64, to: u64) -> Option<WithdrawLane> {
+    WITHDRAW_LANES.iter().copied().find(|l| l.from == from && l.to == to)
+}
+
+pub fn withdraw_targets(from: u64) -> Vec<u64> {
+    WITHDRAW_LANES.iter().filter(|l| l.from == from).map(|l| l.to).collect()
+}
+
+pub const STEP_INITIATE: &str = "initiate";
+pub const STEP_PROVE: &str = "prove";
+pub const STEP_FINALIZE: &str = "finalize";
+pub const KEEP_HASH: &str = "withdrawalHash";
+pub const KEEP_NONCE: &str = "wNonce";
+pub const KEEP_SENDER: &str = "wSender";
+pub const KEEP_TARGET: &str = "wTarget";
+pub const KEEP_VALUE: &str = "wValue";
+pub const KEEP_GAS: &str = "wGas";
+pub const KEEP_DATA: &str = "wData";
+pub const KEEP_L2_BLOCK: &str = "l2Block";
+pub const KEEP_L2_TIME: &str = "l2Time";
+pub const KEEP_GAME: &str = "game";
+pub const KEEP_GAME_INDEX: &str = "gameIndex";
+pub const KEEP_PROVEN_AT: &str = "provenAt";
+pub const KEEP_PROVABLE_AT: &str = "provableAt";
+pub const WITHDRAW_MIN_GAS: u32 = 100_000;
+pub const PROVE_GAS: u64 = 500_000;
+pub const FINALIZE_GAS: u64 = 500_000;
+
+pub fn withdraw<X>(id: &str, kind: &str, from: u64, to: u64, me: &str, coin: &str, amount: &str, now: u64) -> Flow<X> {
+    let step = |n: &str, chain: u64, state: &str| FlowStep { step: n.into(), chain, state: state.into(), tx: String::new() };
+    Flow {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        from,
+        to,
+        coin: coin.to_ascii_lowercase(),
+        amount: amount.to_string(),
+        key: me.to_ascii_lowercase(),
+        steps: vec![step(STEP_INITIATE, from, SIGNING), step(STEP_PROVE, to, ""), step(STEP_FINALIZE, to, "")],
+        keep: Vec::new(),
+        next_at: None,
+        hands: false,
+        began: now,
+        handed: false,
+        extra: Vec::new(),
+    }
+}
+
 pub fn lane(from: u64, to: u64) -> Option<EthLane> {
     if from == to {
         return None;
@@ -45,6 +146,8 @@ pub fn targets(from: u64) -> Vec<u64> {
 }
 
 pub const KIND: &str = "eth-deposit";
+pub const KIND_ETH_WITHDRAW: &str = "eth-withdraw";
+pub const KIND_TOKEN_WITHDRAW: &str = "token-withdraw";
 pub const COIN_NATIVE: &str = "native";
 pub const STEP_DEPOSIT: &str = "deposit";
 pub const STEP_ARRIVE: &str = "arrive";

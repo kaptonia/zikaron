@@ -492,17 +492,20 @@ pub fn probe_relicense_sign(ctx: &egui::Context, shell: Shell, place: Place, for
     }
     r.scroll_before = win.ux.nav.scroll_y;
     let deadline = std::time::Instant::now() + ceiling;
-    let has = |text: &'static str| move |_: &Win, out: &egui::FullOutput| texts_of(out).iter().any(|d| d.text == text);
-    if !texts_of(&out).iter().any(|d| d.text == t(Key::GrantConfirm)) {
-        out = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &has(t(Key::GrantConfirm))).0;
+    let key_at = |out: &egui::FullOutput, word: &str| texts_of(out).into_iter().rfind(|d| d.text == word).map(|d| d.rect.center());
+    let confirm = t(Key::GrantConfirm);
+    let live = |w: &Win, out: &egui::FullOutput| w.seen().grant_form(&w.grant_typed()).ready && key_at(out, confirm).is_some();
+    if !live(&win, &out) {
+        let _ = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &live);
+        out = run(&mut win, Vec::new());
     }
-    if let Some(at) = texts_of(&out).into_iter().filter(|d| d.text == t(Key::GrantConfirm)).last().map(|d| d.rect.center()) {
+    if let Some(at) = key_at(&out, confirm) {
         let _ = run(&mut win, press_at(at));
         r.confirm_pressed = true;
     }
     let go = t(win.anchor_key());
-    out = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &has(go)).0;
-    if let Some(at) = texts_of(&out).into_iter().filter(|d| d.text == go).last().map(|d| d.rect.center()) {
+    out = frames_until(&mut win, &mut run, deadline, std::time::Duration::ZERO, &|_: &Win, out: &egui::FullOutput| key_at(out, go).is_some()).0;
+    if let Some(at) = key_at(&out, go) {
         let _ = run(&mut win, press_at(at));
         r.go_pressed = true;
     }

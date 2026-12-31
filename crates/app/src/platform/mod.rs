@@ -30,6 +30,8 @@ use windows as zone;
 #[cfg(all(feature = "desktop", not(any(target_os = "macos", target_os = "linux", target_os = "windows"))))]
 compile_error!("no platform implementation for this system: add one file beside platform/macos.rs, platform/linux.rs and platform/windows.rs");
 
+pub mod hosted;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick {
     File,
@@ -98,7 +100,7 @@ pub fn data_named() -> Option<std::path::PathBuf> {
 }
 
 pub fn zone_rules() -> Option<Zone> {
-    zone::zone_rules()
+    zikaron_os::hosted_zone().map(Zone::from).or_else(zone::zone_rules)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +108,16 @@ pub enum Zone {
     File(Vec<u8>),
     Rule(String),
     ByYear(Vec<(i64, String)>),
+}
+
+impl From<zikaron_os::Zone> for Zone {
+    fn from(z: zikaron_os::Zone) -> Zone {
+        match z {
+            zikaron_os::Zone::File(b) => Zone::File(b),
+            zikaron_os::Zone::Rule(r) => Zone::Rule(r),
+            zikaron_os::Zone::ByYear(y) => Zone::ByYear(y),
+        }
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -138,8 +150,8 @@ pub fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -
 }
 
 #[cfg(not(feature = "desktop"))]
-pub fn open_package(_path: &std::path::Path, _form: Option<crate::update::Form>) -> bool {
-    false
+pub fn open_package(path: &std::path::Path, form: Option<crate::update::Form>) -> bool {
+    form == Some(crate::update::Form::Apk) && hosted::install(path)
 }
 
 #[cfg(feature = "desktop")]

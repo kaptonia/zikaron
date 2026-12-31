@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_photo">拍照存证</string>
+    <string name="shortcut_new">新建存证</string>
+    <string name="shortcut_scan">扫码</string>
+</resources>

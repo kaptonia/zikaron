@@ -42,6 +42,8 @@ mod member {
     pub const DROPPED: &str = "dropped";
     pub const ORIGINALS: &str = "originals";
     pub const LEFT_OUT: &str = "leftOut";
+    pub const HELD: &str = "held";
+    pub const OWED: &str = "owed";
     pub const COUNT: &str = "count";
     pub const CODE: &str = "code";
     pub const TAIL: &str = "tail";
@@ -137,6 +139,7 @@ pub enum Reply {
     Unheard { tx: String, detail: String },
     Voided { tx: String },
     OnChain { names: Vec<String>, tx: String, block: u64 },
+    Beside { reply: Box<Reply>, held: Vec<String>, owed: Vec<String> },
     Kit { kit_id: String, path: String, entries: u64, files: u64, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, companion: Option<String> },
     Verified { kit_id: String, entries: u64, records: Vec<Record>, taken: Option<Taken>, unanswered: Vec<String>, work: Option<WorkSeen> },
     KitRefused { verdict: String, subject: Option<String> },
@@ -332,6 +335,16 @@ impl Reply {
                 put(member::TX, s(tx));
                 put(member::BLOCK, Value::Int(*block));
             }
+            Reply::Beside { reply, held, owed } => {
+                if let Ok(Value::Obj(inner)) = json::parse(&reply.to_bytes()) {
+                    inner.into_iter().filter(|(k, _)| k != member::FORM).for_each(|(k, v)| put(&k, v));
+                }
+                for (k, ids) in [(member::HELD, held), (member::OWED, owed)] {
+                    if !ids.is_empty() {
+                        put(k, Value::Arr(ids.iter().map(|x| s(x)).collect()));
+                    }
+                }
+            }
             Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out, companion } => {
                 put(member::REPLY, s(kind::KIT));
                 put(member::KIT_ID, s(kit_id));
@@ -504,6 +517,19 @@ impl Reply {
 
     pub fn of_bytes(b: &[u8]) -> Option<Reply> {
         let v = form_of(b)?;
+        let reply = Reply::of_form(&v)?;
+        let ids = |k: &str| match v.member(k) {
+            None => Some(Vec::new()),
+            Some(x) => x.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>(),
+        };
+        let (held, owed) = (ids(member::HELD)?, ids(member::OWED)?);
+        Some(match held.is_empty() && owed.is_empty() {
+            true => reply,
+            false => Reply::Beside { reply: Box::new(reply), held, owed },
+        })
+    }
+
+    fn of_form(v: &Value) -> Option<Reply> {
         let s = |k: &str| v.member(k).and_then(|x| x.as_str()).map(str::to_string);
         let n = |k: &str| match v.member(k) {
             Some(Value::Int(x)) => Some(*x),
@@ -766,6 +792,8 @@ mod tests {
             Reply::Unheard { tx: "t".into(), detail: "no node".into() },
             Reply::Voided { tx: "t".into() },
             Reply::OnChain { names: vec!["h1".into(), "h2".into()], tx: "t".into(), block: 7 },
+            Reply::Beside { reply: Box::new(Reply::Anchored { tx: "t".into(), block: 7 }), held: vec!["h1".into()], owed: Vec::new() },
+            Reply::Beside { reply: Box::new(Reply::OnChain { names: vec!["h1".into()], tx: "t".into(), block: 7 }), held: Vec::new(), owed: vec!["h1".into(), "h2".into()] },
             Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: vec![".DS_Store".into()], originals: vec!["a.txt".into()], left_out: vec!["/gone/b.txt".into()], companion: None },
             Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 1, dropped: Vec::new(), originals: Vec::new(), left_out: Vec::new(), companion: Some("/o-kit1.zkit".into()) },
             Reply::Verified {

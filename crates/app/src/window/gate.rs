@@ -1,4 +1,5 @@
 use super::*;
+use crate::shown::gate::gate_said;
 use zikaron_ui::covers;
 use zikaron_ui::sheetparts as parts;
 
@@ -12,7 +13,7 @@ impl Win {
         }
         if let crate::shell::Vault::Damaged(f) = &state {
             let mut ask = false;
-            let unplanned = self.ux.gate_aside.is_none().then(|| self.ux.gate_aside_trouble.as_ref().map(said)).flatten();
+            let unplanned = self.ux.gate_aside.is_none().then(|| self.ux.gate_aside_trouble.as_ref().map(gate_said)).flatten();
             let _ = covers::cover(ctx, "gate", covers::Ground::Lit, |ui| {
                 let rect = ui.max_rect();
                 full::centered(ui, "gate", rect, tk::SHEET_W, 0.0, |ui| {
@@ -38,18 +39,13 @@ impl Win {
             self.gate_aside_sheet(ctx, now);
             return;
         }
-        let locked_out = state.is(crate::keybox::State::LockedOut);
+        let Some(shown) = self.seen().gate(self.ux.gate_recover, self.ux.gate_reseal) else { return };
+        let (locked_out, empty_out, by_words, by_file) = (shown.locked_out, shown.empty_out, shown.by_words, shown.by_file);
         if locked_out {
             self.ux.gate_recover = true;
         }
-        let empty_out = locked_out && !self.shell.vault_recoverable;
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Vault);
         let recover = self.ux.gate_recover;
-        let (by_words, by_file) = match self.shell.primary.as_ref().map(|(_, k)| *k) {
-            Some(crate::keybox::PrimaryKind::Words) => (true, true),
-            Some(crate::keybox::PrimaryKind::KeyFile) => (false, true),
-            None => (false, false),
-        };
         let mut from_backup = false;
         let len = crate::keybox::PIN_LEN;
         let mut first_pin = false;
@@ -57,14 +53,7 @@ impl Win {
         let _ = covers::cover(ctx, "gate", covers::Ground::Lit, |ui| {
             let rect = ui.max_rect();
             full::centered(ui, "gate", rect, tk::SHEET_W, 0.0, |ui| {
-                let title = if !recover {
-                    Key::PinGateTitle
-                } else if locked_out {
-                    Key::PinLockedTitle
-                } else {
-                    Key::PinRecoverTitle
-                };
-                let around = gate_head(ui, t(title));
+                let around = gate_head(ui, t(shown.title));
                 if !recover {
                     let row = ui.vertical_centered(|ui| parts::pins(ui, "gate-pin", &mut self.ux.pin, len, self.ux.pin_shake, !busy)).inner;
                     if row.changed && !self.ux.gate_reseal {
@@ -91,10 +80,8 @@ impl Win {
                     }
                     return;
                 }
-                if by_words || by_file {
-                    let how = t(if by_words { Key::GateByWords } else { Key::GateByFile });
-                    let say = if locked_out { format!("{}{}", t(Key::GateLockedFive), how) } else { how.to_string() };
-                    centred_note(ui, &say);
+                if let Some(say) = &shown.say {
+                    centred_note(ui, say);
                     ui.add_space(tk::S3);
                 }
                 ui.spacing_mut().item_spacing.y = tk::S3;
@@ -181,7 +168,7 @@ impl Win {
                     ui.add(egui::Label::new(egui::RichText::new(t(Key::GateAsideBackSay)).font(Type::Body.font()).color(c(C::Ink))).wrap());
                 });
                 if let Some(f) = me.ux.gate_aside_trouble.as_ref() {
-                    states::note_box(ui, &said(f));
+                    states::note_box(ui, &gate_said(f));
                 }
             },
             |ui, _me| {
@@ -200,10 +187,6 @@ impl Win {
             self.vault_or(VaultSite::Gate, r, now);
         }
     }
-}
-
-fn said(f: &crate::fault::Fault) -> String {
-    format!("{} {}", f.human(), f.next())
 }
 
 fn path_words(ui: &mut egui::Ui, path: &str) {

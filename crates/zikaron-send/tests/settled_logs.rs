@@ -60,6 +60,10 @@ fn node_to(head: u64, limit: Option<u64>, serves_raw: bool) -> (String, Asked, M
 }
 
 fn node_at(head: Arc<std::sync::atomic::AtomicU64>, limit: Option<u64>, serves_raw: bool) -> (String, Asked, Methods) {
+    node_serving(head, limit, Arc::new(std::sync::atomic::AtomicBool::new(serves_raw)))
+}
+
+fn node_serving(head: Arc<std::sync::atomic::AtomicU64>, limit: Option<u64>, serves_raw: Arc<std::sync::atomic::AtomicBool>) -> (String, Asked, Methods) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
     let asked: Asked = Default::default();
@@ -71,6 +75,7 @@ fn node_at(head: Arc<std::sync::atomic::AtomicU64>, limit: Option<u64>, serves_r
             let log = log.clone();
             let names = names.clone();
             let head = head.load(std::sync::atomic::Ordering::SeqCst);
+            let serves_raw = serves_raw.load(std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 let mut s = s;
                 let mut raw = Vec::new();
@@ -251,27 +256,48 @@ fn count(methods: &Methods, m: &str) -> usize {
     methods.lock().unwrap().iter().filter(|x| *x == m).count()
 }
 
+fn notes_part(file: &Path) -> PathBuf {
+    FileKeep(file.to_path_buf()).part(settled::NOTES)
+}
+
 #[test]
-fn the_next_process_does_not_ask_a_node_the_method_it_said_it_lacks() {
-    const TEST: &str = "the_next_process_does_not_ask_a_node_the_method_it_said_it_lacks";
+fn the_next_process_asks_a_node_the_method_it_said_it_lacks_and_nothing_kept_stops_it() {
+    const TEST: &str = "the_next_process_asks_a_node_the_method_it_said_it_lacks_and_nothing_kept_stops_it";
     if std::env::var(ROLE).is_ok() {
         let (_action, nodes) = child_setup();
         return raw_then_head(&nodes);
     }
     let dir = scratch("lacks");
     let file = dir.join("logs.json");
-    let ((lacking, _, lacking_asked), (full, _, full_asked)) = (node(None, false), node(None, true));
-    let said = |named: &str| vec![format!("raw sources=1 named={named}"), "head sources=2".to_string()];
+    let serves = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ((lacking, _, lacking_asked), (full, _, full_asked)) = (node_serving(Arc::new(std::sync::atomic::AtomicU64::new(HEAD)), None, serves.clone()), node(None, true));
     let name = zikaron_net::sayable(&lacking);
-    assert_eq!(child(TEST, "first", &[&lacking, &full], &file), said(&name));
-    assert_eq!((count(&lacking_asked, RAW), count(&full_asked, RAW)), (1, 1), "the first process asks both");
-    assert_eq!(count(&lacking_asked, "eth_blockNumber"), 1);
-    let kept = whole(&file);
-    let lack = kept.notes.lacks.get(&(zikaron_anchor::endpoints::place_of(&lacking), RAW.to_string())).expect("the lack kept by place and method");
-    assert!(lack.said.contains("-32601") && lack.at > 0, "{lack:?}");
-    assert_eq!(child(TEST, "second", &[&lacking, &full], &file), said(&name), "the next process reads the method from the other node and names this one");
-    assert_eq!((count(&lacking_asked, RAW), count(&full_asked, RAW)), (1, 2), "the lacking node is not asked the method again; the other is");
-    assert_eq!(count(&lacking_asked, "eth_blockNumber"), 2, "every other method is still asked of it");
+    let said = |sources: usize, named: &str| vec![format!("raw sources={sources} named={named}"), "head sources=2".to_string()];
+    assert_eq!(child(TEST, "first", &[&lacking, &full], &file), said(1, &name), "read from the other node, this one named");
+    assert_eq!((count(&lacking_asked, RAW), count(&full_asked, RAW)), (1, 1));
+    assert!(!notes_part(&file).exists(), "nothing kept of it");
+    assert_eq!(child(TEST, "second", &[&lacking, &full], &file), said(1, &name), "still lacking: named again, the reading made");
+    assert_eq!(count(&lacking_asked, RAW), 2, "the next process asks it");
+    serves.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(child(TEST, "third", &[&lacking, &full], &file), said(2, ""), "it answers now: two nodes agree; victim: one left with a single node for a day");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_home_whose_notes_name_a_method_a_node_lacked_asks_it_at_the_first_question() {
+    const TEST: &str = "a_home_whose_notes_name_a_method_a_node_lacked_asks_it_at_the_first_question";
+    if std::env::var(ROLE).is_ok() {
+        let (_action, nodes) = child_setup();
+        return raw_then_head(&nodes);
+    }
+    let dir = scratch("old-lacks");
+    let file = dir.join("logs.json");
+    let ((a, _, a_asked), (b, _, _)) = (node(None, true), node(None, true));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let old = format!(r#"{{"form":"{}","lacks":[{{"at":{now},"method":"{RAW}","node":"{}","said":"{{\"code\":-32601,\"message\":\"method not found\"}}"}}]}}"#, settled::FORM, zikaron_anchor::endpoints::place_of(&a));
+    std::fs::write(notes_part(&file), &old).expect("the notes an earlier version left");
+    assert_eq!(child(TEST, "only", &[&a, &b], &file), vec!["raw sources=2 named=".to_string(), "head sources=2".to_string()]);
+    assert_eq!(count(&a_asked, RAW), 1, "asked at once; victim: one who upgraded with the mark still a day young");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -318,14 +344,9 @@ fn limiting_node(limits: Arc<std::sync::atomic::AtomicBool>) -> (String, Methods
     (url, methods)
 }
 
-fn lack_kept(file: &Path, node: &str) -> bool {
-    let b = whole(file);
-    b.notes.lacks.contains_key(&(zikaron_anchor::endpoints::place_of(node), RAW.to_string()))
-}
-
 #[test]
-fn processes_rate_limited_past_patience_never_keep_the_method_lacking() {
-    const TEST: &str = "processes_rate_limited_past_patience_never_keep_the_method_lacking";
+fn processes_rate_limited_past_patience_keep_nothing_against_the_node() {
+    const TEST: &str = "processes_rate_limited_past_patience_keep_nothing_against_the_node";
     if std::env::var(ROLE).is_ok() {
         let (_action, nodes) = child_setup();
         return raw_then_head(&nodes);
@@ -337,7 +358,7 @@ fn processes_rate_limited_past_patience_never_keep_the_method_lacking() {
     for (k, role) in ["first", "second", "third"].into_iter().enumerate() {
         child(TEST, role, &[&limited, &full], &file);
         assert_eq!(count(&asked, RAW), 3 * (k + 1), "{role}: asked with patience, as in every process");
-        assert!(!lack_kept(&file, &limited), "{role}: no lack");
+        assert!(!notes_part(&file).exists(), "{role}: nothing kept of it");
     }
     assert_eq!(count(&asked, "eth_blockNumber"), 3, "every other method is still asked of it");
     let _ = std::fs::remove_dir_all(&dir);
@@ -357,7 +378,7 @@ fn two_processes_keeping_reads_at_once_each_keep_theirs() {
         let _action = zikaron_anchor::action::open(Some(Arc::new(direct_logs(&machine))));
         for i in 0..KEPT_EACH {
             let key = settled::Key { chain: CHAIN, nodes: role.clone(), filter: format!("{role}-{i}") };
-            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true, vouched: Vec::new() });
+            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true });
         }
         return;
     }

@@ -411,6 +411,11 @@ pub fn table_remembering(
             r.facts.file = named.get(&r.id.to_ascii_lowercase()).map(|n| n.to_string()).filter(|n| !n.is_empty());
         }
     }
+    for (content, name) in crate::originals::names() {
+        for r in rows.iter_mut().filter(|r| r.kind == EntryType::History && r.facts.file.is_none() && r.work.as_ref().is_some_and(|w| w.eq_ignore_ascii_case(&content))) {
+            r.facts.file = Some(name.clone());
+        }
+    }
     let report_ids: Vec<String> = anchored
         .iter()
         .map(|(h, _)| h.clone())

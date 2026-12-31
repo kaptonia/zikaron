@@ -189,11 +189,7 @@ impl Win {
     }
 
     fn id_chip_words(&self) -> (String, String) {
-        let row = self.shell.identities.as_ref().and_then(|r| r.now().map(|(x, _)| x.clone()));
-        match row {
-            Some(r) => (super::identity::id_name(&r), t(id_kind_key(r.kind())).to_string()),
-            None => (t(Key::Unnamed).to_string(), t(Key::IdNone).to_string()),
-        }
+        self.seen().me()
     }
 
     fn id_menu(&mut self, ctx: &egui::Context, anchor: egui::Rect, rail: egui::Rect, now: f64) {
@@ -248,9 +244,9 @@ impl Win {
     }
 
     fn status_say(&mut self) -> (String, rail::Voice, Option<Option<f32>>, rail::Sync) {
-        let sync = if !self.ux.syncing.is_empty() {
+        let sync = if !self.beat.syncing.is_empty() {
             rail::Sync::Busy
-        } else if let Some(at) = self.ux.synced_at {
+        } else if let Some(at) = self.beat.synced_at {
             rail::Sync::Done { at }
         } else {
             rail::Sync::Idle
@@ -265,24 +261,15 @@ impl Win {
             _ => None,
         };
         if let Some((name, kind, n)) = said {
-            let words = if n > 1 { fill2(Key::NavDoingMore, &name, &n.to_string()) } else { fill1(Key::NavDoing, &name) };
-            return (words, rail::Voice::Task, Some(kind.and_then(crate::task::stage).and_then(|s| s.frac())), sync);
+            return (crate::shown::home::doing_said(&name, n), rail::Voice::Task, Some(kind.and_then(crate::task::stage).and_then(|s| s.frac())), sync);
         }
-        if !self.ux.syncing.is_empty() {
+        if !self.beat.syncing.is_empty() {
             return (t(Key::NavReading).to_string(), rail::Voice::Quiet, None, sync);
         }
         if self.shell.status.is_some() {
             return (t(Key::NavReadFailed).to_string(), rail::Voice::Bad, None, sync);
         }
-        let words = match self.shell.chain_read_at {
-            Some(at) => {
-                let ago = (self.ux.now - at).max(0.0) as u64;
-                let wall = wall_secs();
-                fill1(Key::NavReadAt, &crate::when::clock_or_day(wall.saturating_sub(ago), wall))
-            }
-            None => t(Key::NavReadNever).to_string(),
-        };
-        (words, rail::Voice::Quiet, None, sync)
+        (self.seen().read_said(self.ux.now), rail::Voice::Quiet, None, sync)
     }
 
     pub(super) fn status_reports(&self, k: crate::task::Kind) -> bool {
@@ -308,7 +295,7 @@ impl Win {
 
     pub(super) fn refresh_chain(&mut self, now: f64) {
         if self.shell.endpoints.is_empty() {
-            self.toasts.say_full(t(Key::NavNoNodes), "", "", Tone::Bad, now);
+            self.say_line(Some(said::no_nodes()), now);
             return;
         }
         let mut wants = vec![Action::ReadChain];
@@ -320,12 +307,12 @@ impl Win {
             }
             crate::roles::Role::Grantee => wants.push(Action::ReviewVault),
         }
-        self.ux.syncing.clear();
-        self.ux.synced_at = None;
+        self.beat.syncing.clear();
+        self.beat.synced_at = None;
         for a in wants {
             match apply(&mut self.shell, a) {
-                Applied::Started(k) => self.ux.syncing.push(k),
-                Applied::Refused(k) => self.toasts.say(fill1(Key::SaidInFlight, t(self.word_of(k))), Tone::Bad, now),
+                Applied::Started(k) => self.beat.syncing.push(k),
+                Applied::Refused(k) => self.say_line(Some(said::in_flight(self.word_of(k))), now),
                 Applied::Trouble(f) if crate::watchx::is_network(&f) => self.say_fault(&f, now),
                 _ => {}
             }
@@ -333,50 +320,26 @@ impl Win {
     }
 
     pub(super) fn sync_landed(&mut self, landed: &[crate::task::Outcome], now: f64) {
-        if self.ux.syncing.is_empty() {
+        if self.beat.syncing.is_empty() {
             return;
         }
         for o in landed {
-            if self.ux.syncing.contains(&o.kind) {
-                self.ux.syncing.retain(|k| *k != o.kind);
-                self.ux.sync_said.push(o.result.clone());
+            if self.beat.syncing.contains(&o.kind) {
+                self.beat.syncing.retain(|k| *k != o.kind);
+                self.beat.sync_said.push(o.result.clone());
             }
         }
-        if !self.ux.syncing.is_empty() {
+        if !self.beat.syncing.is_empty() {
             return;
         }
-        let results = std::mem::take(&mut self.ux.sync_said);
-        let mut parts: Vec<String> = Vec::new();
-        let mut bad: Option<crate::fault::Fault> = None;
-        let mut failed = false;
-        for r in results {
-            match r {
-                Ok(Done::Chain { gas_wei: Some(w), .. }) => parts.push(fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w)))),
-                Ok(Done::Chain { gas_wei: None, .. }) => {
-                    failed = true;
-                    parts.push(t(Key::SaidChainNone).to_string());
-                }
-                Ok(Done::Audited { label, complete, entries, .. }) => {
-                    let (said, fine) = self.own_audit_said(&label);
-                    failed |= !complete && !fine;
-                    parts.push(fill2(Key::SaidAudited, &said, &entries.to_string()));
-                }
-                Ok(Done::Reviewed { cards, .. }) => parts.push(fill1(Key::SaidReviewed, &cards.len().to_string())),
-                Ok(_) => {}
-                Err(f) => {
-                    failed = true;
-                    bad = Some(f);
-                }
-            }
+        let results = std::mem::take(&mut self.beat.sync_said);
+        let (words, fine) = said::synced(&self.shell, results);
+        if fine {
+            self.beat.synced_at = Some(now);
         }
-        match bad {
-            Some(f) => self.say_fault(&f, now),
-            None => {
-                if !failed {
-                    self.ux.synced_at = Some(now);
-                }
-                self.toasts.say(parts.join(" \u{b7} "), if failed { Tone::Bad } else { Tone::Note }, now);
-            }
+        match words {
+            said::Synced::Fault(f) => self.say_fault(&f, now),
+            said::Synced::Line(l) => self.say_line(Some(l), now),
         }
     }
 
@@ -463,7 +426,6 @@ impl Win {
             _ => self.toasts.say(t(Key::U3OneAtATime), Tone::Bad, now),
         }
     }
-
 }
 
 pub(super) fn stagger<Out>(ui: &mut egui::Ui, i: usize, add: impl FnOnce(&mut egui::Ui) -> Out) -> Out {

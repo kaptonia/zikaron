@@ -485,11 +485,24 @@ pub(crate) fn gate(place: &str, method: &str) -> Gate {
     Gate::Probe
 }
 
-pub(crate) fn heard(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool) {
-    heard_in(place, method, got, probe, true);
+pub(crate) fn heard(place: &str, method: &str, params: &Value, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool) {
+    heard_in(place, method, got, probe, true, says_it_lacks(method, params, got));
 }
 
-fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool, in_row: bool) {
+fn says_it_lacks(method: &str, params: &Value, got: &Result<crate::wire::W, crate::rpc::Trouble>) -> bool {
+    matches!(got, Err(t @ crate::rpc::Trouble::Node(said)) if crate::patience::lacks_the_method(method, t) && !over_blocks_by_code(method, params, said))
+}
+
+fn rest_longer(place: &str, method: &str, said: &crate::rpc::Trouble) {
+    note_limited(place, method, said);
+    let now = limit_clock();
+    if let Some(r) = limits().get_mut(&key(place, method)).and_then(|x| x.rest.as_mut()) {
+        r.length = (r.length * 2).min(REST_MOST);
+        r.until = now + r.length;
+    }
+}
+
+fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::Trouble>, probe: bool, in_row: bool, lacks: bool) {
     match got {
         Ok(_) => {
             if let Some(x) = limits().get_mut(&key(place, method)) {
@@ -498,20 +511,13 @@ fn heard_in(place: &str, method: &str, got: &Result<crate::wire::W, crate::rpc::
             }
         }
         Err(t @ crate::rpc::Trouble::Transport(crate::rpc::Broke::Late { deadline, .. })) if !probe && *deadline >= zikaron_net::Limits::from_env().deadline => {
-            note_limited(place, method, t);
-            let now = limit_clock();
-            if let Some(x) = limits().get_mut(&key(place, method)) {
-                begin_rest(x, now);
-            }
+            rest(place, method, t);
         }
+        Err(t) if lacks && probe => rest_longer(place, method, t),
+        Err(t) if lacks && in_row => rest(place, method, t),
         Err(t) if crate::patience::class_of(t) == crate::patience::Class::RateLimited || (probe && crate::patience::class_of(t) == crate::patience::Class::Timeout) => {
             if probe {
-                note_limited(place, method, t);
-                let now = limit_clock();
-                if let Some(r) = limits().get_mut(&key(place, method)).and_then(|x| x.rest.as_mut()) {
-                    r.length = (r.length * 2).min(REST_MOST);
-                    r.until = now + r.length;
-                }
+                rest_longer(place, method, t);
             } else {
                 limited_in_a_row(place, method, t, in_row);
             }
@@ -543,54 +549,6 @@ fn limited_in_a_row(place: &str, method: &str, said: &crate::rpc::Trouble, in_ro
     }
 }
 
-pub const LACK_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
-static LACKS: std::sync::Mutex<std::collections::BTreeMap<(String, String), crate::settled::Lack>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-static LACKS_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn clock() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
-fn stands(l: &crate::settled::Lack, now: u64) -> bool {
-    now.checked_sub(l.at).is_some_and(|age| age <= LACK_FOR.as_secs())
-}
-
-fn lacks(now: u64) -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(String, String), crate::settled::Lack>> {
-    let mut g = LACKS.lock().unwrap_or_else(|e| e.into_inner());
-    if !LACKS_TAKEN.load(std::sync::atomic::Ordering::SeqCst) {
-        if let Some(notes) = crate::settled::notes() {
-            for (key, l) in notes.lacks {
-                if stands(&l, now) {
-                    g.entry(key).or_insert(l);
-                }
-            }
-            LACKS_TAKEN.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
-    g
-}
-
-pub fn lacking(place: &str, method: &str) -> Option<String> {
-    let place = &crate::settled::spell(place);
-    let now = clock();
-    lacks(now).get(&(place.to_string(), method.to_string())).filter(|l| stands(l, now)).map(|l| l.said.clone())
-}
-
-pub fn remember_lack(place: &str, method: &str, said: &str) {
-    let place = &crate::settled::spell(place);
-    let now = clock();
-    let lack = crate::settled::Lack { said: said.to_string(), at: now };
-    lacks(now).insert((place.to_string(), method.to_string()), lack.clone());
-    crate::settled::keep_lack(place, method, lack, now.saturating_sub(LACK_FOR.as_secs()));
-}
-
-pub fn forget_lacks() {
-    LACKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    LACKS_TAKEN.store(false, std::sync::atomic::Ordering::SeqCst);
-}
-
 pub struct Remembering {
     at: String,
     ep: Box<dyn crate::rpc::Endpoint + Send>,
@@ -616,9 +574,6 @@ impl Remembering {
             return Err(crate::rpc::Trouble::Transport(crate::rpc::Broke::Short));
         }
         let place = self.ep.place();
-        if let Some(said) = lacking(&place, method) {
-            return Err(crate::rpc::Trouble::Node(said));
-        }
         if let Some(w) = crate::action::answer_for(&self.at, method, params) {
             return Ok(w);
         }
@@ -629,12 +584,9 @@ impl Remembering {
         };
         crate::action::give_way();
         let out = ask(self.ep.as_mut());
-        heard(&place, method, &out, probe);
-        match &out {
-            Ok(w) => crate::action::note(&self.at, method, params, w),
-            Err(crate::rpc::Trouble::Node(said)) if over_blocks_by_code(method, params, said) => {}
-            Err(t @ crate::rpc::Trouble::Node(said)) if crate::patience::lacks_the_method(method, t) => remember_lack(&place, method, said),
-            Err(_) => {}
+        heard(&place, method, params, &out, probe);
+        if let Ok(w) = &out {
+            crate::action::note(&self.at, method, params, w);
         }
         out
     }
@@ -654,11 +606,13 @@ impl crate::rpc::Endpoint for Remembering {
         }
         let place = self.ep.place();
         let mut out: crate::rpc::Batched = asks.iter().map(|(m, p)| crate::action::answered(&self.at, m, p).map(Ok)).collect();
-        let mut left: Vec<usize> = (0..asks.len()).filter(|i| out[*i].is_none() && !crate::action::held_ahead(&self.at, asks[*i].0, &asks[*i].1) && asks[*i].0 != crate::rpc::BROADCAST && lacking(&place, asks[*i].0).is_none()).collect();
+        let mut left: Vec<usize> = (0..asks.len()).filter(|i| out[*i].is_none() && !crate::action::held_ahead(&self.at, asks[*i].0, &asks[*i].1) && asks[*i].0 != crate::rpc::BROADCAST).collect();
         let mut probes: Vec<bool> = Vec::new();
         left.retain(|i| match gate(&place, asks[*i].0) {
             Gate::Rests(t) => {
-                out[*i] = Some(Err(t));
+                if !crate::patience::lacks_the_method(asks[*i].0, &t) {
+                    out[*i] = Some(Err(t));
+                }
                 false
             }
             g => {
@@ -675,14 +629,14 @@ impl crate::rpc::Endpoint for Remembering {
             Ok(g) => g,
             Err(t) => {
                 for (i, probe) in left.iter().zip(&probes) {
-                    heard_in(&place, asks[*i].0, &Err(t.clone()), *probe, false);
+                    heard_in(&place, asks[*i].0, &Err(t.clone()), *probe, false, false);
                 }
                 return Some(Err(t));
             }
         };
         for ((i, a), probe) in left.into_iter().zip(got).zip(probes) {
             if let Some(answer) = &a {
-                heard_in(&place, asks[i].0, answer, probe, false);
+                heard_in(&place, asks[i].0, answer, probe, false, says_it_lacks(asks[i].0, &asks[i].1, answer));
             }
             if let Some(Ok(w)) = &a {
                 let (method, params) = &asks[i];
@@ -714,21 +668,6 @@ impl crate::rpc::Endpoint for Remembering {
 
 #[cfg(test)]
 mod limit_tests;
-
-#[cfg(test)]
-mod lack_tests {
-    use super::*;
-
-    #[test]
-    fn a_lack_stands_a_day() {
-        let l = |at: u64| crate::settled::Lack { said: String::new(), at };
-        let day = LACK_FOR.as_secs();
-        assert!(stands(&l(1000), 1000));
-        assert!(stands(&l(1000), 1000 + day));
-        assert!(!stands(&l(1000), 1000 + day + 1));
-        assert!(!stands(&l(1000), 999));
-    }
-}
 
 #[cfg(test)]
 mod behind_tests {

@@ -146,7 +146,7 @@ fn a_window_is_read_ahead_in_batches_kept_once_proved_and_a_refusal_is_remembere
         let mut node = Batching { takes: true, lies: false, batches: Vec::new(), singles: Vec::new() };
         read_ahead(&mut node, 11155111, &wants, Share::WHOLE);
         let kinds: Vec<&str> = node.batches.iter().map(|(m, _)| m.as_str()).collect();
-        assert_eq!(kinds, ["eth_getTransactionReceipt", "eth_getBlockByHash+eth_getProof", "eth_getTransactionByHash+eth_getCode"], "the receipts, then the blocks and every proof in one batch (no block before: each proof checks against a block read by its hash, #606), then the transactions no round holds and the boundary no block read ahead proves");
+        assert_eq!(kinds, ["eth_getTransactionReceipt", "eth_getBlockByHash+eth_getProof", "eth_getTransactionByHash+eth_getCode"], "the receipts, then the blocks and every proof in one batch (no block before: each proof checks against a block read by its hash), then the transactions no round holds and the boundary no block read ahead proves");
         assert!(node.singles.is_empty(), "no single question");
         let _at = reading_at(Some(wants[0].block));
         assert_eq!(time_at(11155111, 0xb8a704), crate::tx::qty_u64(&block("0xb8a704"), "timestamp"), "the block's time proved");

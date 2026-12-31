@@ -1,0 +1,34 @@
+[package]
+name = "zikaron-mobile"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ZIKARON phone library: one engine thread holds the house, the host reaches it through UniFFI"
+
+[lib]
+name = "zikaron_mobile"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "zikaron-mobile-drive"
+path = "src/bin/drive.rs"
+
+[dependencies]
+app = { path = "../../../crates/app", default-features = false }
+zikaron = { path = "../../../crates/zikaron" }
+zikaron-cli = { path = "../../../crates/zikaron-cli" }
+zikaron-os = { path = "../../../crates/zikaron-os" }
+uniffi = "0.33"
+
+[dev-dependencies]
+zikaron-anchor = { path = "../../../crates/zikaron-anchor" }
+zikaron-glue = { path = "../../../crates/zikaron-glue" }
+zikaron-store = { path = "../../../crates/zikaron-store" }
+zikaron-seal = { path = "../../../crates/zikaron-seal" }
+zikaron-net = { path = "../../../crates/zikaron-net" }
+zikaron-ethbridge = { path = "../../../crates/zikaron-ethbridge" }
+
+[build-dependencies]
+zikaron-pack = { path = "../../../crates/zikaron-pack" }

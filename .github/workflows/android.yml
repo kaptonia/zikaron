@@ -1,0 +1,43 @@
+# ZIKARON's Android cell: the phone library and its Kotlin host built from source on Linux, as the release is, plus the
+# line that keeps `app` building with the desktop feature off. Not required until it has passed here.
+name: android
+
+on:
+  push:
+    branches: [main, stable]
+  pull_request:
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: android sdk and ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: rust android target
+        run: rustup target add aarch64-linux-android
+      - name: app without the desktop feature
+        run: cargo check --release --locked -p app --no-default-features --lib
+      - name: dependencies of the phone library and the packaging tool
+        run: |
+          cargo fetch --locked --manifest-path android/rust/Cargo.toml
+          cargo fetch --locked --manifest-path android/rust/uniffi-bindgen/Cargo.toml
+          cargo fetch --locked
+      - name: unsigned release package
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+      - name: unit tests of the Kotlin host
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: the Kotlin binding is the one the phone library writes
+        working-directory: android
+        run: ./gradlew --no-daemon bindingsCheck

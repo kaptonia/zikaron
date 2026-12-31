@@ -115,44 +115,10 @@ pub struct Entry {
     pub settled: u64,
     pub logs: Vec<W>,
     pub single_source: bool,
-    pub vouched: Vec<(String, u64)>,
-}
-
-impl Entry {
-    pub fn vouched_to(&self, node: &str) -> Option<u64> {
-        self.vouched.iter().find(|(n, _)| n == node).map(|(_, b)| *b)
-    }
-
-    pub fn vouched_by(mut self, node: &str, to: u64) -> Entry {
-        self.vouched = merged_vouched(&self.vouched, &[(node.to_string(), to)]);
-        self
-    }
-}
-
-pub(crate) fn merged_vouched(a: &[(String, u64)], b: &[(String, u64)]) -> Vec<(String, u64)> {
-    let mut out: Vec<(String, u64)> = a.to_vec();
-    for (n, to) in b {
-        match out.iter_mut().find(|(m, _)| m == n) {
-            Some((_, have)) => *have = (*have).max(*to),
-            None => out.push((n.clone(), *to)),
-        }
-    }
-    out.sort();
-    out
-}
-
-fn covers(have: &[(String, u64)], given: &[(String, u64)]) -> bool {
-    given.iter().all(|(n, to)| have.iter().any(|(m, b)| m == n && b >= to))
 }
 
 pub fn block_of(log: &W) -> Option<u64> {
     log.member("blockNumber").and_then(crate::tx::hex_qty)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lack {
-    pub said: String,
-    pub at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,19 +137,13 @@ impl Width {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notes {
-    pub lacks: BTreeMap<(String, String), Lack>,
     pub widths: BTreeMap<String, Width>,
     pub carried: BTreeMap<(u64, [u8; 32]), Option<Vec<u8>>>,
 }
 
 impl Notes {
     pub fn render(&self) -> Vec<u8> {
-        let lacks: Vec<Value> = self
-            .lacks
-            .iter()
-            .map(|((n, m), l)| Value::Obj(vec![("at".into(), Value::Int(l.at)), ("method".into(), Value::Str(m.clone())), ("node".into(), Value::Str(n.clone())), ("said".into(), Value::Str(l.said.clone()))]))
-            .collect();
-        let mut members = vec![("form".into(), Value::Str(FORM.into())), ("lacks".into(), Value::Arr(lacks))];
+        let mut members = vec![("form".into(), Value::Str(FORM.into()))];
         if !self.carried.is_empty() {
             let carried = self
                 .carried
@@ -215,15 +175,6 @@ impl Notes {
             return None;
         }
         let mut out = Notes::default();
-        for l in v.member("lacks").and_then(|x| x.as_arr()).map_or(&[][..], |v| v.as_slice()) {
-            let (Some(n), Some(m)) = (l.member("node").and_then(Value::as_str), l.member("method").and_then(Value::as_str)) else { continue };
-            let key = (n.to_string(), m.to_string());
-            if let (Some(said), Some(at)) = (l.member("said").and_then(Value::as_str), int(l.member("at"))) {
-                if crate::patience::lacks_the_method(m, &crate::rpc::Trouble::Node(said.to_string())) {
-                    out.lacks.insert(key, Lack { said: said.to_string(), at });
-                }
-            }
-        }
         for w in v.member(ANSWERED_WIDTHS).and_then(|x| x.as_arr()).map_or(&[][..], |v| v.as_slice()) {
             if let (Some(n), Some(blocks), Some(at)) = (w.member("node").and_then(Value::as_str), int(w.member("blocks")), int(w.member("at"))) {
                 if blocks > 0 {
@@ -260,7 +211,7 @@ pub fn part_of(key: &Key) -> String {
 }
 
 pub fn render_entry(key: &Key, e: &Entry) -> Vec<u8> {
-    let mut members: Vec<(String, Value)> = vec![
+    json::canon_bytes(&Value::Obj(vec![
         ("chainId".into(), Value::Int(key.chain)),
         ("filter".into(), Value::Str(key.filter.clone())),
         ("form".into(), Value::Str(FORM.into())),
@@ -269,11 +220,7 @@ pub fn render_entry(key: &Key, e: &Entry) -> Vec<u8> {
         ("nodes".into(), Value::Str(key.nodes.clone())),
         ("settled".into(), Value::Int(e.settled)),
         ("singleSource".into(), Value::Bool(e.single_source)),
-    ];
-    if !e.vouched.is_empty() {
-        members.push(("vouched".into(), Value::Arr(e.vouched.iter().map(|(n, to)| Value::Obj(vec![("node".into(), Value::Str(n.clone())), ("to".into(), Value::Int(*to))])).collect())));
-    }
-    json::canon_bytes(&Value::Obj(members))
+    ]))
 }
 
 pub fn parse_entry(b: &[u8]) -> Option<(Key, Entry)> {
@@ -291,11 +238,7 @@ pub fn parse_entry(b: &[u8]) -> Option<(Key, Entry)> {
     if settled < from || logs.iter().any(|l| !block_of(l).is_some_and(|b| (from..=settled).contains(&b))) {
         return None;
     }
-    let vouched: Vec<(String, u64)> = match e.member("vouched") {
-        None => Vec::new(),
-        Some(v) => v.as_arr()?.iter().map(|x| Some((x.member("node")?.as_str()?.to_string(), int(x.member("to"))?))).collect::<Option<_>>()?,
-    };
-    Some((key, Entry { from, settled, logs, single_source, vouched }))
+    Some((key, Entry { from, settled, logs, single_source }))
 }
 
 fn load_entry(k: &dyn Keep, key: &Key) -> Option<Entry> {
@@ -403,10 +346,8 @@ pub(crate) fn carried_on(kept: Option<&Entry>, e: &Entry, base: Option<(u64, u64
         }
     }
     match kept {
-        Some(h) if h.from <= e.from && h.settled >= e.settled && covers(&h.vouched, &e.vouched) => None,
-        Some(h) if h.from <= e.from && h.settled >= e.settled => Some(Entry { vouched: merged_vouched(&h.vouched, &e.vouched), ..h.clone() }),
-        Some(h) => Some(Entry { vouched: merged_vouched(&h.vouched, &e.vouched), ..e.clone() }),
-        None => Some(e.clone()),
+        Some(h) if h.from <= e.from && h.settled >= e.settled => None,
+        _ => Some(e.clone()),
     }
 }
 
@@ -431,7 +372,7 @@ pub(crate) fn flush(pending: Vec<Pending>) {
     for k in keepers {
         let _held = k.hold();
         let mine: Vec<&Pending> = pending.iter().filter(|p| Arc::ptr_eq(&p.keeper, &k)).collect();
-        let mut saved: Vec<&Key> = Vec::new();
+        let mut fresh_in: BTreeMap<Key, Vec<String>> = BTreeMap::new();
         let mut keys: Vec<&Key> = Vec::new();
         for p in &mine {
             if !keys.contains(&&p.key) {
@@ -451,14 +392,15 @@ pub(crate) fn flush(pending: Vec<Pending>) {
             if let (true, Some(e)) = (changed, &kept) {
                 save_said(&*k, &part_of(key), &render_entry(key, e));
                 if fresh {
-                    saved.push(key);
+                    fresh_in.entry(positions_of(key)).or_default().push(key.nodes.clone());
                 }
             }
         }
-        for key in saved.drain(..) {
-            let at = positions_of(key);
+        for (at, nodes) in fresh_in {
             let mut lists = load_positions(&*k, &at);
-            if lists.insert(key.nodes.clone()) {
+            let had = lists.len();
+            lists.extend(nodes);
+            if lists.len() > had {
                 save_said(&*k, &part_of(&at), &render_positions(&at, &lists));
             }
         }
@@ -498,13 +440,6 @@ pub fn lent(key: &Key, from: u64) -> Option<Entry> {
         .filter_map(|nodes| load_entry(&*k, &Key { chain: key.chain, nodes, filter: key.filter.clone() }))
         .filter(|e| e.from <= from)
         .max_by_key(|e| e.settled)
-}
-
-pub fn keep_lack(place: &str, method: &str, lack: Lack, since: u64) {
-    change_notes(|n| {
-        n.lacks.retain(|_, l| l.at >= since);
-        n.lacks.insert((place.to_string(), method.to_string()), lack);
-    });
 }
 
 pub fn keep_width(place: &str, w: Width, now: u64) {
@@ -575,16 +510,15 @@ fn decided(runs: &[Vec<Settling>], held_back: &[u64]) -> Vec<(Key, Entry, Option
         let said: Vec<&Entry> = settlings.iter().filter_map(|s| s.entry.as_ref()).collect();
         let Some(first) = said.first() else { continue };
         let base = settlings.first().and_then(|s| s.base);
-        let vouched = said.iter().fold(Vec::new(), |v, e| merged_vouched(&v, &e.vouched));
         if places_in(&key.nodes) < 2 {
-            out.push((key.clone(), Entry { single_source: true, vouched, ..(*first).clone() }, base));
+            out.push((key.clone(), Entry { single_source: true, ..(*first).clone() }, base));
             continue;
         }
         let read_it = runs.iter().filter(|r| r.iter().any(|s| &s.key == key)).count();
         let alike = said.len() == read_it && said.iter().all(|e| e.from == first.from && e.settled == first.settled && same_logs(&e.logs, &first.logs));
         if alike && !held_back.contains(&key.chain) {
             let single_source = read_it < 2 || settlings.iter().any(|s| s.served_single);
-            out.push((key.clone(), Entry { single_source, vouched, ..(*first).clone() }, base));
+            out.push((key.clone(), Entry { single_source, ..(*first).clone() }, base));
         }
     }
     out
@@ -689,11 +623,11 @@ mod tests {
     }
 
     #[test]
-    fn each_part_reads_back_what_it_wrote_and_a_width_is_no_lack() {
+    fn each_part_reads_back_what_it_wrote() {
         let k = |n: &str| Key { chain: 1, nodes: n.into(), filter: "{}".into() };
-        let good = Entry { from: 5, settled: 100, logs: vec![log(7), log(99)], single_source: false, vouched: Vec::new() };
+        let good = Entry { from: 5, settled: 100, logs: vec![log(7), log(99)], single_source: false };
         assert_eq!(parse_entry(&render_entry(&k("a b"), &good)), Some((k("a b"), good.clone())));
-        assert!(parse_entry(&render_entry(&k("c"), &Entry { from: 5, settled: 50, logs: vec![log(60)], single_source: true, vouched: Vec::new() })).is_none(), "a log past the settled block: no entry");
+        assert!(parse_entry(&render_entry(&k("c"), &Entry { from: 5, settled: 50, logs: vec![log(60)], single_source: true })).is_none(), "a log past the settled block: no entry");
         let other = String::from_utf8(render_entry(&k("a b"), &good)).unwrap().replace(FORM, "zikaron.settled-logs/1");
         assert!(parse_entry(other.as_bytes()).is_none(), "another form");
         assert_ne!(part_of(&k("a b")), part_of(&k("a c")));
@@ -703,11 +637,7 @@ mod tests {
         assert!(load_entry(&held, &k("a c")).is_none(), "a part naming another key is none for this one");
 
         let mut n = Notes::default();
-        n.lacks.insert(("a".into(), "eth_getRawTransactionByHash".into()), Lack { said: "{\"code\":-32601}".into(), at: 7 });
         n.widths.insert("a".into(), Width { blocks: 15_000, at: 9 });
-        let written = json::parse(&n.render()).expect("json");
-        let listed = written.member("lacks").and_then(|x| x.as_arr()).expect("the list");
-        assert_eq!(listed.len(), 1, "the width is not in the lacks' list");
         assert_eq!(Notes::parse(&n.render()), Some(n.clone()));
     }
 
@@ -729,25 +659,33 @@ mod tests {
     }
 
     #[test]
-    fn a_lack_kept_for_a_rate_limit_and_the_old_marks_are_let_go_as_they_are_read() {
-        let old = br#"{"form":"FORM","lacks":[{"at":7,"method":"eth_getRawTransactionByHash","node":"a","said":"{\"code\":-32601,\"message\":\"the method does not exist\"}"},{"at":8,"method":"eth_getLogs","node":"a","said":"HTTP 429 too many requests"},{"at":8,"method":"eth_getProof","node":"b","said":"{\"code\":-32005,\"message\":\"rate limit exceeded\"}"},{"at":9,"by":"7-1","limited":"{\"message\":\"rate limit\"}","method":"eth_getBlockByHash","node":"a"},{"answered":true,"method":"eth_getLogs","node":"b"}],"refusedWidths":[{"at":9,"from":0,"node":"a","said":"range too large","to":30000},{"at":9,"blocks":30001,"node":"b","said":"range too large"}]}"#;
-        let old = String::from_utf8(old.to_vec()).unwrap().replace("FORM", FORM);
-        let n = Notes::parse(old.as_bytes()).expect("the notes read on");
-        assert_eq!(n.lacks.keys().cloned().collect::<Vec<_>>(), vec![("a".to_string(), "eth_getRawTransactionByHash".to_string())], "only the node's word that it has no such method");
-        assert!(n.widths.is_empty(), "a refused width kept by an earlier version is read as none");
-        let again = json::parse(&n.render()).expect("json");
-        assert_eq!(again.member("lacks").and_then(|x| x.as_arr()).map(|l| l.len()), Some(1), "written back without them");
-        assert!(again.member("refusedWidths").is_none(), "and without the refused widths");
-    }
+    fn notes_naming_methods_a_node_lacked_read_on_without_them_and_stop_no_question() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let old = format!(r#"{{"answeredWidths":[{{"at":{now},"blocks":15000,"node":"old-notes"}}],"form":"{FORM}","lacks":[{{"at":{now},"method":"eth_getBalance","node":"old-notes","said":"{{\"code\":-32601,\"message\":\"the method does not exist\"}}"}},{{"answered":true,"node":7}}]}}"#);
+        let keep = Arc::new(Held::default());
+        keep.parts.lock().unwrap_or_else(|e| e.into_inner()).insert(NOTES.into(), old.into_bytes());
+        let _a = crate::action::open(Some(keep.clone()));
+        assert_eq!(notes().and_then(|n| n.widths.get("old-notes").map(|w| w.blocks)), Some(15_000), "the rest of the notes reads on");
 
-    #[test]
-    fn kept_lacks_naming_a_range_are_let_go_for_logs_alone() {
-        let words = "{\"code\":-32000,\"message\":\"ranges over 10000 blocks are not supported on freetier\"}";
-        let mut n = Notes::default();
-        n.lacks.insert(("a".into(), "eth_getLogs".into()), Lack { said: words.into(), at: 7 });
-        n.lacks.insert(("a".into(), "eth_getBlockReceipts".into()), Lack { said: words.into(), at: 7 });
-        let back = Notes::parse(&n.render()).expect("the notes read");
-        assert_eq!(back.lacks.keys().cloned().collect::<Vec<_>>(), vec![("a".to_string(), "eth_getBlockReceipts".to_string())]);
+        struct Answers;
+        impl crate::rpc::Endpoint for Answers {
+            fn call(&mut self, _: &str, _: &Value) -> Result<W, crate::rpc::Trouble> {
+                Ok(W::of(crate::wire::Body::Str("0x5".into())))
+            }
+            fn name(&self) -> String {
+                "old-notes".into()
+            }
+            fn place(&self) -> String {
+                "old-notes".into()
+            }
+        }
+        let mut ep = crate::endpoints::remembering("old-notes", Box::new(Answers));
+        assert!(crate::patience::ask(ep.as_mut(), "eth_getBalance", &Value::Arr(Vec::new())).is_ok(), "asked at the first question; victim: one whose node stayed barred by a mark an earlier version kept");
+
+        keep_width("other", Width { blocks: 9, at: now }, now);
+        let saved = keep.parts.lock().unwrap_or_else(|e| e.into_inner()).get(NOTES).cloned().expect("written");
+        assert!(!String::from_utf8_lossy(&saved).contains("lacks"), "written back without them");
+        assert_eq!(Notes::parse(&saved).map(|n| n.widths.len()), Some(2));
     }
 
     #[test]
@@ -755,7 +693,7 @@ mod tests {
         let held = Arc::new(Held::default());
         let key = |f: &str| Key { chain: 1, nodes: "a".into(), filter: f.into() };
         for i in 0..50 {
-            let _ = held.save(&part_of(&key(&format!("{{\"other\":{i}}}"))), &render_entry(&key(&format!("{{\"other\":{i}}}")), &Entry { from: 1, settled: 9_000, logs: (1..200).map(log).collect(), single_source: false, vouched: Vec::new() }));
+            let _ = held.save(&part_of(&key(&format!("{{\"other\":{i}}}"))), &render_entry(&key(&format!("{{\"other\":{i}}}")), &Entry { from: 1, settled: 9_000, logs: (1..200).map(log).collect(), single_source: false }));
         }
         held.saves.lock().unwrap().clear();
         {
@@ -764,9 +702,9 @@ mod tests {
             assert!(entry(&key("{}")).is_none());
             let read = held.read_bytes.load(std::sync::atomic::Ordering::SeqCst) - before;
             assert_eq!(read, 0, "reading a key not kept reads nothing of the others");
-            keep(&key("{}"), Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true, vouched: Vec::new() });
-            keep_on(&key("{}"), Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true, vouched: Vec::new() }, Some((5, 50)));
-            keep(&key("{\"x\":1}"), Entry { from: 1, settled: 10, logs: Vec::new(), single_source: false, vouched: Vec::new() });
+            keep(&key("{}"), Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true });
+            keep_on(&key("{}"), Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true }, Some((5, 50)));
+            keep(&key("{\"x\":1}"), Entry { from: 1, settled: 10, logs: Vec::new(), single_source: false });
             assert!(held.saves.lock().unwrap().is_empty(), "nothing written while the action lasts");
             assert_eq!(entry(&key("{}")).map(|e| e.settled), Some(90), "read in the action: what it settled");
         }
@@ -787,12 +725,61 @@ mod tests {
     }
 
     #[test]
+    fn several_lists_of_nodes_new_for_one_filter_are_written_into_its_list_at_once() {
+        let held = Arc::new(Held::default());
+        let key = |nodes: &str| Key { chain: 1, nodes: nodes.into(), filter: "{}".into() };
+        let e = |settled| Entry { from: 5, settled, logs: vec![log(7)], single_source: true };
+        {
+            let _action = crate::action::open(Some(held.clone()));
+            for nodes in ["a", "b", "a b"] {
+                keep(&key(nodes), e(50));
+                keep_on(&key(nodes), e(90), Some((5, 50)));
+            }
+        }
+        let saves = held.saves.lock().unwrap().clone();
+        let mut once = saves.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!((saves.len(), once.len()), (4, 4), "three entries and their one list, each written once; victim: one whose open window writes the same file over and over: {saves:?}");
+        let lists = load_positions(&*held, &positions_of(&key("a")));
+        assert_eq!(lists.into_iter().collect::<Vec<_>>(), ["a", "a b", "b"]);
+    }
+
+    #[test]
+    fn a_flush_cut_short_leaves_what_it_wrote_to_read_and_the_rest_as_none() {
+        struct Cut(Held, usize);
+        impl Keep for Cut {
+            fn load(&self, part: &str) -> Option<Vec<u8>> {
+                self.0.load(part)
+            }
+            fn save(&self, part: &str, plain: &[u8]) -> Result<(), super::Unkept> {
+                if self.0.saves.lock().unwrap().len() >= self.1 {
+                    return Err(Unkept::Locked);
+                }
+                self.0.save(part, plain)
+            }
+        }
+        let key = |nodes: &str| Key { chain: 1, nodes: nodes.into(), filter: "{}".into() };
+        for cut in 0..4 {
+            let held = Arc::new(Cut(Held::default(), cut));
+            {
+                let _action = crate::action::open(Some(held.clone()));
+                for nodes in ["a", "b"] {
+                    keep(&key(nodes), Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true });
+                }
+            }
+            let read = ["a", "b"].iter().filter(|n| load_entry(&*held, &key(n)).is_some_and(|e| e.settled == 50)).count();
+            assert_eq!((read, load_positions(&*held, &positions_of(&key("a"))).len()), (cut.min(2), if cut > 2 { 2 } else { 0 }), "cut after {cut}");
+        }
+    }
+
+    #[test]
     fn a_read_carried_on_from_an_entry_deleted_meanwhile_is_not_kept() {
         let held = Arc::new(Held::default());
         let key = Key { chain: 1, nodes: "a".into(), filter: "{}".into() };
         {
             let _action = crate::action::open(Some(held.clone()));
-            keep(&key, Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true, vouched: Vec::new() });
+            keep(&key, Entry { from: 5, settled: 50, logs: vec![log(7)], single_source: true });
         }
         assert_eq!(load_entry(&*held, &key).map(|e| e.settled), Some(50));
         {
@@ -802,10 +789,10 @@ mod tests {
                 let _turn = turn();
                 held.parts.lock().unwrap().clear();
             }
-            keep_on(&key, Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true, vouched: Vec::new() }, Some((5, 50)));
+            keep_on(&key, Entry { from: 5, settled: 90, logs: vec![log(7), log(60)], single_source: true }, Some((5, 50)));
         }
         assert!(load_entry(&*held, &key).is_none(), "the deleted entry is not written back under the read carried on from it");
-        for (e, base, settled) in [(Entry { from: 5, settled: 90, logs: vec![log(60)], single_source: true, vouched: Vec::new() }, None, Some(90)), (Entry { from: 5, settled: 120, logs: vec![log(60)], single_source: true, vouched: Vec::new() }, Some((5, 90)), Some(120))] {
+        for (e, base, settled) in [(Entry { from: 5, settled: 90, logs: vec![log(60)], single_source: true }, None, Some(90)), (Entry { from: 5, settled: 120, logs: vec![log(60)], single_source: true }, Some((5, 90)), Some(120))] {
             let _action = crate::action::open(Some(held.clone()));
             keep_on(&key, e, base);
             drop(_action);

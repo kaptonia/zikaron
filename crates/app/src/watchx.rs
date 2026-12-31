@@ -308,12 +308,12 @@ pub fn author(
         (Some((label, _, _)), Some(crate::shell::Verdict::HandedOn(_))) => row(Item::AuditLabel, Light::Ok, 0, label.to_string(), None),
         (Some((label, report, unanswered)), Some(crate::shell::Verdict::Normal | crate::shell::Verdict::Abnormal) | None) => {
             use zikaron::v2::tokens::Label;
-            if label == Label::Complete.as_str() {
+            if label == Label::Complete.as_str() && unanswered.is_empty() {
                 row(Item::AuditLabel, Light::Ok, 0, label.to_string(), None)
             } else if label == Label::Gaps.as_str() {
                 let n = table_len(report, zikaron::v2::tokens::Key::Missing);
                 row(Item::AuditLabel, Light::Bad, n, label.to_string(), gap(Say::AuditGaps, n.max(1), None, Page::Audit))
-            } else if label == Label::Unproven.as_str() {
+            } else if label == Label::Unproven.as_str() || label == Label::Complete.as_str() {
                 let n = unanswered.len() as u64;
                 row(Item::AuditLabel, Light::Warn, n, label.to_string(), gap(Say::AuditUnavailable, n.max(1), None, Page::Identity))
             } else {

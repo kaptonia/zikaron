@@ -671,3 +671,38 @@ fn a_first_send_a_node_says_it_already_holds_is_not_taken_on_its_word() {
     assert_eq!(read_record(&h).expect("the record").len(), 1, "kept, to be asked about by its hash");
     let _ = std::fs::remove_dir_all(&h);
 }
+
+#[test]
+fn a_rerun_behind_an_empty_nonce_is_refused_by_name_and_sends_nothing() {
+    let h = home("nonce-gap");
+    let n = node();
+    n.set(Scene { refuse: true, latest: 6, pending: 6, ..Scene::default() });
+    let _ = anchor(&h, &n);
+    let kept = read_record(&h).expect("the record");
+    assert_eq!((kept.len(), kept[0].0, n.broadcasts()), (1, 6, 1));
+    n.set(Scene { latest: 5, pending: 5, ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.code, r.text("reason"), r.text("detail")), (1, "E_NONCE_GAP".to_string(), "nextNonce=5 nonce=6".to_string()), "victim: one told to wait for a block this transaction can never get into: {}", r.err);
+    assert!(r.err.contains("发送任意一笔交易") || r.err.contains("Send any transaction"), "and how to go on: {}", r.err);
+    assert_eq!((n.broadcasts(), read_record(&h).expect("the record")), (1, kept), "nothing handed over, the record as it was");
+    n.set(Scene { latest: 6, pending: 6, ..Scene::default() });
+    let r = anchor(&h, &n);
+    assert_eq!((r.text("reason"), n.broadcasts()), ("E_TX_NOT_YET".to_string(), 2), "no gap: the same bytes again");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn with_two_nodes_a_nonce_one_alone_counts_is_not_passed_over() {
+    for (one, other, want) in [(6, 5, 5), (6, 6, 6)] {
+        let h = home("nonce-alone");
+        let (a, b) = (node(), node());
+        a.set(Scene { serves: Some(31337), latest: 5, pending: one, ..Scene::default() });
+        b.set(Scene { serves: Some(31337), latest: 5, pending: other, ..Scene::default() });
+        let r = anchor_where(&a, |c| {
+            c.env(zikaron_os::HOME_VAR, &h).args(["--endpoint", &format!("31337={}", b.url)]);
+        });
+        assert_eq!(r.text("reason"), "E_TX_NOT_YET", "{}", r.err);
+        assert_eq!(read_record(&h).expect("the record")[0].0, want, "pending {one} at one, {other} at the other");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}

@@ -143,7 +143,7 @@ fn same_bytes_least_and_most_read_as_the_table_says() {
     assert_eq!((j.value, j.sources.len(), j.differed), (Value::Str("0x5".into()), 2, Vec::<String>::new()));
     let j = judge::judge("eth_blockNumber", &no_params(), answers(&[("http://a", Ok("\"0x41\"")), ("http://b", Ok("\"0x40\"")), ("http://c", Ok("\"x\""))])).unwrap();
     assert_eq!(j.value, Value::Str("0x40".into()));
-    assert!(j.missing.is_empty(), "two places' heads name nobody beside them (A10): {:?}", j.missing);
+    assert!(j.missing.is_empty(), "two places' heads name nobody beside them: {:?}", j.missing);
     let j = judge::judge("eth_getTransactionCount", &no_params(), answers(&[("http://a", Ok("\"0x3\"")), ("http://b", Ok("\"0x7\""))])).unwrap();
     assert_eq!(j.value, Value::Str("0x7".into()));
     let latest = Value::Arr(vec![Value::Str("latest".into()), Value::Bool(false)]);
@@ -252,7 +252,7 @@ fn the_forms_slow_silent_refusing_none_one_and_zero() {
     assert_eq!(refused.load(Ordering::SeqCst), 1, "a refusal is never asked again");
     let j = judge::judge("eth_getBalance", &no_params(), got).unwrap();
     assert_eq!(j.sources, vec!["http://slow".to_string(), "http://good".to_string()]);
-    assert!(j.missing.is_empty(), "two places alike name nobody beside them (A10): {:?}", j.missing);
+    assert!(j.missing.is_empty(), "two places alike name nobody beside them: {:?}", j.missing);
     let (a, _) = node("http://a", vec![late()], ok.clone());
     let (b, _) = node("http://b", vec![other()], ok.clone());
     let got = zikaron_anchor::endpoints::all_in(endpoints::ask_each(vec![boxed(a), boxed(b)], "eth_getBalance", &no_params(), zikaron_anchor::endpoints::every_answer));

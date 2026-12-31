@@ -152,13 +152,25 @@ pub fn pauses(c: Class) -> Vec<Duration> {
     }
 }
 
+pub const CHAIN_ID: &str = "eth_chainId";
+
 pub fn ask(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Trouble> {
     if method == rpc::BROADCAST || !ep.asks_a_node() {
         return ep.call(method, params);
     }
-    if let Some(said) = crate::endpoints::lacking(&ep.place(), method) {
-        return Err(Trouble::Node(said));
+    if method != CHAIN_ID {
+        return asked(ep, method, params);
     }
+    let place = ep.place();
+    if let Some(t) = crate::action::unnamed(&place) {
+        return Err(t);
+    }
+    let said = asked(ep, method, params);
+    crate::action::chain_asked(&place, &said);
+    said
+}
+
+fn asked(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Trouble> {
     let mut taken: Vec<(Class, usize)> = Vec::new();
     loop {
         if crate::endpoints::stopped() || crate::action::unwanted() {
@@ -168,6 +180,9 @@ pub fn ask(ep: &mut dyn Endpoint, method: &str, params: &Value) -> Result<W, Tro
             Ok(w) => return Ok(w),
             Err(t) => t,
         };
+        if method != CHAIN_ID && crate::action::unnamed(&ep.place()).is_some() {
+            return Err(t);
+        }
         let c = class_of(&t);
         if c == Class::RateLimited && crate::endpoints::resting(&ep.place(), method).is_some() {
             return Err(t);

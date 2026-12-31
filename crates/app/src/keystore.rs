@@ -351,9 +351,9 @@ mod fixed_bytes {
     fn one(p: Params) -> Vec<u8> {
         let secret = Secret::take([0x42u8; 32]).expect("阶内");
         let address = secret.address().expect("地址");
-        let ks = encrypt_with(&secret, &address, "zk-r9-口令", p, &[0x11u8; 32], &[0x22u8; 16], "00000000-0000-4000-8000-000000000000", 0)
+        let ks = encrypt_with(&secret, &address, "zk-测试-口令", p, &[0x11u8; 32], &[0x22u8; 16], "00000000-0000-4000-8000-000000000000", 0)
             .expect("加密");
-        let back = decrypt(&ks.json, "zk-r9-口令").expect("解密");
+        let back = decrypt(&ks.json, "zk-测试-口令").expect("解密");
         assert_eq!(back.address(), Some(address));
         ks.json
     }

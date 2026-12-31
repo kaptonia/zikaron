@@ -1,70 +1,5 @@
 use super::*;
 
-pub(super) fn task_key(k: crate::task::Kind) -> Key {
-    use crate::task::Kind;
-    match k {
-        Kind::SelfCheck => Key::TaskSelfCheck,
-        Kind::Archive => Key::TaskArchive,
-        Kind::Chain => Key::TaskChain,
-        Kind::ChainTime => Key::TaskChainTime,
-        Kind::Rotate => Key::TaskRotate,
-        Kind::Reconcile => Key::TaskReconcile,
-        Kind::Audit => Key::TaskAudit,
-        Kind::Ledger => Key::TaskLedger,
-        Kind::Anchor => Key::TaskAnchor,
-        Kind::Kit => Key::TaskKit,
-        Kind::Grants => Key::TaskGrants,
-        Kind::Book => Key::TaskBook,
-        Kind::Diligence => Key::TaskDiligence,
-        Kind::Verify => Key::TaskVerify,
-        Kind::Delivery => Key::TaskDelivery,
-        Kind::Review => Key::TaskReview,
-        Kind::Held => Key::TaskHeld,
-        Kind::Badge => Key::TaskBadge,
-        Kind::Check => Key::TaskCheck,
-        Kind::Keystore => Key::TaskKeystore,
-        Kind::Vault => Key::TaskVault,
-        Kind::Publish => Key::DoCheckPublished,
-        Kind::Fetch => Key::DoFetchLedger,
-        Kind::Vet => Key::TaskVet,
-        Kind::Fingerprint => Key::TaskFingerprint,
-        Kind::Peek => Key::TaskPeek,
-        Kind::Gate => Key::TaskGate,
-        Kind::Backup => Key::WizBackupTitle,
-        Kind::ChainCheck => Key::TaskChainCheck,
-        Kind::ChainReads => Key::TaskChainReads,
-        Kind::ChainGas => Key::TaskChainGas,
-        Kind::TestChains => Key::TaskTestChains,
-        Kind::BridgeTrial => Key::TaskBridgeTrial,
-        Kind::BridgeSend => Key::TaskBridgeSend,
-        Kind::BridgeRead => Key::TaskBridgeRead,
-        Kind::Gas => Key::U3GasEstimate,
-        Kind::Take => Key::TaskTake,
-        Kind::Record => Key::TaskRecord,
-        Kind::Migrate => Key::TaskMigrate,
-        Kind::Path => Key::TaskPath,
-        Kind::CliPath => Key::TaskCliPath,
-        Kind::Seat => Key::TaskSeat,
-        Kind::Extract => Key::DoExtract,
-        Kind::CleanList => Key::TaskCleanList,
-        Kind::Clean => Key::CleanTitle,
-        Kind::Persona => Key::TaskPersona,
-        Kind::FaceBooks => Key::TaskFaceBooks,
-        Kind::RerootFee => Key::TaskRerootFee,
-        Kind::FaceJoined => Key::TaskFaceJoined,
-        Kind::Behind => Key::TaskBehind,
-        Kind::Look => Key::TaskLook,
-        Kind::Regain => Key::TaskRegain,
-        Kind::Keep => Key::TaskKeep,
-        Kind::UpdateCheck => Key::TaskUpdateCheck,
-        Kind::UpdateFetch => Key::TaskUpdateFetch,
-    }
-}
-
-pub(super) fn task_long(k: crate::task::Kind) -> bool {
-    use crate::task::Kind;
-    !matches!(k, Kind::Ledger | Kind::Grants | Kind::Held | Kind::Vet | Kind::Fingerprint | Kind::Peek | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep | Kind::UpdateCheck)
-}
 
 impl Win {
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
@@ -89,16 +24,6 @@ impl Win {
         }
     }
 
-    pub(super) fn own_rang(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.shell.rung)
-            .into_iter()
-            .map(|a| match a.kind {
-                crate::sentinelx::Kind::Revoked => fill1(Key::SaidAlarm, t(Key::AlarmRevoked)),
-                crate::sentinelx::Kind::Handed => fill1(Key::SaidAlarm, t(Key::AlarmHandedPlain)),
-            })
-            .collect()
-    }
-
     pub(super) fn own_card_more(&self, seat: crate::roles::Role) -> Option<String> {
         let _ = seat;
         None
@@ -108,15 +33,9 @@ impl Win {
         let _ = row;
         None
     }
-
-    pub(super) fn own_recount(&mut self) -> bool {
-        crate::action::recount_audit(&mut self.shell)
-    }
 }
 
 pub(super) const APP_ID: &str = "zikaron-desk";
-
-pub(super) const GAS_UNIT: &str = "ETH";
 
 pub(super) fn icon() -> egui::IconData {
     egui::IconData { rgba: crate::about::ICON.to_vec(), width: 256, height: 256 }
@@ -168,62 +87,29 @@ pub(super) enum OwnChainPress {
     Copied,
 }
 
-fn rank_of(s: zikaron_seal::ground::Standing) -> u8 {
-    match s {
-        zikaron_seal::ground::Standing::Write => 0,
-        zikaron_seal::ground::Standing::Earlier => 1,
-        zikaron_seal::ground::Standing::Watch => 2,
-    }
-}
-
 impl Win {
     pub(super) fn own_chain_ids(&self) -> Vec<(u64, (String, String), u8)> {
-        self.shell
-            .settings
-            .chains
-            .iter()
-            .map(|c| {
-                let called = crate::readnets::called(c.chain_id, c.name.as_deref());
-                (c.chain_id, (called.head().to_string(), called.sub().to_string()), rank_of(c.standing))
-            })
-            .collect()
+        self.seen().own_chain_ids()
     }
 
     pub(super) fn own_chain_fixed(&self, chain: u64) -> bool {
-        self.shell.settings.test_mode() && crate::deploy::listed(chain)
+        self.seen().own_chain_fixed(chain)
     }
 
     pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
-        let c = self.shell.settings.chain(chain)?;
-        match c.standing {
-            zikaron_seal::ground::Standing::Write if self.shell.settings.test_mode() => Some((t(Key::ChainTagTest).to_string(), PillTone::Warn)),
-            zikaron_seal::ground::Standing::Write => Some((t(Key::ChainTagWrite).to_string(), PillTone::Blue)),
-            zikaron_seal::ground::Standing::Earlier => Some((t(Key::ChainTagEarlier).to_string(), PillTone::Grey)),
-            zikaron_seal::ground::Standing::Watch => None,
-        }
+        self.seen().own_chain_tag(chain)
     }
 
     pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
-        use crate::chainx::Checked;
-        let (_, v) = self.shell.chain_reads.iter().find(|(c, _)| *c == chain)?;
-        let (_, reg) = v.iter().find(|(k, _)| *k == crate::own::Contract::Registry)?;
-        let up = crate::own::online(v);
-        let (words, tone) = match reg {
-            Checked::Pass(1) => (t(Key::SetSingleSource).to_string(), PillTone::Warn),
-            Checked::Pass(n) => (fill1(Key::SetAgreed, &n.to_string()), PillTone::Ok),
-            Checked::Down(_) | Checked::OtherChain(_) => (t(Key::BadgeDown).to_string(), PillTone::Bad),
-            Checked::NoContract => (t(Key::CheckNoContract).to_string(), PillTone::Bad),
-            Checked::NotPinned => (t(Key::CheckNotPinned).to_string(), PillTone::Bad),
-        };
-        Some((words, tone, up))
+        self.seen().own_chain_online(chain)
     }
 
     pub(super) fn own_chain_nodes(&self, chain: u64) -> Vec<String> {
-        self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
+        self.seen().own_chain_nodes(chain)
     }
 
     pub(super) fn own_chain_log_indexes(&self, chain: u64) -> Vec<(String, bool)> {
-        self.shell.settings.chain(chain).map(|c| c.log_indexes.iter().map(|u| (u.clone(), crate::chainx::log_index_in_use(c, u))).collect()).unwrap_or_default()
+        self.seen().own_chain_log_indexes(chain)
     }
 
     pub(super) fn own_chain_log_index_add(&self, chain: u64, url: &str) -> Action {
@@ -235,24 +121,15 @@ impl Win {
     }
 
     pub(super) fn own_chain_rest(&self, chain: u64) -> Option<Vec<(String, String, String)>> {
-        if !self.shell.settings.rest_on {
-            return None;
-        }
-        let c = self.shell.settings.chain(chain)?;
-        Some(c.rest.iter().map(|b| (b.clone(), self.shell.rest_key_said(b), t(super::network::service_label(b)).to_string())).collect())
+        self.seen().own_chain_rest(chain)
     }
 
     pub(super) fn own_chain_registry(&self, chain: u64) -> Vec<(String, String)> {
-        self.shell.settings.chain(chain).map(|c| vec![(t(Key::SetRegistry).to_string(), zikaron::hexfmt::encode(&c.registry))]).unwrap_or_default()
+        self.seen().own_chain_registry(chain)
     }
 
     pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
-        match self.shell.settings.chain(chain).map(|c| c.standing) {
-            Some(zikaron_seal::ground::Standing::Watch) if self.shell.settings.test_mode() && crate::deploy::in_test_set(chain) => Err(t(Key::FaultWhatTestModeFixed).to_string()),
-            Some(zikaron_seal::ground::Standing::Watch) => Ok(()),
-            Some(_) => Err(t(Key::FaultWhatChainKept).to_string()),
-            None => Err(String::new()),
-        }
+        self.seen().own_chain_removable(chain)
     }
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
@@ -322,37 +199,11 @@ impl Win {
     }
 
     pub(super) fn own_chain_node_refused(&self, chain: u64, typed: &str, nodes: &[String]) -> Option<String> {
-        let text = typed.trim();
-        if text.is_empty() {
-            return Some(String::new());
-        }
-        if text.chars().any(char::is_whitespace) {
-            return Some(t(Key::NetRpcSpace).to_string());
-        }
-        let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
-        let e = match crate::chainx::typed(&format!("{chain}={text}")) {
-            Ok(e) => e,
-            Err(w) => return Some(w),
-        };
-        nodes.iter().any(|u| crate::chainx::typed(&format!("{chain}={u}")).is_ok_and(|x| x == e)).then(|| t(Key::NetRpcListed).to_string())
+        self.seen().own_chain_node_refused(chain, typed, nodes)
     }
 
     pub(super) fn own_chain_rest_refused(&self, chain: u64, base: &str, key: &crate::secret::Secret) -> Option<(bool, String)> {
-        if base.is_empty() {
-            return Some((false, String::new()));
-        }
-        let f = crate::action::add_refused(&self.shell, chain, base, key.expose())?;
-        let keyed = zikaron_anchor::rest::base_of(base).is_ok() && f.which() == Some(crate::fault::Known::SettingsShape);
-        let said = if keyed && key.expose().trim().is_empty() {
-            ""
-        } else if keyed {
-            t(Key::NetRestKeySpaces)
-        } else if f.human() == t(Key::FaultWhatSettingsShape) && !f.tail().is_empty() {
-            f.tail()
-        } else {
-            f.human()
-        };
-        Some((keyed, said.to_string()))
+        self.seen().own_chain_rest_refused(chain, base, key)
     }
 
     pub(super) fn own_chain_rest_add(&self, chain: u64, base: &str, key: crate::secret::Secret) -> Action {
@@ -368,81 +219,43 @@ impl Win {
     }
 
     pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
-        crate::own::Contract::ALL.iter().map(|k| (t(k.label()).to_string(), crate::own::prefilled(*k, ""))).collect()
+        self.seen().own_chain_contracts()
     }
 
     pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
-        crate::deploy::of_kind(crate::deploy::Kind::Preset)
-            .filter(|d| !self.own_chain_fixed(d.chain_id) && self.shell.settings.chain(d.chain_id).is_none())
-            .map(|d| (t(d.label).to_string(), crate::own::preset_cells(d)))
-            .collect()
+        self.seen().own_chain_presets()
     }
 
     pub(super) fn own_chain_record(&self, chain: u64) -> Option<Vec<String>> {
-        let c = self.shell.settings.chain(chain)?;
-        let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), c.rest.join(" "), c.log_indexes.join(" ")];
-        cells.extend(crate::own::Contract::ALL.iter().map(|k| k.at(c).map(|a| zikaron::hexfmt::encode(&a)).unwrap_or_default()));
-        Some(cells)
+        self.seen().own_chain_record(chain)
     }
 
     pub(super) fn own_chain_said_by(&self, chain: &str, registry: &str, from_block: &str) -> Vec<String> {
-        let c = chain.trim().parse::<u64>().ok();
-        let mut cells = vec![String::new(), chain.to_string(), from_block.to_string(), String::new(), String::new(), String::new(), registry.to_string()];
-        let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
-        cells.extend(crate::own::Contract::ALL.iter().skip(1).map(|k| c.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()));
-        cells[crate::chainpages::INDEXES] = crate::own::index_prefilled(&cells);
-        cells
+        self.seen().own_chain_said_by(chain, registry, from_block)
     }
 
     pub(super) fn own_chain_judged(&self, cells: &[String]) -> Option<Vec<Option<String>>> {
-        let j = self.shell.chain_check.as_ref().filter(|j| j.stands(cells))?;
-        Some(j.each.iter().map(|(_, x)| crate::own::verdict_word(x)).collect())
+        self.seen().own_chain_judged(cells)
     }
 
     pub(super) fn own_chain_said(&self, cells: &[String]) -> Option<String> {
-        let j = self.shell.chain_check.as_ref().filter(|j| j.stands(cells))?;
-        crate::own::said_of(&j.each).map(|(_, w)| w)
+        self.seen().own_chain_said(cells)
     }
 
     pub(super) fn own_chain_checking(&self) -> bool {
-        self.shell.tasks.in_flight(crate::task::Kind::ChainCheck)
+        self.seen().own_chain_checking()
     }
 
     pub(super) fn own_chain_landed(&self, cells: &[String]) -> bool {
-        let passed = self.own_chain_judged(cells).is_some_and(|v| v.iter().all(Option::is_none));
-        let chain = cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
-        passed && chain.is_some_and(|c| self.shell.settings.chain(c).is_some())
+        self.seen().own_chain_landed(cells)
     }
 
     pub(super) fn own_chain_wanted(&self, cells: &[String]) -> Vec<usize> {
-        let mut want = vec![crate::chainpages::CHAIN, crate::chainpages::FROM, crate::chainpages::NODES];
-        want.extend((0..crate::own::Contract::ALL.len()).map(|k| crate::chainpages::CONTRACTS + k));
-        want.into_iter().filter(|i| cells.get(*i).is_none_or(|c| c.trim().is_empty())).collect()
+        self.seen().own_chain_wanted(cells)
     }
 
     pub(super) fn own_chain_cell_of(&self, f: &crate::fault::Fault, cells: &[String]) -> Option<(usize, String)> {
-        use crate::chainpages as cp;
-        let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
-        let said = |f: &crate::fault::Fault| if f.tail().is_empty() { f.human().to_string() } else { f.tail().to_string() };
-        if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::CHAIN), Key::Tail024) {
-            return Some((cp::CHAIN, said(&e)));
-        }
-        if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::FROM), Key::Tail025) {
-            return Some((cp::FROM, said(&e)));
-        }
-        for k in 0..crate::own::Contract::ALL.len() {
-            if crate::key::Address::parse(cell(cp::CONTRACTS + k)).is_none() {
-                return Some((cp::CONTRACTS + k, said(f)));
-            }
-        }
-        if cell(cp::NODES).split_whitespace().any(|u| zikaron_net::parse(u).is_none()) {
-            return Some((cp::NODES, said(f)));
-        }
-        let chain = cell(cp::CHAIN).trim().parse::<u64>().unwrap_or_default();
-        if let Some(e) = cell(cp::INDEXES).split_whitespace().find_map(|u| crate::action::log_index_refused(chain, u)) {
-            return Some((cp::INDEXES, said(&e)));
-        }
-        None
+        self.seen().own_chain_cell_of(f, cells)
     }
 
     pub(super) fn own_chain_add(&self, cells: &[String], index_cleared: bool) -> Action {
@@ -514,28 +327,11 @@ impl Win {
     }
 
     pub(super) fn own_key_rows(&self, row: Option<&crate::identity::Row>, seat: crate::roles::Role) -> Vec<(&'static str, Val)> {
-        let mut raw = Vec::new();
-        if let Some(o) = row.and_then(|r| r.office(seat)) {
-            raw.push((t(Key::IdGeneration), Val::figure(o.generation.to_string())));
-        }
-        if let Some(p) = self.shell.anchor_public {
-            raw.push((t(Key::IdPublicKey), Val::mono(zikaron::hexfmt::encode(&p))));
-        }
-        raw
+        self.seen().own_key_rows(row, seat)
     }
 
     pub(super) fn own_details(&self, seated: bool, seat: crate::roles::Role) -> Vec<(&'static str, Val)> {
-        vec![
-            (t(Key::SignFaces), Val::mono(crate::sign::Face::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(" "))),
-            (
-                t(Key::SignSeatDomains),
-                if seated {
-                    Val::mono(crate::sign::Use::all().into_iter().filter(|u| crate::sign::seat_may(seat, *u)).map(|u| u.as_str()).collect::<Vec<_>>().join(" "))
-                } else {
-                    Val::text(t(Key::IdSeatEmpty))
-                },
-            ),
-        ]
+        self.seen().own_details(seated, seat)
     }
 
     pub(super) fn own_hold(&self, a: &Action) -> Option<crate::fault::Fault> {
@@ -593,23 +389,11 @@ pub(super) const IMPORT_SEAT_ROW: bool = true;
 
 impl Win {
     pub(super) fn own_gas_payer(&self) -> Option<crate::key::Address> {
-        self.shell.anchor
-    }
-
-    pub(super) fn own_gas_unit(&self, chain: Option<u64>) -> Option<&'static str> {
-        match chain {
-            Some(c) => (crate::readnets::known_name(c).is_some() || crate::deploy::KNOWN.iter().any(|d| d.chain_id == c)).then_some(GAS_UNIT),
-            None => Some(GAS_UNIT),
-        }
+        self.seen().own_gas_payer()
     }
 
     pub(super) fn own_id_middle(&self) -> Option<(&'static str, Mark, String)> {
-        let s = &self.shell.settings;
-        let said = match s.chain_id() {
-            Some(id) => (Mark::Ok, crate::readnets::called(id, s.chain(id).and_then(|c| c.name.as_deref())).head().to_string()),
-            None => (Mark::Warn, t(Key::SetNetworkNone).to_string()),
-        };
-        Some((t(Key::ChainTagWrite), said.0, said.1))
+        self.seen().own_id_middle()
     }
 
     pub(super) fn own_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
@@ -656,180 +440,4 @@ impl Win {
     pub(super) fn own_pushed(&self, place: Place, hist: &mut History) {
         let _ = (place, hist);
     }
-}
-
-pub(super) fn action_word(a: &Action) -> Option<Key> {
-    use crate::action::RotateStep as R;
-    Some(match a {
-        Action::SelfCheck => Key::DoSelfCheck,
-        Action::CheckUpdate => Key::UpdateCheckGo,
-        Action::FetchUpdate => Key::UpdateFetchGo,
-        Action::OpenUpdate => Key::UpdateInstall,
-        Action::Measure => Key::TaskArchive,
-        Action::SwitchRole { to: crate::roles::Role::Author } => Key::ActToAuthor,
-        Action::SwitchRole { to: crate::roles::Role::Grantee } => Key::ActToGrantee,
-        Action::ConfirmIdentity { .. } | Action::MakeIdentity { .. } => Key::WizKeyTitle,
-        Action::ImportIdentity { .. } => Key::IdDoImportGo,
-        Action::SwitchIdentity { .. } => Key::IdSwitchTitle,
-        Action::DeleteIdentity { .. } => Key::IdDoDeleteGo,
-        Action::SetPin { .. } => Key::WizPinTitle,
-        Action::Unlock { .. } => Key::ActUnlock,
-        Action::Reseal { .. } => Key::ActReseal,
-        Action::ChangePin { .. } => Key::ChangePinTitle,
-        Action::RecoverWords { .. } => Key::ActRecoverWords,
-        Action::RecoverKeystore { .. } => Key::PinByFile,
-        Action::RevealWords { .. } => Key::IdWordsTitle,
-        Action::BackupKey { .. } => Key::IdDoBackupGo,
-        Action::SetPrimary { .. } => Key::PrimaryTitle,
-        Action::ExportBackup { .. } => Key::ActExportBackup,
-        Action::PeekBackup { .. } => Key::ActPeekBackup,
-        Action::RestoreBackup { .. } => Key::ActRestoreBackup,
-        Action::MigrateHome { .. } => Key::TaskMigrate,
-        Action::ExportMirror { .. } => Key::DoExportMirrorGo,
-        Action::Reconcile => Key::TaskReconcile,
-        Action::ReadChain => Key::ActReadGas,
-        Action::ReadChainTime => Key::TaskChainTime,
-        Action::ReadLedger => Key::TaskLedger,
-        Action::Audit => Key::StageCheckLedger,
-        Action::TakeContent { .. } | Action::TakeDropped { .. } => Key::TaskTake,
-        Action::RecordWork { .. } => Key::TaskRecord,
-        Action::EstimateGas { .. } => Key::ActEstimateGas,
-        Action::SendBatch { .. } => Key::TaskAnchor,
-        Action::BumpFee { .. } => Key::ActBumpFee,
-        Action::ExportKit { .. } => Key::U3UseForKit,
-        Action::VetAttachments { .. } => Key::TaskVet,
-        Action::Peek { .. } => Key::TaskPeek,
-        Action::DraftGrant { .. } => Key::U3GrantKey,
-        Action::ReadGrants => Key::TaskGrants,
-        Action::Revoke { .. } => Key::PageRevoke,
-        Action::MigrateGrants => Key::ActMigrateGrants,
-        Action::UpgradeCost => Key::ActUpgradeCost,
-        Action::Rotate { step: R::Look } => Key::ActRotLook,
-        Action::Rotate { step: R::Vet { .. } } => Key::ActRotVet,
-        Action::Rotate { step: R::Declare { .. } } => Key::ActRotDeclare,
-        Action::Rotate { step: R::Accede { .. } } => Key::RotAccede,
-        Action::Rotate { step: R::Withdraw { .. } | R::Cancel } => Key::RotWithdraw,
-        Action::Rotate { step: R::Sweep { .. } } => Key::ActRotSweep,
-        Action::Rotate { step: R::Enroll { .. } } => Key::PsEnter,
-        Action::Rotate { step: R::Hand { .. } | R::Begin { .. } | R::Write | R::Leave { .. } | R::SweepTo { .. } } => return None,
-        Action::ReadBook { .. } | Action::ReadOther { diligence: false, .. } => Key::TaskBook,
-        Action::Diligence { .. } | Action::ReadOther { diligence: true, .. } => Key::TaskDiligence,
-        Action::VerifyWork { .. } => Key::TaskVerify,
-        Action::SeeFile { .. } => Key::TaskFingerprint,
-        Action::ExtractOriginals { .. } => Key::DoExtract,
-        Action::CleanExports { yes } if yes.trim().is_empty() => Key::TaskCleanList,
-        Action::CleanExports { .. } => Key::CleanTitle,
-        Action::CheckDelivery { .. } => Key::TaskDelivery,
-        Action::CheckPayload { .. } => Key::V2TabCheckGrant,
-        Action::AuditCheck | Action::AuditOthers => Key::TaskBehind,
-        Action::ReviewVault => Key::TaskReview,
-        Action::ListHeld => Key::TaskHeld,
-        Action::ExportBadge { .. } => Key::TaskBadge,
-        Action::ExportGrantFile { .. } => Key::V2ExportGrantFile,
-        Action::CheckPublished { .. } => Key::DoCheckPublished,
-        Action::FetchLedger { .. } => Key::DoFetchLedger,
-        Action::FetchAside { .. } => Key::ActFetchAside,
-        Action::CheckTail { .. } => Key::TaskCheckTail,
-        Action::AddChain { .. } => Key::ChainAddNetwork,
-        Action::ChooseChain { .. } => Key::ActChooseChain,
-        Action::CheckChain { .. } => Key::TaskChainCheck,
-        Action::ReadChains => Key::TaskChainReads,
-        Action::ReadChainGas => Key::TaskChainGas,
-        Action::Bridge { estimate: true, .. } => Key::TaskBridgeTrial,
-        Action::Bridge { .. } => Key::TaskBridgeSend,
-        Action::ReadBridges { .. } => Key::TaskBridgeRead,
-        Action::SetCliPath { on: true } => Key::TaskCliPath,
-        Action::SetCliPath { on: false } => Key::ActCliPathOff,
-        Action::SetCliAlone { .. } => Key::ActCliAlone,
-        Action::FaceReread => Key::ActFaceReread,
-        Action::FaceHome { .. } => Key::ActFaceHome,
-        Action::FaceKey { .. } => Key::ActFaceKey,
-        Action::FaceReseat { .. } => Key::PsReseat,
-        Action::FaceConsent { .. } => Key::ActFaceConsent,
-        Action::CliPassAdd { .. } => Key::CliPassAddGo,
-        Action::FaceBooks => Key::TaskFaceBooks,
-        Action::FaceRerootMake { .. } => Key::ActRerootMake,
-        Action::FaceRerootFee { go: false } => Key::ActRerootEstimate,
-        Action::FaceRerootFee { go: true } => Key::ActRerootSend,
-        Action::FaceJoined { .. } => Key::TaskFaceJoined,
-        Action::Show(_)
-        | Action::Quit
-        | Action::ReadIdentities
-        | Action::NewIdentity
-        | Action::DropFresh
-        | Action::NameIdentity { .. }
-        | Action::ResetEmptyKeybox
-        | Action::SetMachineAside
-        | Action::Lock
-        | Action::HideWords
-        | Action::SetAutoLock { .. }
-        | Action::Resume
-        | Action::CatchUp
-        | Action::ChooseNetwork { .. }
-        | Action::OpenHome { .. }
-        | Action::ChangeHome { .. }
-        | Action::SetCap { .. }
-        | Action::RecheckAll
-        | Action::SetEndpoints { .. }
-        | Action::SetLogAsks { .. }
-        | Action::Genesis { .. }
-        | Action::Adopt { .. }
-        | Action::OpenEntry { .. }
-        | Action::Annotate { .. }
-        | Action::Retract { .. }
-        | Action::MoveChain { .. }
-        | Action::SetAuditEvery { .. }
-        | Action::SetAutoAnchor { .. }
-        | Action::SetHideLocalDeletions { .. }
-        | Action::SetShowReleased { .. }
-        | Action::RegisterRepo { .. }
-        | Action::SetKitLink { .. }
-        | Action::DropKitCopy { .. }
-        | Action::CheckRepo
-        | Action::PickKit { .. }
-        | Action::QueueEntry { .. }
-        | Action::CheckClash { .. }
-        | Action::ReadStory { .. }
-        | Action::Upgrade
-        | Action::RememberAddress { .. }
-        | Action::ForgetAddress { .. }
-        | Action::SaveSnapshot { .. }
-        | Action::ImportGrant { .. }
-        | Action::ImportGrantDir { .. }
-        | Action::SetUpstream { .. }
-        | Action::NoteHeld { .. }
-        | Action::SetReviewEvery { .. }
-        | Action::SetLang { .. }
-        | Action::SetZone { .. }
-        | Action::SetAppearance { .. }
-        | Action::CopyGrantCode { .. }
-        | Action::SetPublish { .. }
-        | Action::ViewOldData { .. }
-        | Action::LeaveOldData
-        | Action::TakeWriter
-        | Action::RemoveChain { .. }
-        | Action::ListChains
-        | Action::ListKits
-        | Action::ReadCliPath
-        | Action::SetCliAnchor { .. }
-        | Action::SetCliDesktop { .. }
-        | Action::SetUpdateCheck { .. }
-        | Action::SetUpdateFetch { .. }
-        | Action::SetUpdateSmall { .. }
-        | Action::CancelUpdate
-        | Action::CliAloneOff
-        | Action::SendAsked { .. }
-        | Action::SetProxy { .. }
-        | Action::SetRestMode { .. }
-        | Action::AddRest { .. }
-        | Action::RemoveRest { .. }
-        | Action::AddLogIndex { .. }
-        | Action::RemoveLogIndex { .. }
-        | Action::FaceAccount { .. }
-        | Action::FaceName { .. }
-        | Action::FaceRelease { .. }
-        | Action::CliPassDrop { .. }
-        | Action::FaceReroot { .. }
-        | Action::FaceOrigin { .. } => return None,
-    })
 }

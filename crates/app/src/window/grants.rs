@@ -1,4 +1,6 @@
 use super::*;
+use crate::shown::grants::{self as shown, GRANT_LASTS, GRANT_START, custom_of, custom_start, custom_window, days_say, lasts_from, lasts_to, span_of, span_say, work_why, ymd, Judged, OnChain};
+use zikaron_ui::lasts;
 use zikaron_ui::formparts;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -6,43 +8,6 @@ pub(super) enum OutSheet {
     GrantFile(String),
     Badge(String),
     Upstream(String),
-}
-
-fn ymd(secs: u64) -> datepick::Day {
-    ymd_in(crate::when::zone(), secs)
-}
-
-fn ymd_in(zone: crate::when::Zone, secs: u64) -> datepick::Day {
-    datepick::parse(&crate::when::day_in(zone, secs)).unwrap_or((1970, 1, 1))
-}
-
-fn month_short(m: u32) -> &'static str {
-    const MONTHS: [Key; 12] = [
-        Key::MonthShort1,
-        Key::MonthShort2,
-        Key::MonthShort3,
-        Key::MonthShort4,
-        Key::MonthShort5,
-        Key::MonthShort6,
-        Key::MonthShort7,
-        Key::MonthShort8,
-        Key::MonthShort9,
-        Key::MonthShort10,
-        Key::MonthShort11,
-        Key::MonthShort12,
-    ];
-    t(MONTHS[(m.clamp(1, 12) - 1) as usize])
-}
-
-pub(super) fn span_say(w: Option<(u64, u64)>) -> String {
-    super::faces::window_long(w, crate::when::zone())
-}
-
-fn days_say(a: u64, b: u64) -> String {
-    match b.saturating_sub(a).div_ceil(86_400) {
-        1 => t(Key::SpanOneDay).to_string(),
-        n => fill1(Key::SpanDays, &n.to_string()),
-    }
 }
 
 pub(super) fn span_trail(ui: &mut egui::Ui, w: Option<(u64, u64)>) {
@@ -55,83 +20,6 @@ pub(super) fn span_trail_days(ui: &mut egui::Ui, w: Option<(u64, u64)>) {
         ui.label(egui::RichText::new(days_say(a, b)).font(font.clone()).color(c(C::Ink3)));
     }
     ui.label(egui::RichText::new(span_say(w)).font(font).color(c(C::Ink2)));
-}
-
-fn days_from_civil((y, m, d): datepick::Day) -> i64 {
-    let y = i64::from(if m <= 2 { y - 1 } else { y });
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
-    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn local_in(zone: crate::when::Zone, at: u64) -> i64 {
-    let shown = crate::when::when_in(zone, at);
-    let num = |a: usize, b: usize| shown.get(a..b).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    days_from_civil(ymd_in(zone, at)) * 86_400 + num(11, 13) * 3600 + num(14, 16) * 60 + num(17, 19)
-}
-
-fn at_local(day: datepick::Day, of_day: u64, zone: crate::when::Zone) -> u64 {
-    let here = days_from_civil(day) * 86_400 + of_day as i64;
-    let offset = |at: i64| local_in(zone, at.max(0) as u64) - at.max(0);
-    let first = here - offset(here);
-    (here - offset(first)).max(0) as u64
-}
-
-const GRANT_START: [(Key, u64, u64); 2] = [(Key::GrantHour, 23, 3_600), (Key::GrantMinute, 59, 60)];
-const GRANT_LASTS: [(Key, u64, u64); 3] = [(Key::CliLastsDays, zikaron::json::MAX_INT / 86_400, 86_400), (Key::CliLastsHours, 23, 3_600), (Key::CliLastsMinutes, 59, 60)];
-
-fn lasts_from(start: u64) -> [(Key, u64, u64); 3] {
-    let tail: u64 = GRANT_LASTS[1..].iter().map(|(_, most, unit)| most * unit).sum();
-    let mut table = GRANT_LASTS;
-    table[0].1 = zikaron::json::MAX_INT.saturating_sub(start).saturating_sub(tail) / GRANT_LASTS[0].2;
-    table
-}
-
-fn parts_of<const N: usize>(table: &[(Key, u64, u64); N]) -> [(u64, u64); N] {
-    table.map(|(_, most, unit)| (most, unit))
-}
-
-fn custom_start(day: &str, at: &[String; 2], today: datepick::Day, zone: crate::when::Zone) -> Option<u64> {
-    use zikaron_ui::lasts::Read;
-    let of_day = match zikaron_ui::lasts::read(at, &parts_of(&GRANT_START)) {
-        Read::Empty => 0,
-        Read::Total(n) => n,
-        Read::Over(_) => return None,
-    };
-    Some(at_local(datepick::parse(day).unwrap_or(today), of_day, zone))
-}
-
-fn custom_window(day: &str, at: &[String; 2], lasts: &[String; 3], today: datepick::Day, zone: crate::when::Zone) -> Option<(u64, u64)> {
-    let start = custom_start(day, at, today, zone)?;
-    match zikaron_ui::lasts::read(lasts, &parts_of(&lasts_from(start))) {
-        zikaron_ui::lasts::Read::Total(n) if n > 0 => Some((start, start + n)),
-        _ => None,
-    }
-}
-
-fn lasts_of(n: u64) -> [String; 3] {
-    [(n / 86_400).to_string(), (n % 86_400 / 3_600).to_string(), (n % 3_600 / 60).to_string()]
-}
-
-fn lasts_to(day: &str, at: &[String; 2], end: datepick::Day, today: datepick::Day, zone: crate::when::Zone) -> Option<[String; 3]> {
-    let start = custom_start(day, at, today, zone)?;
-    let local_of = |at: u64| local_in(zone, at);
-    let stop = at_local(end, local_of(start).rem_euclid(86_400) as u64, zone);
-    (stop > start).then(|| lasts_of(stop - start))
-}
-
-fn custom_of((a, b): (u64, u64), zone: crate::when::Zone) -> (String, [String; 2], [String; 3]) {
-    let of_day = local_in(zone, a).rem_euclid(86_400) as u64;
-    (datepick::fmt(ymd_in(zone, a)), [(of_day / 3_600).to_string(), (of_day % 3_600 / 60).to_string()], lasts_of(b.saturating_sub(a)))
-}
-
-fn block_words(secs: u64, cross: bool) -> (String, String) {
-    let (y, m, d) = ymd(secs);
-    let month = if cross { fill2(Key::SpanBlockYear, month_short(m), &y.to_string()) } else { month_short(m).to_string() };
-    (month, d.to_string())
 }
 
 const GRANT_NO_W: f32 = 120.0;
@@ -151,39 +39,6 @@ fn folder_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path: &str) {
             }
         }
     });
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Side {
-    Replaces,
-    ReplacedBy,
-}
-
-pub(super) fn other_of<'a>(all: &'a [crate::grantx::Row], g: &crate::grantx::Row) -> Option<(Side, String, Option<&'a crate::grantx::Row>)> {
-    let (side, id) = match (&g.supersedes, &g.superseded_by) {
-        (Some(x), _) => (Side::Replaces, x.clone()),
-        (None, Some(x)) => (Side::ReplacedBy, x.clone()),
-        (None, None) => return None,
-    };
-    let row = all.iter().find(|r| r.id.eq_ignore_ascii_case(&id));
-    Some((side, id, row))
-}
-
-pub(super) fn link_say(all: &[crate::grantx::Row], g: &crate::grantx::Row) -> Option<String> {
-    let (side, id, row) = other_of(all, g)?;
-    let no = row.map(|r| format!("#{}", r.seq)).unwrap_or_else(|| head_tail(&id));
-    Some(fill1(if side == Side::Replaces { Key::GrantReplacesNo } else { Key::GrantReplacedByNo }, &no))
-}
-
-pub(super) fn revoke_also(all: &[crate::grantx::Row], g: &crate::grantx::Row, story: bool) -> Option<String> {
-    let (side, _, row) = other_of(all, g)?;
-    let key = match (side, story) {
-        (Side::Replaces, false) => Key::RevokeAlsoReplaced,
-        (Side::ReplacedBy, false) => Key::RevokeAlsoReplacing,
-        (Side::Replaces, true) => Key::StoryAlsoReplaced,
-        (Side::ReplacedBy, true) => Key::StoryAlsoReplacing,
-    };
-    Some(fill1(key, &format!("#{}", row?.seq)))
 }
 
 fn standing(ui: &mut egui::Ui, m: Mark, s: Option<&str>) {
@@ -207,44 +62,9 @@ impl Win {
         let today = (self.shell.clock)();
         stagger(ui, 0, |ui| search_row(ui, "grants", &mut query, t(Key::SearchGrants), &mut range, today));
         let (view, generation) = kept(ui.ctx(), self.shell.moved, "grants", (&query, &range, chain_now), || {
-            let all = self.shell.grants.as_deref();
-            let rows = self.shell.rows.as_ref().map(|(rs, _)| rs.as_slice()).unwrap_or_default();
-            let entry = |id: &str| rows.iter().find(|r| r.id.eq_ignore_ascii_case(id));
-            let listed: Listed = all
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .filter(|row| {
-                    let badge = row.badge(chain_now);
-                    let link = all.and_then(|a| link_say(a, row)).unwrap_or_default();
-                    matches(&query, &[&row.grantee, &self.work_label(&row.work), &row.work, t(badge_key(badge)), &format!("#{}", row.seq), &link])
-                })
-                .filter(|row| crate::when::within(entry(&row.id).and_then(|r| r.anchored_at), &range.0, &range.1))
-                .map(|g| {
-                    let badge = g.badge(chain_now);
-                    let lamp = rows.iter().find(|r| r.id == g.id).map(|r| r.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
-                    let row = table::Row {
-                        cells: vec![
-                            match all.and_then(|a| link_say(a, g)) {
-                                Some(link) => table::Cell::Two(self.work_label(&g.work), link),
-                                None => table::Cell::Text(self.work_label(&g.work)),
-                            },
-                            table::Cell::Short(span_say(g.window)),
-                            table::Cell::Mono(format!("#{}", g.seq)),
-                            table::Cell::Pill(t(badge_key(badge)).to_string(), badge_tone(badge)),
-                            table::Cell::Mark(lamp_mark(lamp)),
-                        ],
-                        click: true,
-                        gone: false,
-                        on: false,
-                    };
-                    (row, g.id.clone())
-                })
-                .collect();
-            let migratable = all.map(|g| g.iter().filter(|r| r.migratable(chain_now)).count()).unwrap_or(0);
-            (all.map(<[crate::grantx::Row]>::is_empty), listed, migratable)
+            grants_listed(self.seen().grants(&query, &range))
         });
-        let (read_empty, listed, migratable) = (view.0, &view.1, view.2);
+        let (empty, listed, migratable) = (view.0, &view.1, view.2);
         let mut open: Option<String> = None;
         let mut migrate = false;
         if migratable > 0 {
@@ -265,11 +85,6 @@ impl Win {
                 table::col(t(Key::U3State), table::Col::Px(84.0)),
                 table::MARK,
             ];
-            let empty = match read_empty {
-                None => t(Key::WbNotRead),
-                Some(true) => t(Key::U3NoGrants),
-                Some(false) => t(Key::SearchNone),
-            };
             open = listed_table(ui, "grants", table::Spec::new(&cols, generation).head(true).empty(empty), listed);
         });
         self.ux.search.insert("grants", query);
@@ -281,50 +96,41 @@ impl Win {
 
     pub(super) fn grant_detail(&mut self, ui: &mut egui::Ui, row: &crate::ledgerx::Row, now: f64) {
         self.ensure_grants(now);
-        let g = self.shell.grants.as_ref().and_then(|g| g.iter().find(|x| x.id == row.id).cloned());
-        let badge = g.as_ref().map(|x| x.badge(self.chain_now()));
-        let at = self.shell.remembered.as_ref().map(|r| r.at);
         let ready = self.opened.as_ref().is_some_and(|d| d.id == row.id);
-        let record = g.as_ref().map(|x| self.work_label(&x.work)).unwrap_or_else(|| t(Key::WbNotRead).to_string());
-        let window = g.as_ref().and_then(|x| x.window);
-        let grantee = g.as_ref().map(|x| x.grantee.clone()).unwrap_or_default();
-        let exclusive = g.as_ref().map(|x| t(exclusive_key(x.exclusive_from)).to_string()).unwrap_or_else(|| t(Key::WbNotRead).to_string());
-        let doc = g.as_ref().and_then(|x| x.doc_name.clone());
-        let all: Vec<crate::grantx::Row> = self.shell.grants.clone().unwrap_or_default();
-        let other = g.as_ref().and_then(|x| other_of(&all, x)).map(|(side, id, r)| (side, id, r.map(|r| (r.seq, r.id.clone()))));
+        let d = self.seen().grant(row);
         let mut go_other = false;
-        let lamp_words = lamp_label(row.lamp, true, at);
-        let inq = self.shell.queue.items.iter().filter(|q| !q.step.in_flight()).position(|q| q.id == row.id);
+        let at = self.seen().remembered_at();
         let export_phase = self.phase_of(crate::task::Kind::Gate);
         let (mut copied, mut copy, mut export, mut story, mut send, mut revoke) = (None, false, false, false, false, false);
-        let mut pills = vec![lamp_hero(row.lamp, at)];
-        pills.extend(badge.map(|b| card::HeroPill { words: t(badge_key(b)).to_string(), tone: badge_tone(b), live: false }));
+        let pills: Vec<card::HeroPill> = d.pills.iter().cloned().map(|(words, tone, live)| card::HeroPill { words, tone, live }).collect();
         stagger(ui, 0, |ui| {
-            card::hero(ui, &record, &format!("#{} \u{b7} {}", row.seq, t(Key::KindGrant)), false, &pills);
+            card::hero(ui, &d.record, &d.sub, false, &pills);
         });
         stagger(ui, 1, |ui| {
             card::section(ui, t(Key::BasicInfo), "", |ui| {
                 card::form(ui, |ui, f| {
-                    copied = if grantee.is_empty() { f.info(ui, t(Key::U3ToWhom), card::Show::Empty(t(Key::WbNotRead))) } else { f.info(ui, t(Key::U3ToWhom), card::Show::Short(&grantee)) };
-                    f.with(ui, t(Key::U3Window), "", |ui| span_trail(ui, window));
-                    match (row.anchored_at, inq) {
-                        (_, Some(_)) => send = f.act(ui, t(Key::NavAnchoring), &lamp_words, key::Key::new(t(Key::U3SendNow), Role::Guide)).clicked(),
-                        (Some(s), None) => f.with(ui, t(Key::NavAnchoring), "", |ui| {
-                            ui.label(egui::RichText::new(crate::when::when(s)).font(Type::MonoSmall.font()).color(c(C::Ink)));
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(tk::MARK, tk::MARK), egui::Sense::hover());
-                            mark::paint_mark(ui.ctx(), ui.painter(), r.center(), lamp_mark(row.lamp), tk::MARK);
-                        }),
-                        (None, None) => f.with(ui, t(Key::NavAnchoring), "", |ui| lamp_pill_ui(ui, row.lamp, at)),
+                    copied = if d.grantee.is_empty() { f.info(ui, t(Key::U3ToWhom), card::Show::Empty(t(Key::WbNotRead))) } else { f.info(ui, t(Key::U3ToWhom), card::Show::Short(&d.grantee)) };
+                    f.with(ui, t(Key::U3Window), "", |ui| span_trail(ui, d.window));
+                    match &d.on_chain {
+                        OnChain::Queued(said) => send = f.act(ui, t(Key::NavAnchoring), said, key::Key::new(t(Key::U3SendNow), Role::Guide)).clicked(),
+                        OnChain::At(when) => {
+                            f.key(("grant-anchoring", &row.id));
+                            f.with(ui, t(Key::NavAnchoring), "", |ui| {
+                                ui.label(egui::RichText::new(when).font(Type::MonoSmall.font()).color(c(C::Ink)));
+                                let (r, _) = ui.allocate_exact_size(egui::vec2(tk::MARK, tk::MARK), egui::Sense::hover());
+                                mark::paint_mark(ui.ctx(), ui.painter(), r.center(), lamp_mark(row.lamp), tk::MARK);
+                            })
+                        }
+                        OnChain::Waiting => f.with(ui, t(Key::NavAnchoring), "", |ui| lamp_pill_ui(ui, row.lamp, at)),
                     }
-                    let _ = f.info(ui, t(Key::U3Work), card::Show::Text(&record));
-                    let _ = f.info(ui, t(Key::ExclusiveMark), card::Show::Text(&exclusive));
-                    let _ = f.info(ui, t(Key::U3TermsDoc), doc.as_deref().map(card::Show::Text).unwrap_or(card::Show::Empty(t(Key::TermsDocNone))));
-                    if let Some((side, id, r)) = &other {
-                        let label = t(if *side == Side::Replaces { Key::GrantReplaces } else { Key::GrantReplacedBy });
-                        match r {
-                            Some((seq, _)) => go_other = f.go(ui, label, &format!("#{seq} \u{b7} {}", head_tail(id)), true, "").clicked(),
+                    let _ = f.info(ui, t(Key::U3Work), card::Show::Text(&d.record));
+                    let _ = f.info(ui, t(Key::ExclusiveMark), card::Show::Text(&d.exclusive));
+                    let _ = f.info(ui, t(Key::U3TermsDoc), d.doc.as_deref().map(card::Show::Text).unwrap_or(card::Show::Empty(t(Key::TermsDocNone))));
+                    if let Some(o) = &d.other {
+                        match o.row {
+                            Some(_) => go_other = f.go(ui, o.label(), &o.line(), true, "").clicked(),
                             None => {
-                                let _ = f.info(ui, label, card::Show::Text(&head_tail(id)));
+                                let _ = f.info(ui, o.label(), card::Show::Text(&o.line()));
                             }
                         }
                     }
@@ -338,44 +144,11 @@ impl Win {
                 export = key::show(ui, key::Key::new(t(Key::V2ExportGrantFile), Role::Secondary).enabled(ready).phase(export_phase)).clicked();
             });
         });
-        let mut kv_rows = vec![
-            (t(Key::U3ToWhom), Val::mono(grantee.clone())),
-            (t(Key::U3TermsHash), Val::mono(g.as_ref().map(|x| x.terms.clone()).unwrap_or_default())),
-            (t(Key::DetailPick), Val::mono(row.id.clone())),
-            (t(Key::U3RawType), Val::text(t(type_words(&row).0))),
-            (t(Key::U3RawSeq), Val::figure(row.seq.to_string())),
-            (t(Key::EntryAuthor), Val::mono(row.author.clone())),
-            (t(Key::EntryPrev), row.prev.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::None_)))),
-            (t(Key::CanonBytes), Val::figure(row.bytes.to_string())),
-        ];
-        if let Some((chain, tx)) = row.tx.clone() {
-            kv_rows.push((t(Key::AnchorTx), Val::mono(format!("{chain} \u{b7} {tx}"))));
-        }
-        if let Some(x) = g.as_ref().and_then(|x| x.supersedes.clone()) {
-            kv_rows.push((t(Key::GrantReplaces), Val::mono(x)));
-        }
-        stagger(ui, 3, |ui| details_card(ui, "grant-details", &kv_rows));
-        let history = self.shell.story.clone().filter(|(a, _, _)| a.eq_ignore_ascii_case(&row.id)).map(|(_, _, revs)| {
-            if revs.is_empty() {
-                return t(Key::StoryNone).to_string();
-            }
-            let rows_all: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-            let mut said: Vec<String> = revs
-                .iter()
-                .map(|(id, _)| {
-                    let r = rows_all.iter().find(|x| x.id.eq_ignore_ascii_case(id));
-                    let said = fill1(Key::StoryRevokedBy, &r.map(|x| x.seq.to_string()).unwrap_or_default());
-                    format!("{said} \u{b7} {}", first_anchor_say(r.and_then(|x| x.anchored_at)))
-                })
-                .collect();
-            said.extend(g.as_ref().and_then(|x| revoke_also(&all, x, true)));
-            said.join(t(Key::ListJoin))
-        });
-        let live = g.as_ref().map(|x| !x.revoked).unwrap_or(false);
+        stagger(ui, 3, |ui| details_card(ui, "grant-details", &d.details));
         stagger(ui, 4, |ui| {
             card::form(ui, |ui, f| {
-                story = f.go(ui, t(Key::DoReadStory), history.as_deref().unwrap_or(""), true, "").clicked();
-                if live {
+                story = f.go(ui, t(Key::DoReadStory), d.history.as_deref().unwrap_or(""), true, "").clicked();
+                if d.live {
                     revoke = f.pen(ui, t(Key::PageRevoke)).clicked();
                 }
             });
@@ -393,14 +166,14 @@ impl Win {
         if story {
             self.act(Action::ReadStory { grant: row.id.clone() }, now);
         }
-        if inq.is_some() && send {
+        if matches!(d.on_chain, OnChain::Queued(_)) && send {
             self.send_this(row.id.clone(), now);
         }
         if revoke {
             self.ux.u3.revoking = Some(format!("#{}", row.seq));
             self.u3_open_confirm(U3Confirm::Revoke { grant: row.id.clone() });
         }
-        if let (true, Some((_, _, Some((_, id))))) = (go_other, other) {
+        if let (true, Some((_, id))) = (go_other, d.other.and_then(|o| o.row)) {
             self.push(Route::Grant(id), now);
         }
     }
@@ -594,6 +367,21 @@ impl Win {
         self.grant_form(ui, None, now);
     }
 
+    pub(super) fn grant_typed(&self) -> shown::Form<'_> {
+        shown::Form {
+            grantee: &self.typed.g_grantee,
+            work: &self.typed.g_work,
+            terms: &self.typed.g_terms,
+            upstream: &self.typed.g_upstream,
+            scope: &self.typed.g_scope,
+            exclusive: self.typed.g_exclusive,
+            from: &self.typed.g_from,
+            to: &self.typed.g_to,
+            days: self.ux.u3.grant_days,
+            terms_file: self.ux.u3.terms.as_ref().map(|x| x.hex.as_str()),
+        }
+    }
+
     pub(super) fn grant_form(&mut self, ui: &mut egui::Ui, upstream: Option<String>, now: f64) {
         self.ensure_rows(now);
         self.ensure_grants(now);
@@ -616,98 +404,19 @@ impl Win {
             }
         }
         let chain_now = self.chain_now();
-        if self.ux.u3.grant_days > 0 {
-            match chain_now {
-                Some(n) => {
-                    let (f, to) = (n.to_string(), (n + self.ux.u3.grant_days as u64 * 86_400).to_string());
-                    if self.typed.g_from != f || self.typed.g_to != to {
-                        self.typed.g_from = f;
-                        self.typed.g_to = to;
-                    }
-                }
-                None => {
-                    self.typed.g_from.clear();
-                    self.typed.g_to.clear();
-                }
-            }
-        } else {
-            let (f, to) = match custom_window(&self.typed.g_start_day, &self.typed.g_start_at, &self.typed.g_lasts, self.grant_today(), crate::when::zone()) {
-                Some((a, b)) => (a.to_string(), b.to_string()),
-                None => (String::new(), String::new()),
-            };
-            if self.typed.g_from != f || self.typed.g_to != to {
-                self.typed.g_from = f;
-                self.typed.g_to = to;
-            }
+        let picked = if self.ux.u3.grant_days > 0 { None } else { custom_window(&self.typed.g_start_day, &self.typed.g_start_at, &self.typed.g_lasts, self.grant_today(), crate::when::zone()) };
+        let (from, to) = span_of(self.ux.u3.grant_days, chain_now, picked);
+        if self.typed.g_from != from || self.typed.g_to != to {
+            self.typed.g_from = from;
+            self.typed.g_to = to;
         }
-        let mixed = |x: &str| x.trim().strip_prefix("0x").map(|h| h.bytes().any(|b| b.is_ascii_uppercase())).unwrap_or(false);
-        let (grantee_mixed, terms_mixed, upstream_mixed) = (mixed(&self.typed.g_grantee), mixed(&self.typed.g_terms), mixed(&self.typed.g_upstream));
-        let grantee_shape = crate::grantx::grantee_shape_bad(&self.typed.g_grantee);
-        let ready = crate::grantx::draft_ready(&self.typed.g_grantee, &self.typed.g_work, &self.typed.g_terms, &self.typed.g_upstream, self.ux.u3.grant_days, chain_now);
-        let need: Vec<&str> = [(self.typed.g_grantee.trim().is_empty(), Key::U3ToWhom), (self.typed.g_work.trim().is_empty(), Key::U3Work), (self.typed.g_terms.trim().is_empty(), Key::U3TermsFile)]
-            .into_iter()
-            .filter(|(missing, _)| *missing)
-            .map(|(_, k)| t(k))
-            .collect();
-        let why = if grantee_mixed || terms_mixed || upstream_mixed {
-            t(Key::U3AddrMixedCase).to_string()
-        } else if grantee_shape {
-            t(Key::KitToWhyAddress).to_string()
-        } else if !need.is_empty() {
-            fill1(Key::GrantStillNeed, &need.join(t(Key::ListJoin)))
-        } else if self.ux.u3.grant_days > 0 && chain_now.is_none() {
-            t(Key::U3NoChainTimeForPreset).to_string()
-        } else {
-            String::new()
-        };
-        let window = match (self.typed.g_from.trim().parse::<u64>(), self.typed.g_to.trim().parse::<u64>()) {
-            (Ok(a), Ok(b)) => Some((a, b)),
-            _ => None,
-        };
         let custom = self.ux.u3.grant_days == 0;
-        let cross = window.is_some_and(|(a, b)| ymd(a).0 != ymd(b).0);
-        let cell_words = |s: &str| s.trim().parse::<u64>().ok().map(|x| block_words(x, cross)).unwrap_or_else(|| (String::new(), "\u{2013}".to_string()));
-        let (from_words, to_words) = (cell_words(&self.typed.g_from), cell_words(&self.typed.g_to));
-        let between = window.map(|(a, b)| days_say(a, b)).unwrap_or_default();
-        let no_span = match window {
-            Some(_) => None,
-            None if !custom && chain_now.is_none() => Some(t(Key::U3NoChainTimeForPreset)),
-            None if !custom => Some(t(Key::CountdownNoWindow)),
-            None => None,
-        };
-        let n = self.shell.clash.len();
-        let (fs, ts) = (self.typed.g_from.trim(), self.typed.g_to.trim());
-        let window_ok = (fs.is_empty() && ts.is_empty()) || (fs.parse::<u64>().is_ok() && ts.parse::<u64>().is_ok());
-        let waiting = self.shell.clash_unsettled;
-        let clash = if self.typed.g_work.trim().is_empty() || !window_ok {
-            (Mark::Todo, t(Key::U3ClashNotYet).to_string())
-        } else if n == 0 && waiting > 0 {
-            (Mark::Warn, fill1(Key::U3ClashUnsettled, &waiting.to_string()))
-        } else {
-            (if n == 0 { Mark::Ok } else { Mark::Bad }, fill1(Key::U3ClashLine, &n.to_string()))
-        };
-        let more = [
-            t(if self.typed.g_exclusive { Key::ExclusiveMark } else { Key::GrantSumNonExclusive }).to_string(),
-            if self.typed.g_upstream.trim().is_empty() { t(Key::GrantSumNoUpstream).to_string() } else { head_tail(self.typed.g_upstream.trim()) },
-            t(if self.typed.g_scope.trim().is_empty() { Key::GrantSumNoScope } else { Key::GrantSumScope }).to_string(),
-        ]
-        .join(" \u{b7} ");
-        let from_card = self.ux.u3.terms.as_ref().map(|x| x.hex == self.typed.g_terms.trim()).unwrap_or(false);
-        let adv = if from_card {
-            t(Key::U3TermsFilled).to_string()
-        } else if self.typed.g_terms.trim().is_empty() {
-            t(Key::SetNone).to_string()
-        } else {
-            head_tail(self.typed.g_terms.trim())
-        };
+        let judged = self.seen().grant_form(&self.grant_typed());
+        let Judged { grantee_mixed, terms_mixed, upstream_mixed, grantee_shape, ready, why, window, from_words, to_words, between, no_span, clash, more, adv, stale } = judged;
         let queued = (upstream.is_some() && self.ux.u4.relicense_signed && self.shell.queue.len() > 0).then(|| self.shell.queue.len());
         let reveal = std::mem::take(&mut self.ux.u4.relicense_reveal);
         let recent = self.recent_addresses();
         let (mut confirm, mut to_queue, mut flip, mut cancel) = (false, false, false, false);
-        let stale = match (chain_now, self.shell.failed.contains_key(&crate::task::Kind::ChainTime), self.shell.tasks.in_flight(crate::task::Kind::ChainTime)) {
-            (Some(at), true, false) => Some(fill1(Key::GrantChainTimeStale, &crate::when::day(at))),
-            _ => None,
-        };
         if let Some(n) = queued {
             let top = ui.cursor().top();
             stagger(ui, 0, |ui| {
@@ -827,8 +536,8 @@ impl Win {
                 if custom {
                     let over = |cells: &[String], table: &[(Key, u64, u64)]| -> (Vec<bool>, String) {
                         let parts: Vec<(u64, u64)> = table.iter().map(|(_, most, unit)| (*most, *unit)).collect();
-                        let bad = match zikaron_ui::lasts::read(cells, &parts) {
-                            zikaron_ui::lasts::Read::Over(o) => o,
+                        let bad = match lasts::read(cells, &parts) {
+                            lasts::Read::Over(o) => o,
                             _ => vec![false; table.len()],
                         };
                         let said: Vec<String> = table.iter().zip(&bad).filter(|(_, b)| **b).map(|((unit, most, _), _)| crate::lang::filln(Key::CliLastsAtMost, &[t(*unit), &most.to_string()])).collect();
@@ -943,22 +652,7 @@ impl Win {
     }
 
     pub(super) fn anchor_key(&self) -> Key {
-        if self.shell.settings.auto_anchor {
-            Key::AnchorNowKey
-        } else {
-            Key::AddToLedgerKey
-        }
-    }
-}
-
-fn work_why(w: &WorkLine) -> (bool, Option<(&'static str, PillTone)>) {
-    use crate::ledgerx::Lamp;
-    match (w.deleted, w.lamp) {
-        (Some(_), _) => (false, Some((t(Key::V2Deleted), PillTone::Grey))),
-        (None, Lamp::Anchored) => (true, None),
-        (None, Lamp::Submitted | Lamp::Included) => (false, Some((t(Key::V2OnChainWait), PillTone::Warn))),
-        (None, Lamp::Remembered | Lamp::RememberedStale) => (false, Some((t(Key::V2AwaitThisCheck), PillTone::Warn))),
-        (None, _) => (false, None),
+        self.seen().anchor_key()
     }
 }
 
@@ -1038,52 +732,29 @@ impl Win {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{custom_of, custom_start, custom_window, lasts_from, lasts_of, lasts_to, parts_of};
-
-    fn s3(a: &str, b: &str, c: &str) -> [String; 3] {
-        [a.to_string(), b.to_string(), c.to_string()]
-    }
-
-    #[test]
-    fn an_end_day_writes_the_length_the_window_reads_back() {
-        let utc = crate::when::Zone::Utc;
-        let at = ["10".to_string(), "30".to_string()];
-        let day = 86_400;
-        let l = lasts_to("2026-10-03", &at, (2026, 11, 5), (2026, 1, 1), utc).expect("a later day");
-        assert_eq!(l, s3("33", "0", "0"));
-        let (a, b) = custom_window("2026-10-03", &at, &l, (2026, 1, 1), utc).expect("a window");
-        assert_eq!((b - a, crate::when::when_in(utc, b)), (33 * day, "2026-11-05 10:30:00".to_string()));
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 4), (2026, 1, 1), utc), Some(s3("1", "0", "0")), "the day after");
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 10, 3), (2026, 1, 1), utc), None, "the start's own day");
-        assert_eq!(lasts_to("2026-10-03", &at, (2026, 9, 30), (2026, 1, 1), utc), None, "a day before the start");
-        let far = lasts_to("2026-10-03", &at, (2029, 7, 1), (2026, 1, 1), utc).expect("a later day");
-        assert_eq!(far, s3("1002", "0", "0"));
-        let (a, b) = custom_window("2026-10-03", &at, &far, (2026, 1, 1), utc).expect("past 999 days: a window, as the command line takes it");
-        assert_eq!(b - a, 1002 * day);
-        let (a, b) = custom_window("2026-10-03", &at, &s3("3357", "0", "0"), (2026, 1, 1), utc).expect("3357 days");
-        assert_eq!((b - a, crate::when::when_in(utc, b)), (3357 * day, "2035-12-12 10:30:00".to_string()), "victim: one who signs a long grant in the window and cannot, though the command line can");
-        let start = custom_start("2026-10-03", &at, (2026, 1, 1), utc).expect("a start");
-        let most = lasts_from(start)[0].1;
-        assert!(custom_window("2026-10-03", &at, &s3(&most.to_string(), "23", "59"), (2026, 1, 1), utc).is_some_and(|(_, b)| b <= zikaron::json::MAX_INT), "the most the days cell takes ends within the law's integer bound");
-        let past = s3(&(most + 1).to_string(), "0", "0");
-        assert_eq!(custom_window("2026-10-03", &at, &past, (2026, 1, 1), utc), None, "an end past the law's integer bound is no window, as the command line refuses it");
-        assert_eq!(zikaron_ui::lasts::read(&past, &parts_of(&lasts_from(start))), zikaron_ui::lasts::Read::Over(vec![true, false, false]), "and the days cell says so, never a grant signed without its window");
-        assert_eq!(custom_window("2026-10-03", &at, &s3(&(zikaron::json::MAX_INT / day + 1).to_string(), "0", "0"), (2026, 1, 1), utc), None, "nor a day count past it");
-        assert_eq!(lasts_to("2026-10-03", &["24".to_string(), String::new()], (2026, 11, 5), (2026, 1, 1), utc), None, "the start does not read");
-        assert_eq!(lasts_to("", &at, (2026, 1, 3), (2026, 1, 1), utc), Some(s3("2", "0", "0")));
-    }
-
-    #[test]
-    fn a_length_is_its_days_hours_and_minutes() {
-        let utc = crate::when::Zone::Utc;
-        assert_eq!(lasts_of(0), s3("0", "0", "0"));
-        assert_eq!(lasts_of(86_400 + 3_600 + 61), s3("1", "1", "1"));
-        assert_eq!(lasts_of(1_000 * 86_400), s3("1000", "0", "0"));
-        let w = (1_790_000_000, 1_790_000_000 + 30 * 86_400);
-        let (day, at, lasts) = custom_of(w, utc);
-        let back = custom_window(&day, &at, &lasts, (2026, 1, 1), utc).expect("a window");
-        assert_eq!(back.1 - back.0, w.1 - w.0);
-    }
+fn grants_listed(all: shown::Grants) -> (&'static str, Listed, usize) {
+    let (empty, migratable) = (all.empty_said(), all.migratable);
+    let listed = all
+        .rows
+        .into_iter()
+        .map(|g| {
+            let row = table::Row {
+                cells: vec![
+                    match g.link {
+                        Some(link) => table::Cell::Two(g.work, link),
+                        None => table::Cell::Text(g.work),
+                    },
+                    table::Cell::Short(g.span),
+                    table::Cell::Mono(g.no),
+                    table::Cell::Pill(t(badge_key(g.badge)).to_string(), badge_tone(g.badge)),
+                    table::Cell::Mark(lamp_mark(g.lamp)),
+                ],
+                click: true,
+                gone: false,
+                on: false,
+            };
+            (row, g.id)
+        })
+        .collect();
+    (empty, listed, migratable)
 }

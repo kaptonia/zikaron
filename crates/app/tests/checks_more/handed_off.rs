@@ -90,11 +90,12 @@ fn the_desktop_wakes_to_look_at_the_disk_only_while_writing_alone_and_unlocked()
     assert_eq!(shell.follow_wake(now + 9.0), Some(0.0), "overdue: at once");
     assert!(matches!(apply(&mut shell, Action::Lock), Applied::LockedUp { .. }));
     assert_eq!(shell.follow_wake(now + 9.0), None, "locked: no wake for the disk");
-    let watch = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window/watch.rs")).expect("watch.rs");
-    let at_tick = watch.find("pub(super) fn tick(").expect("tick");
-    let tick = &watch[at_tick..];
+    let turn = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/turn.rs")).expect("turn.rs");
+    let at_tick = turn.find("pub fn tick(").expect("tick");
+    let tick = turn[at_tick..].split("\n}\n").next().unwrap_or("");
     let asks = tick.find("follow_wake(").expect("the wake for the disk is asked in tick");
-    assert!(asks < tick.find("request_repaint_after(").expect("one request"), "in the same one wake");
-    assert_eq!(tick.split("\n    }\n").next().unwrap_or("").matches("request_repaint_after(").count(), 1, "one place asks");
+    assert!(asks < tick.find("next_reading_at(").expect("the next reading"), "in the same one wake");
+    let window = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/window/mod.rs")).expect("window");
+    assert_eq!(window.matches("wake_in(ctx, turn::tick(").count(), 1, "one place asks for that wake");
     let _ = std::fs::remove_dir_all(&at);
 }

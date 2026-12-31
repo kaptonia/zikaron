@@ -1,29 +1,13 @@
 use super::*;
+use crate::shown::kit as shown;
 
 impl Win {
     fn kit_attaching(&self) -> Vec<String> {
-        let mut attach: Vec<String> = match self.ux.u3.kit_orig.as_ref().map(|(_, r)| r) {
-            Some(Ok(list)) => list.iter().filter(|o| o.present && !self.ux.u3.kit_orig_off.contains(&o.path)).map(|o| o.path.clone()).collect(),
-            _ => Vec::new(),
-        };
-        for x in self.typed.kit_attach.lines().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
-            if !attach.contains(&x) {
-                attach.push(x);
-            }
-        }
-        attach
+        shown::attaching(self.ux.u3.kit_orig.as_ref().map(|(_, r)| r), &self.ux.u3.kit_orig_off, &self.typed.kit_attach)
     }
 
     fn kit_landing_names(&self, with_grants: bool) -> std::collections::BTreeMap<String, String> {
-        let attach = self.kit_attaching();
-        let wanted: Vec<(String, Result<Vec<String>, String>)> = attach
-            .iter()
-            .map(|p| (width::file_name(p), match self.shell.vetted.get(p) {
-                Some(Ok(d)) => Ok(d.clone()),
-                _ => Err(p.clone()),
-            }))
-            .collect();
-        attach.into_iter().zip(crate::kitx::landing_names(&wanted, with_grants, &[])).map(|(p, (n, _))| (p, n)).collect()
+        self.seen().landing_names(self.kit_attaching(), with_grants)
     }
 
     fn kit_pick_key(&self) -> String {
@@ -86,35 +70,24 @@ impl Win {
         let (mut cancel, mut export_open) = (false, false);
         card::two_cols(ui, tk::SIDE_W, tk::MAIN_MIN_W, |ui, side| match side {
             card::Side::Main => {
-                let range = match (self.typed.pick_ids.trim(), self.typed.pick_from.trim(), self.typed.pick_to.trim()) {
-                    ("", "", "") => fill1(Key::KitEntriesAll, &in_pick.len().to_string()),
-                    ("", a, b) => fill3(Key::KitEntriesRange, a, b, &in_pick.len().to_string()),
-                    _ => fill1(Key::KitPickCount, &in_pick.len().to_string()),
-                };
-                let unread = match self.shell.audit.as_ref() {
-                    Some(a) => crate::kitx::unread_chains(&self.shell.basis_chains().iter().map(|(c, _, _)| *c).collect::<Vec<_>>(), &a.report),
-                    None => Vec::new(),
-                };
-                let (unanchored, sendable, on_unread) = crate::kitx::unanchored_where(&in_pick.iter().collect::<Vec<_>>(), &unread);
+                let range = shown::range_said(&self.typed.pick_ids, &self.typed.pick_from, &self.typed.pick_to, in_pick.len());
+                let chosen = self.seen().kit_chosen(&in_pick.iter().collect::<Vec<_>>(), range);
                 stagger(ui, 0, |ui| {
                     card::form(ui, |ui, f| {
                         let (sub, value) = match pick_err.as_ref() {
                             Some(e) => (e.as_str(), ""),
                             None if in_pick.is_empty() => ("", t(Key::U3KitNothingPicked)),
-                            None => ("", range.as_str()),
+                            None => ("", chosen.range.as_str()),
                         };
                         open_picker = f.act_value(ui, t(Key::KitEntries), sub, value, key::Key::new(t(Key::KitPickOpen), Role::Secondary)).clicked();
-                        for chain in unread.iter().filter(|c| on_unread.iter().any(|(_, x)| x == *c)) {
-                            let n = on_unread.iter().filter(|(_, x)| x == chain).count();
-                            let said = fill2(Key::KitOnUnread, &n.to_string(), &super::persona::chain_name(&self.shell, *chain));
-                            f.panel(ui, |ui| zikaron_ui::callout::callout(ui, &said));
+                        for said in &chosen.unread {
+                            f.panel(ui, |ui| zikaron_ui::callout::callout(ui, said));
                         }
-                        if !unanchored.is_empty() {
-                            let k = key::Key::new(t(Key::U3SendNow), Role::Guide).enabled(!sendable.is_empty());
-                            let said = fill1(Key::KitUnanchored, &unanchored.len().to_string());
-                            f.panel(ui, |ui| zikaron_ui::callout::callout(ui, &said));
+                        if let Some(said) = &chosen.unanchored {
+                            let k = key::Key::new(t(Key::U3SendNow), Role::Guide).enabled(!chosen.sendable.is_empty());
+                            f.panel(ui, |ui| zikaron_ui::callout::callout(ui, said));
                             if f.keys(ui, |ui| key::show(ui, k).clicked()) {
-                                anchor_now = sendable.clone();
+                                anchor_now = chosen.sendable.clone();
                             }
                         }
                     });
@@ -134,14 +107,7 @@ impl Win {
                                             removed += 1;
                                             continue;
                                         }
-                                        let changed = matches!((self.shell.vetted.get(&one.path), admit.as_ref()), (Some(Ok(d)), Some(a)) if !a.admits_any_hex(d));
-                                        let sub = if !one.present {
-                                            t(Key::KitOriginalGone)
-                                        } else if changed {
-                                            t(Key::KitNotAnOriginalRow)
-                                        } else {
-                                            ""
-                                        };
+                                        let sub = self.seen().original_said(one, admit.as_ref());
                                         f.key(("kit-orig", one.id.to_ascii_lowercase(), one.path.as_str()));
                                         let name = landing.get(&one.path).unwrap_or(&one.name);
                                         let (_, hit) = f.line(ui, Some(card::Lead::Glyph(Glyph::File)), name, sub, false, false, c(C::Ink), |ui| {
@@ -194,20 +160,7 @@ impl Win {
                         None
                     };
                     if let Some(read) = landed {
-                        let names: Vec<(String, Result<Option<(String, bool)>, String>)> = read
-                            .into_iter()
-                            .map(|(x, got)| match got {
-                                Ok(v) if v.iter().any(|(_, n)| n.is_none()) => (x.clone(), Ok(None)),
-                                Ok(v) => {
-                                    let folder = v.is_empty() || v.iter().any(|(o, _)| o.contains('/'));
-                                    let renamed = v.iter().any(|(o, n)| n.as_deref() != Some(o.as_str()));
-                                    let base = width::file_name(&x);
-                                    let said = if folder { format!("{}/ \u{b7} {}", crate::kitx::kit_segment(&base).unwrap_or(base.clone()), v.len()) } else { v.first().and_then(|(_, n)| n.clone()).unwrap_or_default() };
-                                    (x.clone(), Ok(Some((said, renamed))))
-                                }
-                                Err(f) => (x.clone(), Err(f.human().to_string())),
-                            })
-                            .collect();
+                        let names = shown::names_said(read);
                         self.ux.u3.kit_names = Some((names_key, names));
                     }
                     let admit = self.ux.u3.kit_admit.as_ref().and_then(|(_, a)| a.clone());
@@ -219,23 +172,8 @@ impl Win {
                         card::form(ui, |ui, f| {
                             f.keep(ui);
                             for (path, named) in &names {
-                                let sub = match (self.shell.vetted.get(path), named) {
-                                    (None, _) => t(Key::KitVetting).to_string(),
-                                    (Some(Err(e)), _) => e.human().to_string(),
-                                    (Some(Ok(d)), _) if admit.as_ref().map(|a| !a.admits_any_hex(d)).unwrap_or(false) => t(Key::KitNotAnOriginalRow).to_string(),
-                                    (Some(Ok(_)), Ok(Some((n, _)))) => fill1(Key::KitExportAs, &match landing.get(path).filter(|l| **l != width::file_name(path)).and_then(|l| crate::kitx::kit_segment(l)) {
-                                        Some(seg) => match n.split_once("/ \u{b7} ") {
-                                            Some((_, count)) => format!("{seg}/ \u{b7} {count}"),
-                                            None => seg,
-                                        },
-                                        None => n.clone(),
-                                    }),
-                                    (Some(Ok(_)), Ok(None)) => {
-                                        blocked = true;
-                                        t(Key::KitNameRefused).to_string()
-                                    }
-                                    (Some(Ok(_)), Err(e)) => e.clone(),
-                                };
+                                let (sub, refused) = self.seen().attached_said(path, named, admit.as_ref(), &landing);
+                                blocked |= refused;
                                 f.key(("kit-attach", path.as_str()));
                                 let (_, hit) = f.line(ui, Some(card::Lead::Glyph(Glyph::File)), &width::file_name(path), &sub, false, false, c(C::Ink), |ui| key::show_w(ui, key::Key::new(t(Key::KitRemove), Role::Secondary), ROW_KEY_W).clicked());
                                 if hit {
@@ -287,7 +225,7 @@ impl Win {
                     });
                     self.stage_line(ui, crate::task::Kind::Kit);
                     let made_here = self.ux.u3.kit_made_for.as_deref() == Some(self.kit_pick_key().as_str());
-                    if let (Some(Done::Kit { entries, files, left_out, unreadable, withdrawn, .. }), true) = (self.shell.kit.clone(), made_here) {
+                    if let (Some(Done::Kit { entries, files, left_out, unreadable, withdrawn, bare, .. }), true) = (self.shell.kit.clone(), made_here) {
                         motion::stagger(ui, egui::Id::new("kit-made"), 1, 0, |ui| {
                             states::banner(ui, states::Banner::Ok, &fill2(Key::KitMadeBanner, &entries.to_string(), &files.to_string()), |_| ());
                         });
@@ -299,6 +237,9 @@ impl Win {
                         }
                         for (p, f) in &unreadable {
                             hint(ui, &format!("{} \u{b7} {}", width::file_name(p), f.human()));
+                        }
+                        if let Some(said) = self.seen().bare_said(&bare) {
+                            hint(ui, &said);
                         }
                     }
                 });
@@ -366,6 +307,7 @@ impl Win {
             self.remember_landing(Out::Kit, &chosen);
             let out = chosen.at.display().to_string();
             let attach = self.kit_attaching();
+            let removed = shown::removed(self.ux.u3.kit_orig.as_ref().map(|(_, r)| r), &self.ux.u3.kit_orig_off);
             let a = Action::ExportKit {
                 from: self.typed.pick_from.clone(),
                 to: self.typed.pick_to.clone(),
@@ -377,7 +319,7 @@ impl Win {
                 recipient: if sealed { self.typed.kit_to.trim().to_string() } else { String::new() },
                 recipient_key: if sealed { self.typed.kit_to_key.trim().to_string() } else { String::new() },
                 originals: crate::kitx::ORIGINALS_LISTED.to_string(),
-                companion: self.ux.u3.kit_companion.unwrap_or(crate::action::COMPANION_BY_DEFAULT), since: String::new(), until: String::new(), leave_out: Vec::new(),
+                companion: self.ux.u3.kit_companion.unwrap_or(crate::action::COMPANION_BY_DEFAULT), since: String::new(), until: String::new(), leave_out: removed,
             };
             self.shell.kit = None;
             self.ux.u3.kit_made_for = Some(self.kit_pick_key());
@@ -387,13 +329,12 @@ impl Win {
     }
 
     fn kits_index(&mut self, ui: &mut egui::Ui) {
-        let rows = self.shell.kits_index.clone();
         let mine: Vec<crate::kitsindex::Row> = self.shell.kits_here().unwrap_or_default();
         let mut open: Option<String> = None;
         card::section(ui, t(Key::KitsLocal), "", |ui| {
             card::form(ui, |ui, f| {
                 if mine.is_empty() {
-                    let none = if rows.is_none() || self.shell.kits_root.is_none() { t(Key::WbNotRead) } else { t(Key::KitsNone) };
+                    let none = self.seen().kits_none();
                     let _ = f.line(ui, None, none, "", false, false, c(C::Ink3), |_| ());
                 }
                 for r in mine.iter().rev() {
@@ -426,11 +367,8 @@ impl Win {
                 let at = self.typed.kit_out.clone();
                 let addressed = if waiting { sealed } else { self.ux.u3.kit_addressed };
                 let (to, to_key) = (self.typed.kit_to.trim().to_string(), self.typed.kit_to_key.trim().to_string());
-                let to_bad = crate::addressedx::not_address(&to, crate::addressedx::Takes::Address);
-                let key_bad = !to_key.is_empty() && crate::addressedx::key_of(&to_key).is_none();
-                let recipient_ok = !addressed || (to.is_empty() != to_key.is_empty() && !to_bad && !key_bad);
+                let shown::Recipient { ok: recipient_ok, why, to_bad, key_bad } = shown::recipient(addressed, &to, &to_key);
                 let ready = ready && Self::landing_ok(&at) && recipient_ok;
-                let why = if recipient_ok { "" } else if to_bad { t(Key::KitToWhyAddress) } else if key_bad { t(Key::KitToWhyKey) } else { t(Key::KitToWhy) };
                 let (mut go, mut close, mut picked) = (false, false, None);
                 let out = sheet::show(
                     ctx,
@@ -682,7 +620,7 @@ mod pick_tests {
 
     #[test]
     fn each_row_of_the_pick_table_is_its_own_control_in_a_ledger_in_two_segments() {
-        let row = super::super::others::two_law_tests::row;
+        let row = crate::shown::verify::two_law_tests::row;
         let (old, new) = (row(Law::One, 1, "0xAA01"), row(Law::Two, 1, "0xbb01"));
         assert_ne!(super::pick_row_id(&old), super::pick_row_id(&new), "two rows numbered #1, one in each segment, are two controls");
         assert_eq!(super::pick_row_id(&old), super::pick_row_id(&row(Law::One, 7, "0xaa01")), "a row is known by its entry id, whatever its number");

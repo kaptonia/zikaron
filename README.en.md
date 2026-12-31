@@ -2,21 +2,21 @@
 
 [中文](README.md) | English
 
-Version 0.2.5
+Version 0.2.6
 
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
 
 The `main` branch is in development; the stable version is on the [`stable`](https://github.com/kaptonia/zikaron/tree/stable) branch and the
 [release page](https://github.com/kaptonia/zikaron/releases).
 
-A desktop workbench built on the zikaron/2 ledger law. It can create one unique identity; the platform accounts,
+An app built on the zikaron/2 ledger law, for the desktop and for Android phones. It can create one unique identity; the platform accounts,
 on-chain addresses and display name are signed into the ledger by the identity itself, and anyone can read and
 check them from the chain alone. Under that identity it keeps a signed, append-only ledger of content hashes,
 anchors the ledger on an Ethereum chain, issues and checks grants on recorded evidence and works, and verifies
 what others hand over. One app serves two roles: the recorder, who creates an identity, records evidence and
 works, and grants rights; and the user, who holds grants and checks the files they receive.
 
-The command line `zikaron` offers the same ledger actions as the window, and local verbs for identities and the
+The desktop app's command line `zikaron` offers the same ledger actions as the window, and local verbs for identities and the
 vault, data folders and networks, the anchoring queue and settings, one verb per action. It works on plain
 ledger folders and on the ledger mirrors and record kits the app exports; the local data the app keeps sealed it
 reads and writes only while "With a credential" is on in the app's Settings > Command line and AI control, bringing a
@@ -28,25 +28,27 @@ Settings > Command line and AI control.
 
 ## Download
 
-The 0.2.5 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.5)):
+The 0.2.6 packages ([release page](https://github.com/kaptonia/zikaron/releases/tag/v0.2.6)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.5-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/ZIKARON-0.2.5-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/ZIKARON-0.2.5-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.5-windows-x86_64.msi`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/ZIKARON-0.2.5-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/ZIKARON-0.2.5-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.5_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/zikaron-desk_0.2.5_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/ZIKARON-0.2.5-x86_64.AppImage) |
-| Linux server (command line only, statically linked) | [`zikaron-0.2.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/zikaron-0.2.5-linux-x86_64-musl.tar.gz) · [`aarch64`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/zikaron-0.2.5-linux-aarch64-musl.tar.gz) · [`SHA256SUMS-server-linux.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/SHA256SUMS-server-linux.txt) |
-| Source | [`zikaron-0.2.5-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/zikaron-0.2.5-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`ZIKARON-0.2.6-macos-arm64.dmg`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`ZIKARON-0.2.6-windows-x86_64.msi`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`zikaron-desk_0.2.6_amd64.deb`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/zikaron-desk_0.2.6_amd64.deb) · [`AppImage`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-x86_64.AppImage) |
+| Android (Android 11 or later, 64-bit ARM) | [`ZIKARON-0.2.6-android-arm64.apk`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/ZIKARON-0.2.6-android-arm64.apk) |
+| Linux server (command line only, statically linked) | [`zikaron-0.2.6-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/zikaron-0.2.6-linux-x86_64-musl.tar.gz) · [`aarch64`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/zikaron-0.2.6-linux-aarch64-musl.tar.gz) · [`SHA256SUMS-server-linux.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/SHA256SUMS-server-linux.txt) |
+| Source | [`zikaron-0.2.6-src.tar.gz`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/zikaron-0.2.6-src.tar.gz) |
 
-Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.5/SHA256SUMS.txt) first, then install as described under "Install" below.
+Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron/releases/download/v0.2.6/SHA256SUMS.txt) first, then install as described under "Install" below.
 
 ## Platforms
 
 - macOS on Apple silicon (release packages)
 - Linux x86_64 (`.deb` and AppImage release packages)
 - Windows 10 and 11 on x86_64 (an `.msi` installer and a zip package)
+- Phones with Android 11 or later on 64-bit ARM (an APK; 32-bit ARM and x86_64 Android devices cannot install it). So far it has been walked through on an Android 15 emulator (arm64-v8a) only, not on a real phone
 
-Every push to `main` or `stable` and every pull request builds and runs `cargo test --workspace` on macOS, Linux and Windows (`.github/workflows/test.yml`); until it has been run on a Windows machine, the Windows cell is not yet required to pass.
+Every push to `main` or `stable` and every pull request builds and runs `cargo test --workspace` on macOS, Linux and Windows (`.github/workflows/test.yml`); until it has been run on a Windows machine, the Windows cell is not yet required to pass. The Android app is compiled, unit-tested and packed as a debug build by `.github/workflows/android.yml`.
 
 ## Networks
 
@@ -74,7 +76,7 @@ writes as it did.
 
 ## Install
 
-The 0.2.5 release provides macOS, Linux and Windows installers, a Windows zip and a command-line package for Linux servers; each carries the third-party licences.
+The 0.2.6 release provides macOS, Linux and Windows installers, a Windows zip, an Android APK and a command-line package for Linux servers; each carries the third-party licences.
 
 **macOS.** Install `Zikaron.app` from the `.dmg` (drag it into Applications) or with the `.pkg`
 installer. The app is signed with a self-signed certificate (Kaptonia) and is not notarized. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
@@ -82,7 +84,7 @@ installer. The app is signed with a self-signed certificate (Kaptonia) and is no
 - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Zikaron.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.5-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.6-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
@@ -94,7 +96,7 @@ installer. The app is signed with a self-signed certificate (Kaptonia) and is no
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.5-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/ZIKARON-0.2.6-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
@@ -103,7 +105,7 @@ macOS 11 or later is required. The command line is `Zikaron.app/Contents/MacOS/z
 copy at `/usr/local/bin/zikaron`. After installing from the dmg, drag the app into Applications first, then turn on "Enable the zikaron command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin`, with the system's administrator password dialog when needed) to type
 `zikaron` in a terminal.
 
-**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.5_amd64.deb`, which installs the window
+**Linux.** On x86_64, use the `.deb` (`sudo apt install ./zikaron-desk_0.2.6_amd64.deb`, which installs the window
 program `zikaron-desk` and the command line `zikaron` in `/usr/bin`) or the AppImage (make it executable with `chmod +x` and run it;
 it launches the window program only, the command line being inside but not exposed, and neither "Enable the zikaron command" nor "Connect an AI app" is available in it; without FUSE, run it with
 `--appimage-extract-and-run`). Both need glibc 2.31 or later; the packages are not signed, so check them with
@@ -112,9 +114,11 @@ build from source only, as described below.
 The system file dialog goes through the desktop portal, so `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`
 should be installed.
 
-**Linux servers.** `zikaron-0.2.5-linux-<arch>-musl.tar.gz` holds the command line `zikaron` only, statically linked, with no window and no system library to load, one for x86_64 and one for aarch64; check it with `sha256sum -c SHA256SUMS-server-linux.txt`, then unpack and run it. On such a machine with no window, build the vault with `zikaron vault-init` and give the passcode with `--passcode-file` (see "A machine with no window" in the manual).
+**Linux servers.** `zikaron-0.2.6-linux-<arch>-musl.tar.gz` holds the command line `zikaron` only, statically linked, with no window and no system library to load, one for x86_64 and one for aarch64; check it with `sha256sum -c SHA256SUMS-server-linux.txt`, then unpack and run it. On such a machine with no window, build the vault with `zikaron vault-init` and give the passcode with `--passcode-file` (see "A machine with no window" in the manual).
 
-**Windows.** On Windows 10 or 11 (x86_64) use the installer `ZIKARON-0.2.5-windows-x86_64.msi` or `ZIKARON-0.2.5-windows-x86_64.zip`, checking the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The zip: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`. The installer: double-click it and install for all users or for yourself; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH` ("Enable the zikaron command" then shows "Provided by the installed package"; left unchosen, it says the command is not on PATH and that running the installer again adds it). It is unsigned too, with the same prompts, and Smart App Control blocks it. To upgrade, install the new version (with the window open, the installer asks you to close it); uninstall it in Settings › Apps, which keeps the machine data.
+**Windows.** On Windows 10 or 11 (x86_64) use the installer `ZIKARON-0.2.6-windows-x86_64.msi` or `ZIKARON-0.2.6-windows-x86_64.zip`, checking the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The zip: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`. The installer: double-click it and install for all users or for yourself; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH` ("Enable the zikaron command" then shows "Provided by the installed package"; left unchosen, it says the command is not on PATH and that running the installer again adds it). It is unsigned too, with the same prompts, and Smart App Control blocks it. To upgrade, install the new version (with the window open, the installer asks you to close it); uninstall it in Settings › Apps, which keeps the machine data.
+
+**Android.** The app comes as an APK only, not from an app store. Check the SHA-256 with `sha256sum <file>` first, then check with `apksigner verify --print-certs <file>` from the Android SDK that the signing certificate's SHA-256 is the one the release page gives. Open the APK from a browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers whose identity it has not verified: on a managed device the first install needs developer mode, a day's wait, and a biometric or screen-lock confirmation, once only. A debug-signed package and a release-signed one do not install over each other, so uninstall before changing between them; uninstalling deletes everything the app holds, so first export a full backup and the kept originals under "Settings › Local data". Chapter 13 of the manual covers what differs from the desktop app.
 
 The user manual is in [`docs/manual/`](docs/manual/) ([English](docs/manual/MANUAL-en.md),
 [中文](docs/manual/MANUAL-zh.md)).
@@ -150,9 +154,20 @@ drivers, and the packaging tool `zikaron-pack`.
 To keep a build from source apart from an installed release, set the environment variable `ZIKARON_DATA` to a folder's
 full path before starting it, the same value for the window and the command line.
 
+### Android
+
+You need JDK 17, the Android SDK (platform 35, build-tools 35.0.1), NDK r27c and the Rust target `aarch64-linux-android` (`rustup target add aarch64-linux-android`). With `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` set:
+
+    cd android
+    ./gradlew --no-daemon assembleRelease
+
+This makes the unsigned `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`; `assembleDebug` makes one signed with this machine's debug key. The phone library is in `android/rust/` (its own workspace and lock file), the Kotlin host in `android/app/`.
+
 ## Test
 
     cargo test --workspace
+
+The Android unit tests run with `./gradlew testDebugUnitTest` in `android/`; what to walk through on a real phone is in [`docs/android-checklist.md`](docs/android-checklist.md).
 
 ## Packaging
 
@@ -186,10 +201,12 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` and makes `dist/ZIKARON-<ver
 | `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |
 | `crates/zikaron-ui` | The widget library and skin |
 | `crates/app` | The desktop app, and the `zikaron` command line program |
+| `android/` | The Android app: the phone library in `android/rust/` and the Kotlin host in `android/app/` |
 | `base/` | The law texts, their reference implementations, conformance corpora and the registry contract |
 | `contracts/` | Registry variants used by tests of the anchoring path |
 | `packaging/` | Packaging scripts for macOS and Linux, and the icons |
 | `docs/manual/` | The user manual, in English and Chinese |
+| `docs/android-checklist.md` | What to walk through on a real phone |
 | `CLI-SCHEMA.md` | Output shapes, exit codes, refusals and flags of the command line |
 
 No crate depends on `base/` by path.

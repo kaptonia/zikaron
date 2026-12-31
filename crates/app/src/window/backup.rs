@@ -376,10 +376,7 @@ impl Win {
     }
 
     pub(super) fn data_content(&self) -> String {
-        match self.shell.backup_carries() {
-            Some((ids, items, records)) => crate::lang::filln(Key::BackupContent, &[&ids.to_string(), &items.to_string(), &records.to_string()]),
-            None => t(Key::SetNotRead).to_string(),
-        }
+        self.seen().data_content()
     }
 }
 

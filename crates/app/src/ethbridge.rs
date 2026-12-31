@@ -24,9 +24,14 @@ pub enum SheetRow {
     Route(u64),
     Arrive { arb: bool },
     Txs(u64),
+    Wait,
+    TwoMore { from: u64, to: u64 },
 }
 
 pub fn sheet(from: u64, to: u64) -> [SheetRow; 5] {
+    if zikaron_ethbridge::table::withdraw_lane(from, to).is_some() {
+        return [SheetRow::From(from), SheetRow::To(to), SheetRow::Route(from), SheetRow::Wait, SheetRow::TwoMore { from, to }];
+    }
     [SheetRow::From(from), SheetRow::To(to), SheetRow::Route(to), SheetRow::Arrive { arb: arb(from, to) }, SheetRow::Txs(from)]
 }
 
@@ -35,8 +40,22 @@ pub struct Line {
     pub id: String,
     pub head: String,
     pub sub: String,
-    pub warn: bool,
-    pub late: bool,
+    pub mark: LineMark,
+    pub keys: Vec<LineKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineMark {
+    Busy,
+    Ok,
+    Warn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineKey {
+    pub word: String,
+    pub primary: bool,
+    pub why: Option<String>,
 }
 
 #[cfg(test)]

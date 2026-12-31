@@ -174,7 +174,7 @@ pub fn steps(ui: &mut egui::Ui, steps: &[Step], current: usize) -> Option<usize>
             icons::glyph_at(&p, Glyph::Ok, bc, 11.0 * k, egui::Color32::WHITE.gamma_multiply(done));
         }
         if done < 1.0 {
-            let num = palette::mix(c(C::Ink3), c(C::Accent), lit).gamma_multiply(1.0 - done);
+            let num = palette::mix(crate::rail::quiet(C::Ink3), c(C::Accent), lit).gamma_multiply(1.0 - done);
             p.text(bc, egui::Align2::CENTER_CENTER, (i + 1).to_string(), Type::Micro.font(), num);
         }
         let ink = if on {
@@ -182,7 +182,7 @@ pub fn steps(ui: &mut egui::Ui, steps: &[Step], current: usize) -> Option<usize>
         } else if s.done {
             palette::mix(c(C::Ink2), c(C::Ink), hot)
         } else {
-            palette::mix(c(C::Ink3), c(C::Ink2), hot)
+            palette::mix(crate::rail::quiet(C::Ink3), palette::mix(c(C::Ink), c(C::Ink2), palette::blend()), hot)
         };
         let font = if on { egui::FontId::new(Type::InnerKey.size(), crate::fonts::strong()) } else { egui::FontId::new(Type::InnerKey.size(), egui::FontFamily::Proportional) };
         let room = (r.right() - (bc.x + 20.0)).max(0.0);
@@ -218,7 +218,7 @@ pub fn exit_item(ui: &mut egui::Ui, label: &str, kbd: &str, shown: bool) -> egui
     icons::glyph_at(p, Glyph::Back, pos2(rect.left() + 7.0, y), 14.0, ink);
     p.text(pos2(rect.left() + 14.0 + 6.0, y), egui::Align2::LEFT_CENTER, label, Type::Small.font(), ink);
     if !kbd.is_empty() {
-        p.text(pos2(rect.right(), y), egui::Align2::RIGHT_CENTER, kbd, egui::FontId::new(Type::Micro.size(), egui::FontFamily::Monospace), c(C::Ink3).gamma_multiply(a));
+        p.text(pos2(rect.right(), y), egui::Align2::RIGHT_CENTER, kbd, egui::FontId::new(Type::Micro.size(), egui::FontFamily::Monospace), crate::rail::quiet(C::Ink3).gamma_multiply(a));
     }
     if shown {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)

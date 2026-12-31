@@ -40,10 +40,8 @@ impl Endpoint for Node {
             let n = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
             return Ok(crate::wire::parse(format!(r#"{{"hash":"0x{n:064x}","number":"0x{n:x}"}}"#).as_bytes()).expect("json"));
         }
-        if method == "eth_getTransactionReceipt" {
-            let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-            let log = format!(r#"{{"address":"{}","blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}"}}"#, hex20(&REGISTRY));
-            return Ok(crate::wire::parse(format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","logs":[{log}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#).as_bytes()).expect("json"));
+        if method == "eth_blockNumber" {
+            return Ok(crate::wire::parse(br#""0x186a0""#).expect("json"));
         }
         assert_eq!(method, "eth_getLogs");
         let f = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(Value::Null);
@@ -280,44 +278,44 @@ fn ask_through(place: &str, method: &str, params: &Value, rule: impl Fn(&str, &V
 }
 
 #[test]
-fn a_lack_stands_where_one_block_is_refused_by_the_code_or_the_words_say_so() {
+fn a_lack_rests_where_one_block_is_refused_by_the_code_or_the_words_say_so() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let _action = crate::action::open(None);
     let one_block = ask_through("code-one-block", "eth_getLogs", &logs_question(&filter(), 7, 7), |_, _| Err(Trouble::Node(CODE_ONLY.into())));
     assert!(one_block.is_err());
-    assert!(crate::endpoints::lacking("code-one-block", "eth_getLogs").is_some(), "one block refused by the code alone: a lack");
+    assert!(crate::endpoints::resting("code-one-block", "eth_getLogs").is_some(), "one block refused by the code alone: a lack");
     let words = r#"{"code":-32601,"message":"the method eth_getLogs does not exist/is not available"}"#;
     let wide = ask_through("words-wide", "eth_getLogs", &logs_question(&filter(), 0, 100_000), move |_, _| Err(Trouble::Node(words.into())));
     assert!(wide.is_err());
-    assert!(crate::endpoints::lacking("words-wide", "eth_getLogs").is_some(), "words saying so: a lack, however wide the range");
+    assert!(crate::endpoints::resting("words-wide", "eth_getLogs").is_some(), "words saying so: a lack, however wide the range");
     let other = ask_through("code-balance", "eth_getBalance", &Value::Arr(vec![Value::Str("0x00".into()), Value::Str("latest".into())]), |_, _| Err(Trouble::Node(CODE_ONLY.into())));
     assert!(other.is_err());
-    assert!(crate::endpoints::lacking("code-balance", "eth_getBalance").is_some(), "another method by the code alone: a lack");
+    assert!(crate::endpoints::resting("code-balance", "eth_getBalance").is_some(), "another method by the code alone: a lack");
     let wide_code = ask_through("code-wide", "eth_getLogs", &logs_question(&filter(), 0, 100_000), |_, _| Err(Trouble::Node(CODE_ONLY.into())));
     assert!(wide_code.is_err());
-    assert!(crate::endpoints::lacking("code-wide", "eth_getLogs").is_none(), "a range of blocks refused by the code alone is no lack");
+    assert!(crate::endpoints::resting("code-wide", "eth_getLogs").is_none(), "a range of blocks refused by the code alone is no lack");
 }
 
 #[test]
-fn another_methods_refusal_naming_a_range_in_the_words_of_a_missing_method_is_a_lack() {
+fn another_methods_refusal_naming_a_range_in_the_words_of_a_missing_method_rests_it() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let _action = crate::action::open(None);
     let words = r#"{"code":-32000,"message":"ranges over 10000 blocks are not supported on freetier"}"#;
     let got = ask_through("other-range-words", "eth_getBlockReceipts", &Value::Arr(vec![Value::Str("latest".into())]), move |_, _| Err(Trouble::Node(words.into())));
     assert!(got.is_err());
-    assert!(crate::endpoints::lacking("other-range-words", "eth_getBlockReceipts").is_some(), "another method: a lack");
+    assert!(crate::endpoints::resting("other-range-words", "eth_getBlockReceipts").is_some(), "another method: a lack");
     assert!(crate::patience::lacks_the_method("eth_getBlockReceipts", &Trouble::Node(words.into())));
     assert!(!crate::patience::lacks_the_method("eth_getLogs", &Trouble::Node(words.into())), "a log question's: no lack");
 }
 
 #[test]
-fn words_saying_the_method_is_not_supported_naming_no_range_are_a_lack() {
+fn words_saying_the_method_is_not_supported_naming_no_range_rest_it() {
     crate::patience::set_waits(Some(std::time::Duration::ZERO));
     let _action = crate::action::open(None);
     let words = r#"{"code":-32000,"message":"the method eth_getLogs is not supported"}"#;
     let wide = ask_through("words-not-supported", "eth_getLogs", &logs_question(&filter(), 0, 100_000), move |_, _| Err(Trouble::Node(words.into())));
     assert!(wide.is_err());
-    assert!(crate::endpoints::lacking("words-not-supported", "eth_getLogs").is_some(), "no range named: a lack");
+    assert!(crate::endpoints::resting("words-not-supported", "eth_getLogs").is_some(), "no range named: a lack");
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -127,6 +127,8 @@ fn a_write_tools_home_is_named_by_the_table() {
         alone_home: ("data", ""),
         alone_more: &["--identity", "main"],
         told,
+        says: |_, _| None,
+        guide: || "",
     };
     let home = std::env::temp_dir().join("h");
     let given = vec![("home".to_string(), Value::Str(home.display().to_string())), ("note".to_string(), Value::Str("n".into()))];

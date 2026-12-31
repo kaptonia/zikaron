@@ -17,8 +17,8 @@ fn main() {
     source_epoch();
     let target = std::env::var("TARGET").expect("TARGET");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let notices = zikaron_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[])
-        .unwrap_or_else(|e| panic!("third-party notices: {e}"));
+    let on_a_phone = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+    let notices = if on_a_phone { String::new() } else { zikaron_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[]).unwrap_or_else(|e| panic!("third-party notices: {e}")) };
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("third-party-notices.txt");
     std::fs::write(&dest, notices).unwrap_or_else(|e| panic!("third-party notices: cannot write {}: {e}", dest.display()));
     for n in zikaron_pack::own::LICENCES {

@@ -19,7 +19,23 @@ static T: Table = Table {
     alone_home: ("ledger", "ledger"),
     alone_more: &[],
     told,
+    says,
+    guide: || "",
 };
+
+fn says(tool: &str, param: &str) -> Option<(zikaron_cli::verbs::Takes, &'static str, &'static str)> {
+    use zikaron_cli::verbs::Takes;
+    match param {
+        "now" if tool == "check-grant" => Some((Takes::Moment { by_clock: true }, "此刻", "the present")),
+        "now" => Some((Takes::Moment { by_clock: false }, "哪一刻", "which moment")),
+        "secs" => Some((Takes::Moment { by_clock: true }, "", "")),
+        "window-from" => Some((Takes::Whole, "起", "from")),
+        "exclusive" => Some((Takes::OnOff, "独", "sole")),
+        "grantee" => Some((Takes::Address, "谁", "who")),
+        "entry" => Some((Takes::Hash, "哪条", "which")),
+        _ => None,
+    }
+}
 
 fn tool<'a>(list: &'a Value, name: &str) -> &'a Value {
     let Some(Value::Arr(all)) = list.member("tools") else { panic!("tools") };
@@ -118,6 +134,8 @@ fn a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop() {
         alone_home: T.alone_home,
         alone_more: T.alone_more,
         told: T.told,
+        says: T.says,
+        guide: T.guide,
     };
     let list = mcp::listed(&reads);
     let export = tool(&list, "kit-export");
@@ -132,3 +150,88 @@ fn a_row_of_the_desktops_verbs_can_be_offered_as_a_read_through_the_desktop() {
     assert_eq!(hint(tool(&mcp::listed(&T), "kit-export"), "readOnlyHint"), Some(false), "none named: it writes");
 }
 
+
+#[test]
+fn a_parameters_type_and_words_come_from_the_flags_kind() {
+    let list = mcp::listed(&T);
+    let schema = |name: &str, param: &str| tool(&list, name).member("inputSchema").and_then(|s| s.member("properties")).and_then(|p| p.member(param)).cloned().unwrap_or_else(|| panic!("{name} {param}"));
+    let word = |v: &Value, k: &str| v.member(k).and_then(Value::as_str).map(str::to_string);
+    let from = schema("grant", "window-from");
+    assert_eq!(word(&from, "type").as_deref(), Some("integer"), "victim: an AI that sends a date in words where a whole number is read");
+    let sole = schema("grant", "exclusive");
+    assert_eq!(sole.member("enum"), Some(&Value::Arr(vec![Value::Str("on".into()), Value::Str("off".into())])), "victim: an AI that guesses true");
+    for (name, param, digits) in [("grant", "grantee", "40"), ("kit-export", "entry", "64")] {
+        let said = word(&schema(name, param), "description").expect("described");
+        assert!(said.contains(digits) && (said.contains("who") || said.contains("which") || said.contains('谁') || said.contains("哪条")), "{name} {param}: {said}");
+    }
+    assert_eq!(schema("kit-export", "entry").member("items").and_then(|i| word(i, "type")).as_deref(), Some("string"), "a repeated flag's kind is its items'");
+    assert_eq!(schema("grant", "scope"), Value::Obj(vec![("type".to_string(), Value::Str("string".into()))]), "a flag the table says nothing of stays a text");
+    let home = std::env::temp_dir().join("h").display().to_string();
+    let argv = |v: Value| mcp::argv_of(&T, "grant", &[("home".to_string(), Value::Str(home.clone())), ("window-from".to_string(), v)], false).expect("a tool");
+    let by_number = argv(Value::Int(7)).expect("a whole number is taken as one");
+    assert_eq!(by_number, argv(Value::Str("7".into())).expect("and as its digits, as an earlier list said"));
+    assert_eq!(&by_number[by_number.len() - 2..], ["--window-from", "7"]);
+    let text = mcp::argv_of(&T, "grant", &[("home".to_string(), Value::Str(home.clone())), ("scope".to_string(), Value::Int(7))], false).expect("a tool");
+    assert!(text.is_err(), "a number where words are read is still refused");
+}
+
+#[test]
+fn what_an_entry_itself_must_have_is_required_beside_the_home() {
+    let list = mcp::listed(&T);
+    assert_eq!(required_names(tool(&list, "revoke")), ["home", "grant"], "victim: an AI told of one missing flag a call");
+    assert_eq!(required_names(tool(&list, "face-account")), ["home", "platform", "handle"]);
+    let grant = tool(&list, "grant");
+    assert_eq!(required_names(grant), ["home", "grantee", "work"]);
+    assert!(grant.member("inputSchema").and_then(|s| s.member("anyOf")).is_some(), "the terms by digest or by file");
+}
+
+#[test]
+fn a_group_one_of_which_is_filled_in_asks_for_nothing_and_none_is_listed_twice() {
+    fn terms(tool: &str, param: &str) -> Option<(zikaron_cli::verbs::Takes, &'static str, &'static str)> {
+        (tool == "grant" && param == "terms").then_some((zikaron_cli::verbs::Takes::Moment { by_clock: true }, "", ""))
+    }
+    let groups = |t: &Value| {
+        let schema = t.member("inputSchema").cloned().expect("a schema");
+        let mut all: Vec<Value> = ["oneOf", "anyOf"].iter().filter_map(|k| schema.member(k).map(|v| Value::Obj(vec![(k.to_string(), v.clone())]))).collect();
+        if let Some(Value::Arr(more)) = schema.member("allOf") {
+            all.extend(more.iter().cloned());
+        }
+        all
+    };
+    let real = &zikaron_cli::mcptools::TABLE;
+    let any = |list: &Value| groups(tool(list, "grant")).iter().any(|g| g.member("anyOf").is_some());
+    assert!(any(&mcp::listed(real)), "its terms, one way or the other");
+    let filled: &'static Table = Box::leak(Box::new(Table { says: terms, ..*real }));
+    assert!(!any(&mcp::listed(filled)), "victim: an AI told to give what is filled in for it");
+    let list = mcp::listed(real);
+    let Some(Value::Arr(all)) = list.member("tools") else { panic!("tools") };
+    for t in all {
+        let said = groups(t);
+        assert!(said.iter().enumerate().all(|(i, g)| !said[..i].contains(g)), "{:?}: {said:?}", t.member("name"));
+    }
+}
+
+#[test]
+fn a_moment_left_out_is_the_machines_clock_where_the_host_says_so_and_one_given_is_taken_as_given() {
+    let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("after 1970").as_secs();
+    let at = std::env::temp_dir().join("g").display().to_string();
+    let argv = |tool: &str, now: Option<Value>| {
+        let mut given = vec![(if tool == "check-grant" { "grant" } else { "hop" }.to_string(), Value::Str(at.clone()))];
+        given.extend(now.map(|v| ("now".to_string(), v)));
+        mcp::argv_of(&T, tool, &given, false).expect("a tool").expect("goes")
+    };
+    let moment = |argv: &[String]| argv.iter().position(|x| x == "--now").map(|i| argv[i + 1].parse::<u64>().expect("a whole number"));
+    let before = clock();
+    let filled = moment(&argv("check-grant", None)).expect("victim: a buyer's AI that has no clock and made a moment up");
+    assert!((before..=clock()).contains(&filled), "{filled}");
+    for given in [5, before - 1000, before + 1000] {
+        assert_eq!(moment(&argv("check-grant", Some(Value::Int(given)))), Some(given), "taken as given");
+        assert_eq!(moment(&argv("check-grant", Some(Value::Str(given.to_string())))), Some(given));
+    }
+    assert_eq!(moment(&argv("chain-check", None)), None, "left to the verb where the host leaves it");
+    let list = mcp::listed(&T);
+    assert_eq!(required_names(tool(&list, "audit-every")), ["home"], "what is filled in is not required");
+    let now = tool(&list, "check-grant").member("inputSchema").and_then(|s| s.member("properties")).and_then(|p| p.member("now")).cloned().expect("now");
+    assert_eq!(now.member("type").and_then(Value::as_str), Some("integer"));
+    assert!(now.member("description").and_then(Value::as_str).is_some_and(|d| d.contains("Unix")), "{now:?}");
+}

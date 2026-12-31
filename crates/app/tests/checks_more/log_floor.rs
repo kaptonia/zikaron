@@ -1,4 +1,4 @@
-use super::a8_send::{first_param, node, Node, Reply};
+use super::send_gates::{first_param, node, Node, Reply};
 use app::action::{apply, Action, Applied};
 
 const REGISTRY_CODE: &str = include_str!("../../../zikaron-send/tests/data/ZikaronRegistry.runtime.hex");

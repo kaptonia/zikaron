@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_display_name_is_laid_only_where_the_table_says() {
-        const ALLOWED: &[&str] = &["window/persona.rs", "window/others.rs"];
+        const ALLOWED: &[&str] = &["shown/persona.rs"];
         let roots = [concat!(env!("CARGO_MANIFEST_DIR"), "/src"), concat!(env!("CARGO_MANIFEST_DIR"), "/../zikaron-ui/src")];
         let mut found: Vec<std::path::PathBuf> = Vec::new();
         let mut stack: Vec<std::path::PathBuf> = roots.iter().map(std::path::PathBuf::from).collect();

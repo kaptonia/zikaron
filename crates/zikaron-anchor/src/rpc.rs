@@ -476,6 +476,10 @@ pub trait Endpoint {
     fn another(&self) -> Option<Box<dyn Endpoint + Send>> {
         None
     }
+    fn picked_nonce(&mut self, from: &[u8; 20]) -> Option<u64> {
+        let _ = from;
+        None
+    }
     fn name(&self) -> String;
     fn place(&self) -> String;
 }

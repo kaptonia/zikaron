@@ -41,7 +41,31 @@ pub const WRONG_LIMIT: u64 = 5;
 
 const MASTER_BYTES: usize = 32;
 
-static MASTER: std::sync::Mutex<Option<[u8; MASTER_BYTES]>> = std::sync::Mutex::new(None);
+struct Master {
+    key: Option<[u8; MASTER_BYTES]>,
+    closing: bool,
+}
+
+static MASTER: std::sync::Mutex<Master> = std::sync::Mutex::new(Master { key: None, closing: false });
+
+fn master() -> std::sync::MutexGuard<'static, Master> {
+    MASTER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Master {
+    fn put(&mut self, mk: Option<&Key32>) {
+        if let Some(old) = self.key.as_mut() {
+            wipe(old);
+        }
+        self.key = mk.map(|k| k.0);
+    }
+
+    fn shut(&mut self) {
+        self.closing = false;
+        self.put(None);
+        PIN_DIGITS_ONLY.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -662,20 +686,16 @@ fn master_of(p: Plain) -> Option<Key32> {
 }
 
 fn master_now() -> Result<Key32, Trouble> {
-    let m = MASTER.lock().unwrap_or_else(|e| e.into_inner());
-    match m.as_ref() {
+    match master().key.as_ref() {
         Some(k) => Ok(Key32(*k)),
         None => Err(Trouble::new(Code::Locked, String::new())),
     }
 }
 
 fn hold(mk: &Key32) {
-    CLOSING.store(false, std::sync::atomic::Ordering::SeqCst);
-    let mut m = MASTER.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = m.as_mut() {
-        wipe(old);
-    }
-    *m = Some(mk.0);
+    let mut m = master();
+    m.closing = false;
+    m.put(Some(mk));
 }
 
 pub fn hold_master(mk: &[u8; 32]) {
@@ -687,20 +707,25 @@ pub fn with_master<R>(f: impl FnOnce(&[u8; 32]) -> R) -> Result<R, Trouble> {
     Ok(f(&mk.0))
 }
 
-static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub fn begin_lock() {
-    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+    master().closing = true;
+}
+
+pub fn lock_waits() -> bool {
+    master().closing
+}
+
+pub fn finish_lock() -> bool {
+    let mut m = master();
+    let waited = m.closing;
+    if waited {
+        m.shut();
+    }
+    waited
 }
 
 pub fn lock() {
-    CLOSING.store(false, std::sync::atomic::Ordering::SeqCst);
-    let mut m = MASTER.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(mk) = m.as_mut() {
-        wipe(mk);
-    }
-    *m = None;
-    PIN_DIGITS_ONLY.store(0, std::sync::atomic::Ordering::SeqCst);
+    master().shut();
 }
 
 static PIN_DIGITS_ONLY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -719,7 +744,10 @@ pub fn pin_digits_only() -> Option<bool> {
 }
 
 pub fn state(v: &Vault) -> Result<State, Trouble> {
-    let open = MASTER.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let open = {
+        let m = master();
+        m.key.is_some() && !m.closing
+    };
     let Some(book) = read_book(v)? else {
         return Ok(State::Absent);
     };
@@ -729,7 +757,7 @@ pub fn state(v: &Vault) -> Result<State, Trouble> {
     if book.wrong >= WRONG_LIMIT {
         return Ok(State::LockedOut);
     }
-    if open && !CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+    if open {
         return Ok(State::Open);
     }
     Ok(State::Locked { wrong: book.wrong })
@@ -819,14 +847,14 @@ pub fn set_pin(v: &Vault, pin: &str) -> Result<(), Trouble> {
     book.pin = Some(seal_master(&dk, salt, &mk.0, Kind::Pin, "", kdf)?);
     book.wrong = 0;
     write_book(v, &held, &book)?;
-    hold(&mk);
-    note_pin(pin);
+    open_by(&mk, pin);
     Ok(())
 }
 
 pub fn unlock(v: &Vault, pin: &str) -> Result<(), Trouble> {
     let held = lock_book(v)?;
-    unlock_held(v, &held, pin, false)
+    open_by(&unlock_held(v, &held, pin, false)?, pin);
+    Ok(())
 }
 
 pub fn check_pin(v: &Vault, pin: &str) -> Result<(), Trouble> {
@@ -867,7 +895,13 @@ pub fn check_pin(v: &Vault, pin: &str) -> Result<(), Trouble> {
 
 pub fn reseal(v: &Vault, pin: &str) -> Result<(), Trouble> {
     let held = lock_book(v)?;
-    unlock_held(v, &held, pin, true)
+    open_by(&unlock_held(v, &held, pin, true)?, pin);
+    Ok(())
+}
+
+fn open_by(mk: &Key32, pin: &str) {
+    hold(mk);
+    note_pin(pin);
 }
 
 static RESEAL_TROUBLE: std::sync::Mutex<Option<Trouble>> = std::sync::Mutex::new(None);
@@ -882,7 +916,7 @@ pub fn take_reseal_trouble() -> Option<Trouble> {
     RESEAL_TROUBLE.lock().ok().and_then(|mut g| g.take())
 }
 
-fn unlock_held(v: &Vault, held: &Held, pin: &str, at_floor: bool) -> Result<(), Trouble> {
+fn unlock_held(v: &Vault, held: &Held, pin: &str, at_floor: bool) -> Result<Key32, Trouble> {
     let Some(mut book) = read_book(v)? else {
         return Err(Trouble::new(Code::KeyboxMissing, String::new()));
     };
@@ -908,8 +942,6 @@ fn unlock_held(v: &Vault, held: &Held, pin: &str, at_floor: bool) -> Result<(), 
                 let _ = write_book(v, held, &book);
                 return Err(Trouble::new(Code::KeyboxSlot, member::PIN.to_string()));
             }
-            hold(&mk);
-            note_pin(pin);
             book.wrong = 0;
             if low {
                 let mut resealed = book.clone();
@@ -925,10 +957,10 @@ fn unlock_held(v: &Vault, held: &Held, pin: &str, at_floor: bool) -> Result<(), 
                     let _ = write_book(v, held, &book);
                     note_reseal_trouble(f);
                 }
-                return Ok(());
+                return Ok(mk);
             }
             let _ = write_book(v, held, &book);
-            Ok(())
+            Ok(mk)
         }
         None => {
             if book.wrong >= WRONG_LIMIT {
@@ -960,8 +992,7 @@ pub fn change_pin(v: &Vault, old: &str, new: &str) -> Result<(), Trouble> {
         return Err(Trouble::new(Code::PinShape, t.as_str().to_string()));
     }
     let held = lock_book(v)?;
-    unlock_held(v, &held, old, false)?;
-    let mk = master_now()?;
+    let mk = unlock_held(v, &held, old, false)?;
     let mut book = read_book(v)?.ok_or_else(|| Trouble::new(Code::KeyboxMissing, String::new()))?;
     floor_gate(&book)?;
     let salt = rand(32)?;
@@ -1002,8 +1033,7 @@ pub fn recover(v: &Vault, secret: &[u8], new_pin: &str) -> Result<(), Trouble> {
     book.pin = Some(seal_master(&dk, salt, &mk.0, Kind::Pin, "", kdf)?);
     book.wrong = 0;
     write_book(v, &held, &book)?;
-    hold(&mk);
-    note_pin(new_pin);
+    open_by(&mk, new_pin);
     Ok(())
 }
 
@@ -1217,7 +1247,7 @@ pub fn commit_new(v: &Vault, nb: NewBook) -> Result<(), Trouble> {
     let from = v.dir.join(next_name(v));
     let to = v.path();
     zikaron_os::rename_over(&from, &to).map_err(|u| Trouble::io(&u.error, &u.at.display().to_string()))?;
-    hold(&nb.mk);
+    master().put(Some(&nb.mk));
     PIN_DIGITS_ONLY.store(0, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }

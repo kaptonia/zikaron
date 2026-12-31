@@ -61,7 +61,7 @@ pub(super) fn export_kit(
         pick.ids = chosen;
     }
     let leave_out: Vec<String> = leave_out.iter().map(|x| x.trim().to_ascii_lowercase()).filter(|x| !x.is_empty()).collect();
-    if !leave_out.is_empty() && !word.gather {
+    if !leave_out.is_empty() && !word.say_withdrawn {
         return Err(crate::fault::Fault::known(crate::fault::Known::KitOriginalsWord, originals.trim().to_string()));
     }
     let attachments: Vec<String> = attach
@@ -86,11 +86,12 @@ pub(super) fn export_kit(
         let home = crate::home::Home::open(&root)?;
         let originals = crate::kitx::Originals::of(&crate::kitx::choose(&home, &pick)?);
         let (mut kept, mut left_out, mut unreadable) = (Vec::new(), Vec::new(), Vec::new());
-        let mut withdrawn: Vec<String> = Vec::new();
+        let (mut withdrawn, mut aside) = (Vec::new(), leave_out.clone());
         let mut attachments = attachments;
+        let recorded = if word.say_withdrawn { crate::kitx::originals(&home, &pick)? } else { Vec::new() };
         if word.gather {
             let mut listed = Vec::new();
-            let all = crate::kitx::originals(&home, &pick)?;
+            let all = recorded.clone();
             if let Some(x) = leave_out.iter().find(|x| !all.iter().any(|o| o.id.eq_ignore_ascii_case(x))) {
                 return Err(crate::fault::Fault::known(crate::fault::Known::NotInList, x.clone()));
             }
@@ -106,6 +107,7 @@ pub(super) fn export_kit(
         }
         if word.say_withdrawn {
             withdrawn = crate::kitx::withdrawn_originals(&home, &pick)?.into_iter().map(|o| o.path).collect();
+            aside.extend(crate::kitx::choose(&home, &pick)?.withdrawn);
         }
         crate::task::stage_at(Kind::Kit, 1);
         let total = attachments.len() as u64;
@@ -136,6 +138,13 @@ pub(super) fn export_kit(
                 let _ = crate::sendx::proofs_beside(&pile, &ground, std::path::Path::new(&made.path));
             }
         }
+        let bare = if word.say_withdrawn {
+            let told = |p: &String| left_out.contains(p) || unreadable.iter().any(|(x, _)| x == p);
+            let named: Vec<String> = recorded.into_iter().filter(|o| told(&o.path)).map(|o| o.id).collect();
+            zikaron_glue::pack::without_original(&made.bare, &aside, &named)
+        } else {
+            Vec::new()
+        };
         Ok(Done::Kit {
             root,
             publish,
@@ -149,6 +158,7 @@ pub(super) fn export_kit(
             left_out,
             unreadable,
             withdrawn,
+            bare,
             facts: made.facts,
             companion: made.companion,
         })

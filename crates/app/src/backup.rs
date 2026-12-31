@@ -386,7 +386,7 @@ fn collect() -> Result<Package, Fault> {
     }
     let mut files = Vec::new();
     let key = crate::keybox::local_key()?;
-    for f in crate::local::all_files()?.into_iter().filter(|f| !matches!(f.doc, Doc::Registry | Doc::Checked | Doc::BackupIndex | Doc::MachineSealed | Doc::Exports) && !matches!(f.whose, Whose::Left { .. })) {
+    for f in crate::local::all_files()?.into_iter().filter(|f| !matches!(f.doc, Doc::Registry | Doc::Checked | Doc::BackupIndex | Doc::MachineSealed | Doc::Exports) && !matches!(f.whose, Whose::Left { .. }) && f.rel != crate::originals::rel()) {
         let raw = read_file(&f.at)?;
         let bytes = crate::local::open_with(&key, &crate::local::expect_found(&f)?, &raw, &f.rel)?;
         let rel = crate::local::logical_rel(f.doc, &f.rel, &bytes)?;
@@ -790,6 +790,12 @@ pub fn restore(path: &Path, password: &str, from: From) -> Result<Restored, Faul
         crate::local::stage_next(&m.join(crate::places::registry_file()), &key, &machine_id(Doc::Registry, &crate::places::registry_file()), &reg.to_bytes())?;
         for f in p.files.iter().filter(|f| f.whose == Whose::Machine && f.doc != Doc::Registry) {
             crate::local::stage_next(&m.join(&f.rel), &key, &machine_id(f.doc, &f.rel), &f.bytes)?;
+        }
+        if let Some(mut kept) = crate::originals::to_carry() {
+            let rel = crate::originals::rel();
+            let carried = crate::local::stage_next(&m.join(&rel), &key, &machine_id(Doc::Records, &rel), &kept);
+            zikaron_os::wipe(&mut kept);
+            carried?;
         }
         let room = m.join(INDEX_DIR);
         std::fs::create_dir_all(&room).map_err(|e| classify(&e, &room.display().to_string()))?;

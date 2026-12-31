@@ -372,20 +372,15 @@ impl Win {
     fn rotate_sheet(&mut self, ctx: &egui::Context, now: f64) {
         use crate::action::RotateStep;
         use crate::rotatex::{Source, Stage};
+        use crate::shown::send::{At, StepSaid};
         if !self.ux.rotate_open {
             return;
         }
-        let mut stage = crate::action::rotation_stage(&self.shell).unwrap_or(Stage::Ready);
-        if stage == Stage::Done && !self.ux.rot_walked && self.shell.handed.is_none() {
-            stage = crate::action::start_stage(&self.shell).unwrap_or(Stage::Ready);
-        }
-        let busy = self.shell.tasks.in_flight(crate::task::Kind::Rotate) || self.shell.tasks.in_flight(crate::task::Kind::Anchor);
-        let sending = self.shell.rot_sending;
-        let held = match &stage {
-            Stage::Sweep { chain, .. } => self.shell.rot_sweep_held.as_ref().filter(|(c, _, _)| c == chain).map(|(_, v, _)| *v),
-            _ => None,
-        };
-        if (stage.waits_on_chain() || held.is_some()) && !busy && sending.is_none() {
+        let r = self.seen().rotation(self.ux.rot_walked);
+        let due_now = r.due(self.shell.rot_sending.is_some());
+        let step_rows = self.seen().rotation_rows(&r);
+        let crate::shown::send::Rotation { stage, busy, held, made, given, handed, sweep_to, current, words } = r;
+        if due_now {
             let due = self.ux.rot_read_at + ROT_READ_EVERY - now;
             if due <= 0.0 {
                 self.rot_look(now);
@@ -395,27 +390,16 @@ impl Win {
         }
         let busy = busy || self.shell.tasks.in_flight(crate::task::Kind::Rotate);
         let unread = !busy && self.shell.rot_unread.is_some();
-        let first_chain = self.shell.basis_chains().first().map(|(c, _, _)| *c).unwrap_or_default();
-        let out: Vec<String> = self.shell.queue.items.iter().filter(|q| q.step.in_flight()).map(|q| q.id.clone()).collect();
-        let anchor_out = self.shell.tasks.in_flight(crate::task::Kind::Anchor);
-        let words = self.shell.identities.as_ref().and_then(|r| r.now()).map(|(r, _)| r.kind() == crate::identity::Kind::Words).unwrap_or(false);
         if !words {
             self.ux.rot_to_given = true;
         }
-        let made = self.shell.identities.as_ref().and_then(|r| r.now()).and_then(|(r, s)| r.office(s)).and_then(|o| o.next).map(crate::key::Address);
-        let handed = self.shell.handed.as_deref().and_then(crate::key::Address::parse);
-        let given = self.shell.rot_given.or(handed);
         let next = made.or(given);
-        let sweep_to = handed.map(|h| self.shell.rot_sweep_to.unwrap_or(h));
-        let handed_sweep = handed.is_some() && (matches!(stage, Stage::Sweep { .. }) || !crate::action::swept_now(&self.shell).is_empty());
         if let (Some(to), Stage::Sweep { .. }, None) = (sweep_to, &stage, &self.ux.rot_sweep_addr) {
             self.ux.rot_sweep_addr = Some(to.hex());
         }
         let typed_to = self.ux.rot_sweep_addr.as_deref().map(str::trim).unwrap_or_default().to_string();
         let to_changed = handed.is_some() && crate::key::Address::parse(&typed_to) != sweep_to;
         let sweep_said = self.ux.rot_sweep_said.clone().filter(|_| self.ux.rot_sweep_asked == typed_to);
-        let current = self.shell.identities.as_ref().and_then(|r| r.now()).and_then(|(r, s)| r.office(s)).map(|o| crate::key::Address(o.current));
-        let short = self.shell.rot_short_said();
         let fresh = self.shell.new_words.as_ref().map(|f| (f.words(), f.picks));
         let unhomed = self.ux.rot_unhomed;
         let pending = self.ux.rot_pending;
@@ -573,87 +557,20 @@ impl Win {
                 sheet::title(ui, t(Key::RotTitle), "");
                 card::form(ui, |ui, f| {
                     if stage == Stage::Behind {
-                        f.note(ui, t(Key::FaultWhatAuditBehind));
+                        f.note(ui, crate::own::behind(&me.shell).human());
                         return;
                     }
-                    let steps = [(1, Key::RotStepKey), (2, Key::RotStepWrite), (3, Key::RotStepSweep), (4, Key::RotStepChain)];
-                    let many = me.shell.basis_chains().len() > 1;
-                    let ended = stage == Stage::Done || matches!(&stage, Stage::Sweep { then: None, .. });
-                    let on_chain = match &stage {
-                        Stage::Sweep { then, .. } => then.as_deref(),
-                        s => Some(s),
-                    };
-                    let failed_row = me.shell.rot_reverted.as_ref().map(|r| (match r.step { "declare" => 1, "sweep" => 3, _ => 4 }, if r.out_of_gas() { fill2(Key::RotOutOfGas, &r.used.unwrap_or_default().to_string(), &r.limit.to_string()) } else { t(Key::RotFailedInBlock).to_string() }));
-                    let anchor_failed = |id: &str| me.shell.queue.items.iter().any(|q| q.id.eq_ignore_ascii_case(id) && matches!(q.step, crate::queue::Step::Reverted { .. }));
-                    let chain_row = |s: &Stage| -> (Mark, String) {
-                        match s {
-                            Stage::Anchoring { id } if crate::rotatex::succession_out(id, anchor_out, &out) => (Mark::Busy, t(Key::UpWaiting).to_string()),
-                            s if crate::rotatex::step_waits(s, sending) && me.shell.rot_sweep_out.is_none() => (Mark::Busy, t(Key::UpWaiting).to_string()),
-                            _ if short && !busy => (Mark::Warn, t(Key::RotNewShort).to_string()),
-                            Stage::Anchoring { id } if anchor_failed(id) => (Mark::Warn, t(Key::RotFailedInBlock).to_string()),
-                            Stage::Anchoring { .. } if unread && matches!(stage, Stage::Anchoring { .. }) => (Mark::Warn, fill1(Key::RotUnread, &first_chain.to_string())),
-                            _ => (Mark::Todo, String::new()),
+                    let home = me.home_at();
+                    for row in &step_rows {
+                        match row.at {
+                            At::Bare => {}
+                            At::Step(n) => f.key(("rot-step", &home, n)),
+                            At::Sweep(chain) => f.key(("rot-sweep", &home, chain)),
                         }
-                    };
-                    if at > 0 {
-                        for (n, k) in steps.iter().filter(|(n, _)| given.is_none() || handed_sweep || *n != 3) {
-                            let n = *n;
-                            if n == 3 {
-                                if let Stage::Sweep { chain, send, .. } = &stage {
-                                    let (mark, said) = match (held, send) {
-                                        (Some(v), _) => (Mark::Busy, fill1(Key::RotSweepOut, &me.gas_words(Some(*chain), &eth_exact(v)))),
-                                        _ if crate::rotatex::step_waits(&stage, sending) => (Mark::Busy, t(Key::UpWaiting).to_string()),
-                                        _ if unread => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
-                                        (None, Some(v)) => (Mark::Todo, fill1(if handed.is_some() { Key::RotSweepOutSend } else { Key::RotSweepSend }, &me.gas_words(Some(*chain), &eth_exact(*v)))),
-                                        _ if busy => (Mark::Busy, t(Key::RotReading).to_string()),
-                                        _ => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
-                                    };
-                                    if many {
-                                        let _ = f.info(ui, t(*k), card::Show::Mark(Mark::Todo, ""));
-                                        let _ = f.info(ui, &crate::readnets::chain_name(*chain, None), card::Show::Mark(mark, &said));
-                                    } else {
-                                        let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
-                                    }
-                                } else if at > 3 && !crate::action::sweep_open(&me.shell) {
-                                    let rows = swept_rows(me);
-                                    match rows.as_slice() {
-                                        [(_, said)] if !many => {
-                                            let _ = f.info(ui, t(*k), card::Show::MarkAmount(Mark::Ok, said));
-                                        }
-                                        _ => {
-                                            let _ = f.info(ui, t(*k), card::Show::Mark(Mark::Ok, ""));
-                                            for (chain, said) in rows {
-                                                let _ = f.info(ui, &crate::readnets::chain_name(chain, None), card::Show::MarkAmount(Mark::Ok, &said));
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    let _ = f.info(ui, t(*k), card::Show::Mark(Mark::Todo, ""));
-                                }
-                                if let Some((3, said)) = &failed_row {
-                                    let _ = f.info(ui, t(Key::RotLastSend), card::Show::Mark(Mark::Warn, said));
-                                }
-                                continue;
-                            }
-                            let (mark, said) = if ended || (n < at && n != 4) {
-                                (Mark::Ok, String::new())
-                            } else if n == 4 {
-                                on_chain.filter(|_| at >= 3).map(chain_row).unwrap_or((Mark::Todo, String::new()))
-                            } else if n == at {
-                                match &stage {
-                                    Stage::Unread { .. } if busy => (Mark::Busy, t(Key::RotReading).to_string()),
-                                    Stage::Unread { chain, .. } => (Mark::Warn, fill1(Key::RotUnread, &chain.to_string())),
-                                    s if crate::rotatex::step_waits(s, sending) => (Mark::Busy, t(Key::UpWaiting).to_string()),
-                                    _ => (Mark::Todo, String::new()),
-                                }
-                            } else {
-                                (Mark::Todo, String::new())
-                            };
-                            let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
-                            if let Some((_, said)) = failed_row.as_ref().filter(|(row, _)| *row == n && !ended) {
-                                let _ = f.info(ui, t(Key::RotLastSend), card::Show::Mark(Mark::Warn, said));
-                            }
-                        }
+                        let _ = match &row.said {
+                            StepSaid::Words(said) => f.info(ui, &row.title, card::Show::Mark(row.mark, said)),
+                            StepSaid::Amount(said) => f.info(ui, &row.title, card::Show::MarkAmount(row.mark, said)),
+                        };
                     }
                     if let Some(n) = next.or(current.filter(|_| at >= 3 && given.is_none())) {
                         let _ = f.info(ui, t(Key::RotNewKey), card::Show::Copy(&n.hex()));
@@ -905,23 +822,17 @@ impl Win {
         if !self.ux.upgrade_open {
             return;
         }
-        let stage = self.shell.upgrade.clone().unwrap_or(crate::upgradex::Stage::Nothing);
-        let at = stage.step().unwrap_or(0);
-        let auto = self.ux.upgrade_auto;
-        let early = self.shell.failed.get(&crate::task::Kind::Anchor).is_some_and(|f| f.which() == Some(crate::fault::Known::TooEarly));
-        let leg = crate::upgradex::leg(&stage, &self.shell.queue);
-        let read = self.shell.upgrade.is_some() && crate::upgradex::known(self.shell.upgrade_read, leg);
+        let auto = self.beat.upgrade_auto;
+        let u = self.seen().upgrade(auto);
+        let (stage, read) = (u.stage.clone(), u.read);
         if read && !auto && !matches!(stage, crate::upgradex::Stage::Done | crate::upgradex::Stage::Handed | crate::upgradex::Stage::Nothing) && self.ux.upgrade_cost_for.as_ref() != Some(&stage) {
             if self.note(Action::UpgradeCost) != Applied::Refused(crate::task::Kind::Rotate) {
                 self.ux.upgrade_cost_for = Some(stage.clone());
             }
         }
-        let cost = crate::upgradex::cost_now(&stage, read, leg, self.shell.upgrade_cost.as_ref());
-        let costing = !read || self.shell.tasks.in_flight(crate::task::Kind::Rotate);
-        let stopped = self.shell.failed.clone();
+        let u = self.seen().upgrade(auto);
         let (mut go, mut close) = (false, false);
-        let handed = stage == crate::upgradex::Stage::Handed;
-        let done = stage == crate::upgradex::Stage::Done;
+        let (handed, done) = (u.handed, u.done);
         let out = sheet::show(
             ctx,
             sheet::Spec::new("upgrade", tk::SHEET_W),
@@ -934,38 +845,16 @@ impl Win {
                         f.note(ui, t(Key::FaultNextUpgradeHanded));
                         return;
                     }
-                    let steps = [Key::UpStepOld, Key::UpStepClose, Key::UpStepGenesis, Key::UpStepWrite];
-                    for (i, k) in steps.iter().enumerate() {
-                        let n = i + 1;
-                        let (mark, said) = if n < at || done {
-                            (Mark::Ok, String::new())
-                        } else if n == at {
-                            match &stage {
-                                crate::upgradex::Stage::Anchor { owed } => (if auto { Mark::Busy } else { Mark::Todo }, fill1(Key::UpOwed, &owed.to_string())),
-                                crate::upgradex::Stage::Closing { .. } | crate::upgradex::Stage::Continuing { .. } => {
-                                    let leg = leg.unwrap_or(crate::upgradex::Leg::Unsent);
-                                    let mark = if leg == crate::upgradex::Leg::Out || auto || early { Mark::Busy } else { Mark::Todo };
-                                    (mark, t(crate::upgradex::leg_words(leg, early)).to_string())
-                                }
-                                _ => (if auto { Mark::Busy } else { Mark::Todo }, String::new()),
-                            }
-                        } else {
-                            (Mark::Todo, String::new())
-                        };
-                        let _ = f.info(ui, t(*k), card::Show::Mark(mark, &said));
+                    let home = me.home_at();
+                    for (i, (k, mark, said)) in u.steps.iter().enumerate() {
+                        f.key(("upgrade-step", &home, i + 1));
+                        let _ = f.info(ui, t(*k), card::Show::Mark(*mark, said));
                     }
-                    if !auto && !done {
-                        match cost {
-                            Some((txs, wei)) if txs > 0 => f.note(ui, &fill2(Key::UpConfirmSends, &txs.to_string(), &me.basis_fee_words(wei))),
-                            Some(_) => {}
-                            None if costing => f.note(ui, t(Key::PeekReading)),
-                            None => {}
-                        }
+                    if let Some(note) = &u.note {
+                        f.note(ui, note);
                     }
-                    if !auto && !done {
-                        if let Some(f2) = crate::upgradex::WALKED.iter().find_map(|k| stopped.get(k)).filter(|f| f.which() != Some(crate::fault::Known::TooEarly)) {
-                            let _ = f.info(ui, t(Key::UpStopped), card::Show::Mark(Mark::Bad, &f2.human()));
-                        }
+                    if let Some(why) = &u.stopped {
+                        let _ = f.info(ui, t(Key::UpStopped), card::Show::Mark(Mark::Bad, why));
                     }
                 });
             },
@@ -974,7 +863,7 @@ impl Win {
                     close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
                 } else {
                     if !auto {
-                        go = page::Page::new().primary_why(ui, t(Key::UpConfirmGo), cost.is_some(), t(Key::PeekReading)).1.clicked();
+                        go = page::Page::new().primary_why(ui, t(Key::UpConfirmGo), u.cost.is_some(), t(Key::PeekReading)).1.clicked();
                     }
                     close = foot_leave(ui, t(Key::WizLater), true);
                 }
@@ -984,7 +873,7 @@ impl Win {
             self.ux.upgrade_open = false;
             self.ux.upgrade_put_away = true;
         } else if go {
-            self.ux.upgrade_auto = true;
+            self.beat.upgrade_auto = true;
             for k in crate::upgradex::WALKED {
                 self.shell.failed.remove(&k);
             }
@@ -993,31 +882,16 @@ impl Win {
     }
 
     pub(super) fn upgrade_walk(&mut self, now: f64) {
-        use crate::upgradex::{Stage, Walk};
-        if !self.ux.upgrade_auto {
-            return;
-        }
-        let stage = self.shell.upgrade.clone().unwrap_or(Stage::Nothing);
-        match crate::upgradex::walk(&crate::action::upgrade_seen(&self.shell, stage)) {
-            Walk::Stop => self.ux.upgrade_auto = false,
-            Walk::Hold => {}
-            Walk::Estimate(n) => {
-                self.act_said(Action::EstimateGas { count: n }, Some(Key::UpTitle), now);
-            }
-            Walk::Send(n) => {
-                self.act_said(Action::SendBatch { count: n }, Some(Key::UpTitle), now);
-            }
-            Walk::Upgrade => {
+        match turn::upgrade_step(&self.shell, &mut self.beat, now) {
+            Some(Action::Upgrade) => {
                 if let Applied::Trouble(_) = self.act(Action::Upgrade, now) {
-                    self.ux.upgrade_auto = false;
+                    self.beat.upgrade_auto = false;
                 }
             }
-            Walk::Audit => {
-                if now - self.ux.upgrade_read_at > 5.0 {
-                    self.ux.upgrade_read_at = now;
-                    let _ = self.act_said(Action::Audit, Some(Key::UpTitle), now);
-                }
+            Some(a) => {
+                self.act_said(a, Some(Key::UpTitle), now);
             }
+            None => {}
         }
     }
 
@@ -1247,7 +1121,7 @@ impl Win {
         let name = self.typed.work_note.trim().to_string();
         let hex = content.as_ref().filter(|_| batch.is_empty()).map(|x| x.hex());
         let go = t(self.anchor_key());
-        let cost = t(if self.shell.settings.auto_anchor { Key::U3CostSendNext } else { Key::U3CostQueue });
+        let cost = self.seen().cost_said();
         let (mut commit, mut back) = (false, false);
         let out = sheet::show(
             ctx,
@@ -1359,10 +1233,7 @@ impl Win {
             self.ux.u3.estimate_from = self.ux.now;
         }
         let asking = self.ux.u3.send_after_estimate == Some(count);
-        let gas = self.shell.gas.filter(|(n, _)| *n == count && !asking).map(|(_, g)| g);
-        let cap_say = self.fee_words(self.shell.gas_lane.as_ref().map(|(c, _)| *c).or(self.shell.settings.chain_id()), self.shell.fees.unwrap_or_else(zikaron_anchor::send::Fees::fallback).cap_wei());
-        let fees_now = self.shell.fees;
-        let fees_left = self.shell.fees_left.clone();
+        let q = self.seen().quote(count, asking, self.ux.u3.follow.as_deref());
         let phase = if sending {
             self.phase_of(crate::task::Kind::Anchor)
         } else if out || asking {
@@ -1370,8 +1241,6 @@ impl Win {
         } else {
             Phase::Idle
         };
-        let first = fill1(Key::U3FirstN, &count.to_string());
-        let then = self.ux.u3.follow.clone().filter(|e| self.goes_later(e, count)).map(|e| fill1(Key::PsSendThen, &super::persona::row_named(&self.shell, &e)));
         let title = match self.card_step() {
             Some((k, n)) => format!("{} {k}/{n}", t(Key::U3SendTitle)),
             None => t(Key::U3SendTitle).to_string(),
@@ -1387,27 +1256,26 @@ impl Win {
             |ui, _me| match &failed {
                 None => {
                     sheet::title(ui, &title, "");
-                    let gas_say = gas.map(|g| g.to_string()).unwrap_or_default();
                     card::form(ui, |ui, f| {
-                        let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&first));
-                        if let Some(then) = &then {
+                        let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&q.first));
+                        if let Some(then) = &q.then {
                             let _ = f.info(ui, then, card::Show::Empty(""));
                         }
-                        let _ = f.info(ui, t(Key::U3GasUsed), if gas.is_some() { card::Show::Mono(&gas_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
-                        let _ = f.info(ui, t(Key::U3FeeCap), if gas.is_some() { card::Show::Mono(&cap_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
+                        let _ = f.info(ui, t(Key::U3GasUsed), q.gas.as_deref().map(card::Show::Mono).unwrap_or(card::Show::Empty(t(Key::U3Estimating))));
+                        let _ = f.info(ui, t(Key::U3FeeCap), if q.gas.is_some() { card::Show::Mono(&q.cap) } else { card::Show::Empty(t(Key::U3Estimating)) });
                     });
-                    if let (Some(_), Some(k)) = (gas, crate::chainx::fee_source_line(fees_now.as_ref())) {
-                        zikaron_ui::callout::callout(ui, t(k));
+                    if let Some(source) = q.source {
+                        zikaron_ui::callout::callout(ui, source);
                     }
-                    if gas.is_some() && !fees_left.is_empty() {
-                        zikaron_ui::callout::callout(ui, &fill1(Key::U3FeeLeftNodes, &fees_left.join(" · ")));
+                    if let Some(left) = &q.left {
+                        zikaron_ui::callout::callout(ui, left);
                     }
                 }
                 Some((title, why, next, raw)) => {
                     sheet::title(ui, t(*title), "");
                     err_call(ui, "no-estimate", why, next, "", "");
                     card::form(ui, |ui, f| {
-                        let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&first));
+                        let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&q.first));
                         if !raw.is_empty() {
                             details_row(ui, f, "no-estimate-details", &[(t(Key::U3NoEstimateWhy), Val::mono(raw.clone()))]);
                         }
@@ -1416,7 +1284,7 @@ impl Win {
             },
             |ui, me| {
                 if failed.is_none() {
-                    go = page::Pen::new().press_long_saying(ui, t(Key::U3SendGo), busy, gas.is_some() && !sending, phase).clicked();
+                    go = page::Pen::new().press_long_saying(ui, t(Key::U3SendGo), busy, q.gas.is_some() && !sending, phase).clicked();
                     close = foot_cancel(ui, !sending);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| me.stage_line(ui, crate::task::Kind::Anchor));
                 } else {
@@ -1451,42 +1319,31 @@ impl Win {
     }
 
     fn bump_sheet(&mut self, ctx: &egui::Context, tx: &str, now: f64) {
-        let offer = self.shell.stuck.clone().filter(|s| s.txs.last().map(String::as_str) == Some(tx));
-        let Some(stuck) = offer else {
+        let Some(x) = self.seen().bump(tx) else {
             self.ux.u3.confirm = None;
             self.ux.u3.bump_press = None;
             return;
         };
-        let (fees, base_now, unheld) = match stuck.offer {
-            crate::task::Offer::Resend { fees, base_now } => (fees, base_now, false),
-            crate::task::Offer::Unheld { fees, base_now } => (fees, base_now, true),
-            _ => {
-                self.ux.u3.confirm = None;
-                self.ux.u3.bump_press = None;
-                return;
-            }
-        };
-        let entries = self.shell.queue.items.iter().filter(|q| q.step.awaited().is_some_and(|(t, _)| t == stuck.txs)).count();
+        let unheld = x.unheld;
         let waiting = self.ux.u3.bump_press.is_some();
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
             sheet::Spec::new("bump", tk::SHEET_W),
             self,
-            |ui, me| {
+            |ui, _me| {
                 sheet::title(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpTitle }), "");
-                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), zikaron_anchor::send::Fees { max_fee: per_gas, ..fees }.at_gas(stuck.sent.gas_limit));
                 card::form(ui, |ui, f| {
-                    let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&entries.to_string()));
-                    if !unheld {
-                        let _ = f.info(ui, t(Key::U3BumpOldCap), card::Show::Mono(&at_gas(stuck.sent.max_fee)));
+                    let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&x.entries.to_string()));
+                    if let Some(old) = &x.old {
+                        let _ = f.info(ui, t(Key::U3BumpOldCap), card::Show::Mono(old));
                     }
-                    let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&at_gas(base_now)));
-                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&me.fee_words(Some(stuck.chain), fees.cap_wei())));
-                    details_row(ui, f, "bump-details", &[(t(Key::U3GasUsed), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
+                    let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&x.price));
+                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&x.new));
+                    details_row(ui, f, "bump-details", &[(t(Key::U3GasUsed), Val::mono(x.gas_limit.to_string())), (t(Key::SendTx), Val::mono(x.txs.join("\n")))]);
                 });
-                if !stuck.left.is_empty() {
-                    zikaron_ui::callout::callout(ui, &fill1(Key::U3FeeLeftNodes, &stuck.left.iter().map(crate::chainx::said_of).collect::<Vec<_>>().join(" · ")));
+                if let Some(left) = &x.left {
+                    zikaron_ui::callout::callout(ui, left);
                 }
             },
             |ui, _me| {
@@ -1502,9 +1359,9 @@ impl Win {
         }
         if go {
             if self.shell.tasks.in_flight(crate::task::Kind::Anchor) {
-                self.ux.u3.bump_press = Some((tx.to_string(), fees.max_fee));
+                self.ux.u3.bump_press = Some((tx.to_string(), x.cap));
             } else {
-                self.bump_go(tx.to_string(), fees.max_fee, now);
+                self.bump_go(tx.to_string(), x.cap, now);
             }
         }
     }
@@ -1559,7 +1416,7 @@ impl Win {
             t(if self.typed.g_scope.trim().is_empty() { Key::GrantSumNoScope } else { Key::GrantSumScope }).to_string(),
         ]
         .join(" \u{b7} ");
-        let cost = t(if self.shell.settings.auto_anchor { Key::U3CostSendNext } else { Key::U3CostQueue });
+        let cost = self.seen().cost_said();
         let go_label = t(self.anchor_key());
         let mut raw: Vec<(&str, Val)> = Vec::new();
         if !upstream.is_empty() {
@@ -1613,11 +1470,7 @@ impl Win {
     }
 
     fn revoke_sheet(&mut self, ctx: &egui::Context, grant: &str, now: f64) {
-        let g = self.shell.grants.as_ref().and_then(|x| x.iter().find(|r| r.id == grant).cloned());
-        let record = g.as_ref().map(|x| self.work_label(&x.work)).unwrap_or_default();
-        let window = grants::span_say(g.as_ref().and_then(|x| x.window));
-        let grantee = g.as_ref().map(|x| x.grantee.clone()).unwrap_or_default();
-        let also = g.as_ref().and_then(|x| grants::revoke_also(self.shell.grants.as_deref().unwrap_or_default(), x, false));
+        let crate::shown::send::Revoking { record, window, grantee, also } = self.seen().revoking(grant);
         let (mut go, mut close) = (false, false);
         let out = sheet::show(
             ctx,
@@ -1668,7 +1521,7 @@ impl Win {
                 err_call(ui, "clash-what", t(Key::ClashBody), t(Key::ExclusiveNote), t(Key::U3RawError), &rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>().join("\n"));
                 card::form(ui, |ui, f| {
                     for r in &rows {
-                        f.row_with(ui, Some(Mark::Bad), &fill2(Key::ClashRow, &r.seq.to_string(), &grants::span_say(r.window)), "", card::Value::Text(t(Key::ExclusiveMark)), |_| {});
+                        f.row_with(ui, Some(Mark::Bad), &fill2(Key::ClashRow, &r.seq.to_string(), &crate::shown::grants::span_say(r.window)), "", card::Value::Text(t(Key::ExclusiveMark)), |_| {});
                     }
                 });
             },
@@ -1863,7 +1716,7 @@ impl Win {
                 }
                 Applied::Trouble(f) => {
                     self.ux.sheet_shake = Some(now);
-                    self.ux.u4.import_err = Some(match self.import_face(&f) {
+                    self.ux.u4.import_err = Some(match said::import_face(&f, self.ux.u4.import_open) {
                         Some((what, next)) => (what.to_string(), next.to_string(), f.shown()),
                         None => (f.human().to_string(), f.next().to_string(), f.shown()),
                     });
@@ -1925,24 +1778,6 @@ impl Win {
             self.push(Route::Relicense, now);
         }
     }
-}
-
-fn swept_rows(me: &Win) -> Vec<(u64, zikaron_ui::layer::Amount)> {
-    use crate::rotatex::Settled;
-    let shell = &me.shell;
-    crate::action::swept_now(shell)
-        .into_iter()
-        .map(|(chain, how)| {
-            let unit = |x: &str| me.gas_words(Some(chain), x);
-            let said = match how {
-                Settled::Sent { value, .. } => no_amount(fill1(if shell.handed.is_some() { Key::RotSweepOutSent } else { Key::RotSweepSent }, &unit(&eth_exact(value)))),
-                Settled::Short { held, .. } => held_amount(held, |x| fill1(Key::RotSweepShort, &unit(x))),
-                Settled::Left { held: Some(held) } => held_amount(held, |x| fill1(Key::RotSweepLeft, &unit(x))),
-                Settled::Left { held: None } => no_amount(t(Key::RotSweepLeftUnread)),
-            };
-            (chain, said)
-        })
-        .collect()
 }
 
 fn at_once(stage: &crate::rotatex::Stage) -> bool {

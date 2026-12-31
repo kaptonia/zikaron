@@ -225,7 +225,7 @@ fn a_keys_file_the_window_starts_with_keys_a_row_left_without_one() {
     }
 }
 
-use super::a8_send::{chain, node, Node, Reply, PLENTY};
+use super::send_gates::{chain, node, Node, Reply, PLENTY};
 use app::task::{Done, Kind};
 
 const CAPPED: &str = "{\"code\":-32012,\"message\":\"ErrGetLogsExceededMaxAllowedRange\",\"data\":\"maxAllowedRange 30000 requestRange 376868\"}";

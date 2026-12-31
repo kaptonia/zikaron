@@ -884,7 +884,7 @@ pub fn reseated(id: &str, from: &str, queued: usize) -> Reply {
     done(vec![(key::ENTRY_ID, word(id)), (key::FROM, word(from)), (key::REWRITTEN, Value::Bool(!id.eq_ignore_ascii_case(from))), (key::QUEUED, Value::Int(queued as u64))])
 }
 
-fn held_rows(held: &[crate::vaultx::Held], rejected: &[crate::verifyx::Rejected]) -> Reply {
+pub(crate) fn held_rows(held: &[crate::vaultx::Held], rejected: &[crate::verifyx::Rejected]) -> Reply {
     let window = |w: Option<(u64, u64)>| w.map(|(a, b)| Value::Arr(vec![Value::Int(a), Value::Int(b)])).unwrap_or(Value::Null);
     let rows = held
         .iter()
@@ -946,7 +946,7 @@ fn chain_given(args: &[(String, String)]) -> Value {
     }
 }
 
-fn chains(settings: &crate::settings::Settings) -> Value {
+pub(crate) fn chains(settings: &crate::settings::Settings) -> Value {
     Value::Arr(
         settings
             .chains
@@ -967,7 +967,7 @@ fn chains(settings: &crate::settings::Settings) -> Value {
     )
 }
 
-fn kits(rows: &[crate::kitsindex::Row]) -> Value {
+pub(crate) fn kits(rows: &[crate::kitsindex::Row]) -> Value {
     Value::Arr(
         rows.iter()
             .map(|r| {

@@ -66,6 +66,11 @@ pub fn strangers(words: &[crate::secret::Secret; crate::family::WORDS]) -> [bool
     out
 }
 
+pub fn begins_a_word(typed: &str) -> bool {
+    let typed = typed.trim().to_ascii_lowercase();
+    bip39::Language::English.word_list().iter().any(|w| w.starts_with(&typed))
+}
+
 pub fn entropy_of(words: &str) -> Result<[u8; ENTROPY_BYTES], PhraseTrouble> {
     let norm: Vec<String> = words.split_whitespace().map(|w| w.to_ascii_lowercase()).collect();
     if norm.len() != crate::family::WORDS {

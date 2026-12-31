@@ -1,4 +1,5 @@
-use crate::out::{self, Answer, Said};
+use crate::codes::Key;
+use crate::out::{self, s, Answer, Said};
 use crate::sealed::Opened;
 use crate::verbs;
 use zikaron_send::batch::{self, Batch, GasAsk, Heard, Landed, Receipt, Sender, Stuck};
@@ -257,6 +258,10 @@ impl batch::Signer for Key32 {
     fn sign(&self, chain: u64, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], input: Option<Vec<u8>>, fees: zikaron_anchor::send::Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), zikaron_anchor::rpc::Trouble> {
         zikaron_anchor::send::sign_at(&self.0, chain, zikaron_anchor::send::Form::Registry, registry, hashes, input, fees, nonce)
     }
+
+    fn seal_at(&self, dir: &std::path::Path) -> Option<zikaron_send::sent::Seal> {
+        Some(zikaron_send::sent::Seal::of(&self.0, dir))
+    }
 }
 
 impl Drop for Key32 {
@@ -271,13 +276,49 @@ pub fn anchor(ledger: &str, wait: std::time::Duration) -> Answer {
         Ok(h) => h,
         Err(t) => return crate::sealed::refused(&t),
     };
-    match run(&mut home, wait) {
-        Ok(a) => a,
-        Err(f) => refused(f),
+    let mut gone: Vec<String> = Vec::new();
+    let (a, failed) = match run(&mut home, wait, &mut gone) {
+        Ok(a) => (a, None),
+        Err(f) => {
+            let on_chain = match &f {
+                Fail::Send(Trouble { why: Why::OnChain { agreed, .. }, .. }) => Some(agreed.clone()),
+                _ => None,
+            };
+            (refused(f), Some((on_chain, home.read_queue().unwrap_or_default())))
+        }
+    };
+    let (held, owed) = left_and_owed(gone, failed.as_ref().map(|(on_chain, q)| (on_chain.as_deref(), q)));
+    beside(a, &held, &owed)
+}
+
+pub fn left_and_owed(gone: Vec<String>, failed: Option<(Option<&[String]>, &zikaron_seal::queue::Queue)>) -> (Vec<String>, Vec<String>) {
+    let gone = each_once(gone);
+    let Some((on_chain, q)) = failed else { return (gone, Vec::new()) };
+    if gone.is_empty() && on_chain.is_none() {
+        return (gone, Vec::new());
+    }
+    let there = on_chain.unwrap_or_default();
+    let owed = each_once(q.items.iter().filter(|x| !x.step.in_flight() && !there.iter().any(|t| bare(t) == bare(&x.id))).map(|x| x.id.clone()).collect());
+    match on_chain.is_some() && owed.is_empty() {
+        true => (Vec::new(), Vec::new()),
+        false => (gone, owed),
     }
 }
 
-fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
+fn each_once(ids: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    ids.into_iter().filter(|id| seen.insert(bare(id))).collect()
+}
+
+pub fn beside(a: Answer, held: &[String], owed: &[String]) -> Answer {
+    let more: Vec<(Key, zikaron::json::Value)> = [(Key::Held, held), (Key::Owed, owed)].into_iter().filter(|(_, ids)| !ids.is_empty()).map(|(k, ids)| (k, zikaron::json::Value::Arr(ids.iter().map(|x| s(x)).collect()))).collect();
+    match more.is_empty() {
+        true => a,
+        false => a.with(more),
+    }
+}
+
+fn run(home: &mut Opened, wait: std::time::Duration, gone: &mut Vec<String>) -> Result<Answer, Fail> {
     let cli = home.machine_settings()?;
     zikaron_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
@@ -343,7 +384,12 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
                 Ok(s) => s,
                 Err(f) => {
                     if let Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { agreed, .. }, .. }) = &f {
-                        seen_on_chain(home, agreed, chain)?;
+                        let left = seen_on_chain(home, agreed, chain)?;
+                        let fewer = !left.is_empty();
+                        gone.extend(left);
+                        if fewer && home.read_queue()?.sendable() > 0 {
+                            return run(home, wait, gone);
+                        }
                     }
                     return Err(f);
                 }
@@ -380,17 +426,20 @@ fn again(home: &mut Opened, ground: &zikaron_seal::ground::Ground, at: &Place, i
     settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, None, wait, Some(sender), Some(nonce))
 }
 
-fn seen_on_chain(home: &Opened, agreed: &[String], chain: u64) -> Result<(), Fail> {
+fn seen_on_chain(home: &Opened, agreed: &[String], chain: u64) -> Result<Vec<String>, Fail> {
     let on_chain = leaving(&home.read_queue()?, agreed, chain);
     if !on_chain.is_empty() {
         zikaron_send::keep::follow(&Home(home), &on_chain, &[], &[], now_secs())?;
     }
-    Ok(())
+    Ok(on_chain.into_iter().map(|(id, _)| id).collect())
+}
+
+fn bare(id: &str) -> String {
+    id.trim().trim_start_matches("0x").to_ascii_lowercase()
 }
 
 pub fn leaving(q: &zikaron_seal::queue::Queue, anchored: &[String], chain: u64) -> Vec<(String, u64)> {
-    let bare = |s: &str| s.trim().trim_start_matches("0x").to_ascii_lowercase();
-    q.items.iter().filter(|x| x.chain == chain && !x.step.in_flight() && anchored.iter().any(|a| bare(a) == bare(&x.id))).map(|x| (x.id.clone(), chain)).collect()
+    q.items.iter().filter(|x| (x.chain == chain || x.chain == 0) && !x.step.in_flight() && anchored.iter().any(|a| bare(a) == bare(&x.id))).map(|x| (x.id.clone(), chain)).collect()
 }
 
 fn fail_said(f: &Fail) -> String {

@@ -116,6 +116,7 @@ pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, cra
         for (c, urls) in named {
             if let Some(x) = s.chain_mut(c) {
                 x.nodes = urls;
+                crate::own::mark_nodes(x);
             }
         }
         if anchors {

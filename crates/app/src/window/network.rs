@@ -6,19 +6,7 @@ impl Win {
         self.chain_page(ui, now);
         stagger(ui, 5, |ui| self.net_global(ui, now));
         stagger(ui, 6, |ui| self.set_publish(ui));
-        let none = || Val::text(t(Key::SetNone));
-        let s = &self.shell.settings;
-        let mut rows: Vec<(&str, Val)> = Vec::new();
-        for c in &s.chains {
-            rows.push((t(Key::BasisChain), Val::text(crate::readnets::called(c.chain_id, c.name.as_deref()).whole())));
-            rows.push((t(Key::SetRegistry), Val::mono(zikaron::hexfmt::encode(&c.registry))));
-            rows.push((t(Key::BasisFrom), Val::figure(c.from_block.to_string())));
-            rows.push((t(Key::SetNodes), if c.nodes.is_empty() { none() } else { Val::mono(c.nodes.join("\n")) }));
-        }
-        if rows.is_empty() {
-            rows.push((t(Key::BasisChain), none()));
-        }
-        stagger(ui, 8, |ui| details_card(ui, "network-details", &rows));
+        stagger(ui, 8, |ui| details_card(ui, "network-details", &self.seen().network_details()));
     }
 
     fn net_global(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -180,13 +168,4 @@ struct ProxyAsk {
     to_save: Option<String>,
     cur: usize,
     shown: usize,
-}
-
-pub(super) fn service_label(base: &str) -> Key {
-    use zikaron_anchor::rest::Service;
-    match zikaron_anchor::rest::base_of(base).map(|t| Service::of(&t.host)) {
-        Ok(Service::Etherscan) => Key::NetSvcEtherscan,
-        Ok(Service::Blockscout) => Key::NetSvcBlockscout,
-        _ => Key::NetSvcLike,
-    }
 }

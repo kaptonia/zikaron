@@ -1,52 +1,12 @@
 use super::*;
+
 use super::works::anchor_rows;
-
-pub(super) struct OtherView {
-    who: String,
-    entries: usize,
-    pub(super) timeline: Vec<crate::ledgerx::Row>,
-    grants: Vec<crate::grantx::Row>,
-    dil: Option<crate::diligx::Read>,
-    state: crate::sendx::behind::State<crate::checkx::Audit, crate::fault::Fault>,
-    seen: Option<crate::readerx::Audited>,
-}
-
-impl OtherView {
-    fn done(&self) -> Option<&crate::checkx::Audit> {
-        match &self.state {
-            crate::sendx::behind::State::Done(a) => Some(a),
-            _ => None,
-        }
-    }
-
-    fn audit(&self) -> Option<&crate::checkx::Audit> {
-        match &self.state {
-            crate::sendx::behind::State::Done(a) | crate::sendx::behind::State::Partial(a) => Some(a),
-            _ => None,
-        }
-    }
-}
+use crate::shown::verify::{other_face, OtherRow, OtherView};
 
 impl Win {
     pub(super) fn other_held(&self) -> std::sync::Arc<Option<OtherView>> {
         let grantee = self.shell.settings.role == crate::roles::Role::Grantee;
-        self.ux.other_held.get_or((self.shell.moved, grantee), || std::sync::Arc::new(self.other_view()))
-    }
-
-    fn other_view(&self) -> Option<OtherView> {
-        let (mut v, key) = if self.shell.settings.role == crate::roles::Role::Grantee {
-            let x = self.shell.diligence.clone()?;
-            let key = x.audit_key;
-            (OtherView { who: x.who.clone(), entries: x.entries, timeline: x.timeline.clone(), grants: x.grants.clone(), dil: Some(x), state: crate::sendx::behind::State::Unaudited, seen: None }, key)
-        } else {
-            match self.shell.book.clone() {
-                Some(Done::Book { who, entries, timeline, grants, audit_key, .. }) => (OtherView { who, entries, timeline, grants, dil: None, state: crate::sendx::behind::State::Unaudited, seen: None }, audit_key),
-                _ => return None,
-            }
-        };
-        v.state = self.shell.audits.state(&key);
-        v.seen = v.audit().and_then(|a| crate::readerx::Audited::of_value(&a.value));
-        Some(v)
+        self.ux.other_held.get_or((self.shell.moved, grantee), || std::sync::Arc::new(self.seen().other()))
     }
 
     pub(super) fn others_page(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -231,75 +191,30 @@ impl Win {
     }
 
     fn others_overview(&mut self, ui: &mut egui::Ui, v: &OtherView) -> bool {
-        let chain_now = self.shell.chain_now();
         let mut audit_go = false;
         let grantee = v.dil.is_some();
-        let supply = match (grantee, self.shell.book.as_ref(), v.dil.as_ref()) {
-            (false, Some(Done::Book { from, files, misses, .. }), _) => Some((from.clone(), *files, misses.clone())),
-            (true, _, Some(x)) => Some((x.from.clone(), x.files, x.misses.clone())),
-            _ => None,
-        };
-        let unobtained = matches!(supply, Some((None, _, _)));
-        let missed: Vec<crate::widex::Missed> = v.seen.as_ref().map(|s| s.missed.clone()).unwrap_or_default();
-        let deleted = crate::retractx::read(&v.timeline);
-        let works: Vec<&crate::ledgerx::Row> = v.timeline.iter().filter(|r| r.kind == zikaron_glue::book::Kind::History && !deleted.is_deleted(&r.id)).collect();
-        let last = v.seen.as_ref().and_then(|s| others_last(&v.timeline, |r| s.row(&r.id).is_some_and(|(l, _)| l == crate::ledgerx::Lamp::Anchored)));
-        let (audit, mark) = match (v.done(), v.entries) {
-            (Some(_), 0) => (t(Key::OnlyAnchors).to_string(), Mark::Todo),
-            (Some(a), _) => (label_human(&a.label), if a.label == zikaron::v2::tokens::Label::Complete.as_str() { Mark::Ok } else { Mark::Warn }),
-            (None, 0) => (t(Key::NotObtained).to_string(), Mark::Todo),
-            (None, _) => (t(Key::AuditNone).to_string(), Mark::Todo),
-        };
-        let (glyph, tint) = match mark {
+        let o = self.seen().overview(v);
+        let (glyph, tint) = match o.mark {
             Mark::Ok => (Glyph::Ok, card::Tint::Ok),
             Mark::Todo => (Glyph::Info, card::Tint::Blue),
             _ => (Glyph::Warn, card::Tint::Warn),
         };
-        let count = |n: usize| if unobtained { t(Key::NotObtained).to_string() } else { n.to_string() };
-        let when = match (v.seen.as_ref().map(|s| s.latest.map(crate::when::day)), last) {
-            (None, _) => t(Key::AuditNone).to_string(),
-            (Some(Some(d)), Some(s)) => format!("{d} \u{b7} #{s}"),
-            (Some(Some(d)), None) => d,
-            (Some(None), Some(s)) => format!("#{s}"),
-            (Some(None), None) => t(Key::None_).to_string(),
-        };
-        let works_n = count(works.len());
-        let grants_n = count(v.grants.len());
-        let sub = match v.audit() {
-            Some(a) => format!("{} \u{b7} {}", card::short(&v.who), fill1(Key::U3EntriesCount, &a.entries.to_string())),
-            None => card::short(&v.who),
-        };
-        let source = match &supply {
-            Some((Some((level, place)), files, _)) => Some(match (level, files) {
-                (crate::supplyx::Level::Remote, Some(n)) => (Mark::Ok, format!("{} \u{b7} {}", t(level_key(*level)), fill2(Key::CheckFromAddress, &width::file_name(place), &n.to_string()))),
-                _ => (Mark::Ok, t(level_key(*level)).to_string()),
-            }),
-            Some((None, _, _)) => Some((Mark::Warn, t(Key::NotObtained).to_string())),
-            None => None,
-        };
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
-                f.summary(ui, glyph, tint, &audit, None, &sub, |_| ());
-                f.facts(ui, &[(t(Key::U3Works), fact_of(&works_n, unobtained)), (t(Key::ReaderGrants), fact_of(&grants_n, unobtained)), (t(Key::U3LastAnchored), card::Fact::Mono(&when))]);
-                if let Some((_, _, misses)) = &supply {
-                    if unobtained || !misses.is_empty() {
-                        if let Some((m, whence)) = &source {
-                            let _ = f.row_with(ui, Some(*m), &fill1(Key::CheckSourceLine, whence), "", card::Value::None, |_| ());
-                        }
-                        for (level, miss) in misses {
-                            let _ = f.row_with(ui, Some(Mark::Warn), &fill2(Key::CheckMissRow, t(level_key(*level)), miss.human()), "", card::Value::None, |_| ());
-                        }
-                    }
+                f.summary(ui, glyph, tint, &o.audit, None, &o.sub, |_| ());
+                f.facts(ui, &[(t(Key::U3Works), fact_of(&o.works, o.unobtained)), (t(Key::ReaderGrants), fact_of(&o.grants, o.unobtained)), (t(Key::U3LastAnchored), card::Fact::Mono(&o.last))]);
+                for (m, said) in &o.sources {
+                    let _ = f.row_with(ui, Some(*m), said, "", card::Value::None, |_| ());
                 }
-                if unobtained {
+                if o.unobtained {
                     f.note(ui, t(Key::ReaderNoContent));
                 }
-                for m in &missed {
-                    let _ = f.info(ui, &m.name, card::Show::Mark(Mark::Warn, t(m.key())));
+                for (name, why) in &o.missed {
+                    let _ = f.info(ui, name, card::Show::Mark(Mark::Warn, why));
                 }
             });
         });
-        if !unobtained {
+        if !o.unobtained {
             stagger(ui, 3, |ui| {
                 card::section(ui, t(Key::AuditSection), "", |ui| {
                     card::form(ui, |ui, f| {
@@ -310,22 +225,11 @@ impl Win {
                 });
             });
         }
-        if let Some(x) = v.seen.as_ref().and_then(|s| s.diligence.as_ref()) {
-            let (m, said) = if x.work.is_empty() {
-                (Mark::Todo, t(Key::DoubleSaleNoWork).to_string())
-            } else if !x.window {
-                (Mark::Todo, t(Key::DoubleSaleNoWindow).to_string())
-            } else if x.clash > 0 {
-                (Mark::Bad, fill1(Key::DoubleSaleRed, &x.clash.to_string()))
-            } else if x.undecided > 0 {
-                (Mark::Warn, fill1(Key::DoubleSaleUndecided, &x.undecided.to_string()))
-            } else {
-                (Mark::Ok, t(Key::DoubleSaleGreen).to_string())
-            };
+        if let Some((m, said)) = &o.double {
             stagger(ui, 4, |ui| {
                 card::section(ui, t(Key::DoubleSale), "", |ui| {
                     card::form(ui, |ui, f| {
-                        let _ = f.info(ui, &said, card::Show::Mark(m, ""));
+                        let _ = f.info(ui, said, card::Show::Mark(*m, ""));
                     });
                 });
             });
@@ -343,76 +247,32 @@ impl Win {
         stagger(ui, 5, |ui| {
             card::section(ui, t(Key::ReaderGrants), "", |ui| {
                 card::form(ui, |ui, f| {
-                    if v.grants.is_empty() {
+                    if o.rows.is_empty() {
                         let _ = f.info(ui, t(Key::U3NoGrants), card::Show::Empty(""));
                         return;
                     }
-                    let name_of = |work: &str| {
-                        v.timeline
-                            .iter()
-                            .find(|r| r.kind == zikaron_glue::book::Kind::History && r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
-                            .map(|x| human_summary(x, chain_now))
-                            .unwrap_or_else(|| t(Key::UnnamedRecord).to_string())
-                    };
-                    for g in &v.grants {
-                        let at = v.seen.as_ref().and_then(|s| s.row(&g.id)).and_then(|(_, t)| t);
-                        let undecided = v.seen.as_ref().and_then(|s| s.grant(&g.id)).and_then(|(_, u)| u);
-                        let _ = f.line(ui, None, &name_of(&g.work), "", false, false, c(C::Ink), |ui| {
-                            ui.label(egui::RichText::new(first_anchor_say(at)).font(Type::MonoSmall.font()).color(c(C::Ink3)));
-                            ui.label(egui::RichText::new(window_short(g.window, chain_now, crate::when::zone())).font(Type::Note.font()).color(c(C::Ink2)));
-                            if let Some(w) = super::grants::link_say(&v.grants, g) {
+                    for g in &o.rows {
+                        let _ = f.line(ui, None, &g.name, "", false, false, c(C::Ink), |ui| {
+                            ui.label(egui::RichText::new(&g.first).font(Type::MonoSmall.font()).color(c(C::Ink3)));
+                            ui.label(egui::RichText::new(&g.span).font(Type::Note.font()).color(c(C::Ink2)));
+                            if let Some(w) = &g.link {
                                 ui.label(egui::RichText::new(w).font(Type::Note.font()).color(c(C::Ink2)));
                             }
-                            if let Some(u) = &undecided {
-                                ui.label(egui::RichText::new(fill1(Key::WithdrawalUndecided, &u.words())).font(Type::Note.font()).color(c(C::WarnInk)));
+                            if let Some(u) = &g.undecided {
+                                ui.label(egui::RichText::new(u).font(Type::Note.font()).color(c(C::WarnInk)));
                             }
                         });
                     }
                 });
             });
         });
-        let head = others_head(&v.timeline);
-        let mut rows: Vec<(&str, Val)> = vec![(t(Key::EntryAuthor), Val::mono(v.who.clone()))];
-        if let Some(h) = head {
-            rows.push((t(Key::AuHead), Val::mono(h)));
-        }
-        if let Some((_, said)) = &source {
-            rows.push((t(Key::LedgerSources), Val::text(said.clone())));
-        }
-        if let Some(a) = v.done() {
-            rows.push((t(Key::AuditLabel), Val::figure(a.label.clone())));
-        }
-        if let Some(x) = v.seen.as_ref().and_then(|s| s.diligence.as_ref()) {
-            rows.push((t(Key::Lineage), if x.lineage.is_empty() { Val::text(t(Key::None_)) } else { Val::mono(x.lineage.join(" \u{2192} ")) }));
-            if !x.successions.is_empty() {
-                rows.push((t(Key::TagHandover), Val::mono(x.successions.iter().map(|(seq, kind, to)| format!("#{seq} \u{b7} {kind} \u{b7} {to}")).collect::<Vec<_>>().join("\n"))));
-            }
-        }
-        stagger(ui, 6, |ui| details_card(ui, "others-lineage", &rows));
+        stagger(ui, 6, |ui| details_card(ui, "others-lineage", &o.details));
         audit_go
     }
 
     fn others_list(&mut self, ui: &mut egui::Ui, v: &OtherView) -> Option<String> {
-        let chain_now = self.shell.chain_now();
         let (listed, generation) = kept(ui.ctx(), self.shell.moved, "others-entries", v.timeline.len(), || {
-            let timeline = newest_first(&v.timeline);
-            let reading = crate::retractx::read(&timeline);
-            timeline
-                .iter()
-                .map(|row| {
-                    let (tag, summary, struck) = row_face(&timeline, &reading, row, chain_now);
-                    let r = table::Row {
-                        cells: match v.seen.as_ref().and_then(|s| s.row(&row.id)) {
-                            Some((lamp, at)) => vec![table::Cell::Seq(row.seq), table::Cell::Tag(tag.to_string()), table::Cell::Text(summary), table::Cell::Mono(first_anchor_say(at)), table::Cell::Mark(lamp_mark(lamp))],
-                            None => vec![table::Cell::Seq(row.seq), table::Cell::Tag(tag.to_string()), table::Cell::Text(summary), table::Cell::Text(String::new()), table::Cell::Text(String::new())],
-                        },
-                        click: true,
-                        gone: struck,
-                        on: false,
-                    };
-                    (r, row.id.clone())
-                })
-                .collect::<Listed>()
+            others_listed(self.seen().other_rows(v))
         });
         let cols = [table::SEQ, table::TYPE, table::col("", table::Col::Fr(1.0)), table::col("", table::Col::Px(200.0)), table::MARK];
         let hit = stagger(ui, 3, |ui| listed_table(ui, "others-entries", table::Spec::new(&cols, generation).empty(t(Key::OnlyAnchors)), &listed));
@@ -439,7 +299,7 @@ impl Win {
             card::section(ui, t(Key::BasicInfo), "", |ui| {
                 card::form(ui, |ui, f| {
                     if let Some((l, at)) = anchored {
-                        anchor_rows(ui, f, l, at, at, None);
+                        anchor_rows(ui, f, &crate::shown::works::anchoring(l, at, at, None));
                     }
                     let _ = f.info(ui, t(Key::V2RecordNo), card::Show::Mono(&format!("#{}", row.seq)));
                 });
@@ -466,131 +326,24 @@ impl Win {
         let grantee = self.shell.settings.role == crate::roles::Role::Grantee;
         self.ux.other_face.get_or((self.shell.moved, grantee, id.to_ascii_lowercase()), || {
             let held = self.other_held();
-            std::sync::Arc::new(held.as_ref().as_ref().and_then(|v| {
-                let reading = crate::retractx::read(&v.timeline);
-                v.timeline.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| {
-                    let (tag, summary, struck) = row_face(&v.timeline, &reading, r, chain_now);
-                    (r.clone(), tag, summary, struck)
-                })
-            }))
+            std::sync::Arc::new(held.as_ref().as_ref().and_then(|v| other_face(v, id, chain_now)))
         })
     }
 }
 
-pub(super) fn newest_first(rows: &[crate::ledgerx::Row]) -> Vec<crate::ledgerx::Row> {
-    let mut out = rows.to_vec();
-    out.sort_by(|a, b| (b.pos(), &a.id).cmp(&(a.pos(), &b.id)));
-    out
-}
-
-pub(super) fn others_head(rows: &[crate::ledgerx::Row]) -> Option<String> {
-    rows.iter().max_by_key(|r| r.pos()).map(|r| r.id.clone())
-}
-
-pub(super) fn others_last(rows: &[crate::ledgerx::Row], anchored: impl Fn(&crate::ledgerx::Row) -> bool) -> Option<u64> {
-    rows.iter().filter(|r| anchored(r)).max_by_key(|r| r.pos()).map(|r| r.seq)
+fn others_listed(rows: Vec<OtherRow>) -> Listed {
+    rows.into_iter()
+        .map(|r| {
+            let mut cells = vec![table::Cell::Seq(r.seq), table::Cell::Tag(r.tag.to_string()), table::Cell::Text(r.summary)];
+            cells.extend(match r.read {
+                Some((lamp, at)) => [table::Cell::Mono(at), table::Cell::Mark(lamp_mark(lamp))],
+                None => [table::Cell::Text(String::new()), table::Cell::Text(String::new())],
+            });
+            (table::Row { cells, click: true, gone: r.struck, on: false }, r.id)
+        })
+        .collect()
 }
 
 pub(super) fn fact_of(s: &str, missing: bool) -> card::Fact<'_> {
     if missing { card::Fact::Quiet(s) } else { card::Fact::Text(s) }
-}
-
-pub(super) fn level_key(l: crate::supplyx::Level) -> Key {
-    match l {
-        crate::supplyx::Level::Local => Key::SourceLocal,
-        crate::supplyx::Level::Vault => Key::SourceVault,
-        crate::supplyx::Level::Kit => Key::PageKit,
-        crate::supplyx::Level::Remote => Key::SetPublish,
-    }
-}
-
-pub(super) fn gap_words(g: &crate::checkx::Gap) -> String {
-    use crate::checkx::Gap;
-    match g {
-        Gap::NoLedger => t(Key::GapNoLedger).to_string(),
-        Gap::LedgerRefused(_) => t(Key::GapLedgerRefused).to_string(),
-        Gap::LedgerBehind => t(Key::GapLedgerBehind).to_string(),
-        Gap::NoNode => format!("{} \u{b7} {}", t(Key::NoEndpointYet), t(Key::CheckGoSettings)),
-        Gap::ChainUnread(_) => t(Key::GapChainUnread).to_string(),
-        Gap::NotYetAnchored => t(Key::GapNotYetAnchored).to_string(),
-        Gap::NoTime => t(Key::GapNoTime).to_string(),
-        Gap::NoticesUnread(w) => w.clone(),
-        Gap::Undecided(_) => String::new(),
-    }
-}
-
-pub(super) fn gap_note(g: &crate::checkx::Gap) -> Key {
-    use crate::checkx::Gap;
-    match g {
-        Gap::NoLedger => Key::NoteNoLedger,
-        Gap::LedgerRefused(_) => Key::NoteLedgerRefused,
-        Gap::LedgerBehind => Key::NoteLedgerBehind,
-        Gap::NoNode => Key::NoteNoNode,
-        Gap::ChainUnread(_) => Key::NoteChainUnread,
-        Gap::NotYetAnchored => Key::NoteNotYetAnchored,
-        Gap::NoTime => Key::NoteNoTime,
-        Gap::NoticesUnread(_) => Key::NoticesUnread,
-        Gap::Undecided(zikaron_glue::book::Undecided::OldLaw) => Key::NoteOldLaw,
-        Gap::Undecided(zikaron_glue::book::Undecided::Continued) => Key::NoteContinued,
-    }
-}
-
-pub(super) fn exclusive_key(x: crate::termsx::Exclusive) -> Key {
-    match x {
-        crate::termsx::Exclusive::Signed => Key::ExclusiveSigned,
-        crate::termsx::Exclusive::No => Key::ExclusiveNo,
-    }
-}
-
-pub(super) fn u3_check_name(token: &str) -> Key {
-    use zikaron_kit::tokens::Check as K;
-    if token == K::BadSig.as_str() {
-        Key::U3CkSig
-    } else if token == K::BrokenLedger.as_str() {
-        Key::U3CkLedger
-    } else if token == K::NotInLedger.as_str() {
-        Key::U3CkInLedger
-    } else if token == K::Unanchored.as_str() {
-        Key::U3CkAnchored
-    } else if token == K::Expired.as_str() {
-        Key::U3CkWindow
-    } else if token == K::Revoked.as_str() {
-        Key::U3CkNotRevoked
-    } else {
-        Key::KindOther
-    }
-}
-
-#[cfg(test)]
-pub(super) mod two_law_tests {
-    use zikaron_glue::book::Law;
-
-    pub(crate) fn row(law: Law, seq: u64, id: &str) -> crate::ledgerx::Row {
-        crate::ledgerx::Row {
-            law,
-            seq,
-            kind: zikaron_glue::book::Kind::History,
-            id: id.to_string(),
-            prev: None,
-            author: String::new(),
-            summary: String::new(),
-            lamp: crate::ledgerx::Lamp::Anchored,
-            tx: None,
-            bytes: 0,
-            work: None,
-            facts: Default::default(),
-            anchored_at: None,
-        }
-    }
-
-    #[test]
-    fn the_last_anchored_of_a_ledger_in_two_segments_is_read_by_place() {
-        let mut rows: Vec<crate::ledgerx::Row> = (0..5).map(|n| row(Law::One, n, &format!("0x0{n}"))).collect();
-        rows.extend((0..3).map(|n| row(Law::Two, n, &format!("0x1{n}"))));
-        assert_eq!(super::others_last(&rows, |_| true), Some(2), "the newer segment's #2, though the old one numbers to #4");
-        assert_eq!(super::others_last(&rows, |r| r.law == Law::One), Some(4), "only the old segment anchored: its last");
-        assert_eq!(super::others_last(&rows, |r| r.id != "0x12"), Some(1), "the newer segment's last anchored is #1 when #2 is not");
-        assert_eq!(super::others_last(&rows, |_| false), None);
-        assert_eq!(super::others_last(&rows, |_| true), rows.iter().find(|r| Some(r.id.clone()) == super::others_head(&rows)).map(|r| r.seq), "the same place as the head of the page");
-    }
 }

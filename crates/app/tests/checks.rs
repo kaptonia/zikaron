@@ -58,6 +58,10 @@ fn read_src_file(name: &str) -> std::io::Result<String> {
     Ok(out)
 }
 
+fn face_src() -> String {
+    ["window.rs", "shown.rs", "turn.rs"].map(|f| read_src_file(f).unwrap_or_else(|_| panic!("{f} reads"))).join("\n")
+}
+
 fn shipped() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(src()).expect("src/ reads") {
@@ -447,7 +451,7 @@ fn every_legal_action_names_the_verb_it_equals() {
 
 #[test]
 fn the_frame_never_touches_the_disk() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let code = code_only(&text);
     for needle in ["usage()", ".survey()", "read_dir", "std::fs::", "metadata("] {
         assert!(!code.contains(needle), "window.rs 里有 {needle}:读盘要走后台那一趟");
@@ -658,7 +662,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
         let mut sites = 0usize;
         let mut beside = false;
         for name in [
-            "action.rs", "window.rs", "keystore.rs", "entryx.rs", "sign.rs", "mirror.rs",
+            "action.rs", "window.rs", "shown.rs", "turn.rs", "keystore.rs", "entryx.rs", "sign.rs", "mirror.rs",
             "firstrun.rs", "key.rs", "ledgerx.rs", "anchorx.rs", "queue.rs", "auditx.rs",
         ] {
             let t = code_only(&read_src_file(name).expect("读不出源"));
@@ -775,7 +779,7 @@ fn no_point_on_the_checklist_asks_about_a_directory_the_product_never_makes() {
         !code_only(&mirror).contains("pub fn slot("),
         "那一处问从不建的目录的函数该没有了"
     );
-    let window = read_src_file("window.rs").expect("读不出 window.rs");
+    let window = face_src();
     for name in ["fn checklist(", "fn backup_point("] {
         let body = window
             .split(name)
@@ -784,6 +788,7 @@ fn no_point_on_the_checklist_asks_about_a_directory_the_product_never_makes() {
             .split("\n    fn ")
             .next()
             .and_then(|b| b.split("\n    pub(super) fn ").next())
+            .and_then(|b| b.split("\n    pub fn ").next())
             .expect("函数体");
         for w in ["join(", "is_dir", "is_file", "exists(", "read_dir", "std::fs::"] {
             assert!(!body.contains(w), "{name} 里有 {w}:这两处一处盘也不许碰");
@@ -859,7 +864,7 @@ fn the_way_out_of_an_empty_locked_box_and_the_key_that_offers_it_ask_one_questio
     let asked = body.find("recoverable(v)");
     let removed = body.find("remove_file");
     assert!(asked.is_some() && removed.is_some() && asked < removed, "`reset_empty` 要先问再删");
-    let win = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let win = code_only(&face_src());
     assert_eq!(
         win.matches("!self.shell.vault_recoverable").count(),
         1,
@@ -891,12 +896,12 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
             assert!(!keys, "还没有库时钥也拿不到");
         }
     }
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let code = code_only(&text);
     assert_eq!(
         code.matches("vault.gate_up()").count() + code.matches("state.gate_up()").count(),
-        6,
-        "问「门在不在」的该是六处,都过 `State::gate_up`(现读到的不是六处)"
+        7,
+        "问「门在不在」的该是七处,都过 `State::gate_up`(现读到的不是七处)"
     );
     assert!(
         !code.contains("if !self.shell.unlocked() {"),
@@ -1066,7 +1071,7 @@ fn the_two_languages_carry_the_same_key_set() {
 
 #[test]
 fn the_window_carries_no_sentence_of_its_own() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     for (i, l) in text.lines().enumerate() {
         if l.trim_start().starts_with("//") {
             continue;
@@ -2430,21 +2435,22 @@ fn hiding_local_deletions_is_saved_to_the_home_and_only_filters_the_two_lists() 
     assert!(!app::settings::Settings::read(shell.home.as_ref().unwrap()).expect("读回").hide_local_deletions);
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
-    for (name, list) in [("works.rs", "let listed: Listed = works"), ("ledger.rs", "let shown: Vec<&crate::ledgerx::Row>")] {
-        let text = std::fs::read_to_string(format!("{}/src/window/{name}", env!("CARGO_MANIFEST_DIR"))).expect("读源");
+    for (name, list) in [("works.rs", "pub fn works("), ("ledger.rs", "pub fn entries(")] {
+        let of = |dir: &str| std::fs::read_to_string(format!("{}/src/{dir}/{name}", env!("CARGO_MANIFEST_DIR"))).expect("读源");
+        let text = of("shown");
         let at = text.find(list).unwrap_or_else(|| panic!("{name} 没有列表"));
-        let from = text[..at.saturating_sub(700)].len();
-        let head = &text[from..at + 200];
-        assert!(head.contains("settings.hide_local_deletions") && head.contains("lamp.local()"), "{name} 的列表按设置滤掉本机删除那一对");
+        let body = &text[at..text[at..].find("\n    }\n").map(|e| at + e).unwrap_or(text.len())];
+        assert!(body.contains("hide: bool") && body.contains("!(hide && ") && body.contains("lamp.local()"), "{name} 的列表按递进来的那一位滤掉本机删除那一对");
+        assert!(of("window").contains("let hide = self.seen().hides_local();"), "{name} 的列表递进去的是设置里那一位");
     }
     let mut readers = 0;
-    for entry in std::fs::read_dir(format!("{}/src", env!("CARGO_MANIFEST_DIR"))).unwrap().chain(std::fs::read_dir(format!("{}/src/window", env!("CARGO_MANIFEST_DIR"))).unwrap()) {
+    for entry in std::fs::read_dir(format!("{}/src", env!("CARGO_MANIFEST_DIR"))).unwrap().chain(std::fs::read_dir(format!("{}/src/window", env!("CARGO_MANIFEST_DIR"))).unwrap()).chain(std::fs::read_dir(format!("{}/src/shown", env!("CARGO_MANIFEST_DIR"))).unwrap()) {
         let path = entry.unwrap().path();
         if path.extension().map(|e| e == "rs").unwrap_or(false) {
             readers += std::fs::read_to_string(&path).unwrap().matches("settings.hide_local_deletions").count();
         }
     }
-    assert_eq!(readers, 3, "只有两个列表与设置页读它");
+    assert_eq!(readers, 1, "读它只在一处,两个列表与设置页都问那一处");
 }
 
 #[test]
@@ -2542,7 +2548,7 @@ fn the_wizard_never_stands_past_the_identity_step_without_an_identity() {
     for s in Step::ALL {
         assert_eq!(with_key.gate(s), s, "有身份有口令时去 {s:?} 就是 {s:?}");
     }
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let at_gate = text.find("let step = pr.gate(want);").expect("向导弹层里要过 Progress::gate");
     let at_draw = text.find("covers::cover(ctx, \"wizard\"").expect("the wizard's cover");
     assert!(at_gate < at_draw, "门要在画弹层之前过");
@@ -2560,7 +2566,7 @@ fn only_gas_and_backup_may_be_postponed_in_the_wizard() {
     }
     assert!(Step::Genesis.deferrable(Role::Author), "记录者创建账本可后做");
     assert!(Step::Genesis.deferrable(Role::Grantee), "使用方创建账本可后做");
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let code = code_only(&text);
     assert_eq!(code.matches("step.deferrable(role)").count(), 1, "「以后再说」那一枚键问 Step::deferrable,别处不另拼");
     assert!(!code.contains("matches!(step, Step::Key | Step::Pin)"), "不许再各自拼哪几步能跳");
@@ -2713,7 +2719,7 @@ fn a_backup_counts_only_when_the_file_is_really_on_disk() {
     for writes in ["write(", "std::fs::write", "remove_file", "mark("] {
         assert!(!body.contains(writes), "读数口改了盘上的东西:{writes}");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert_eq!(window.matches("crate::identity::backup_seen").count(), 1, "脸上只许在开层那一刻问一处");
     assert!(window.contains("self.shell.backup_seen"), "身份卡读换手那一刻存下的那一格");
     assert_eq!(shell.matches("crate::identity::backup_seen").count(), 1, "换手那一处问一次");
@@ -2758,7 +2764,7 @@ fn which_seat_signs_which_domain_is_said_in_exactly_one_place() {
     for wrong in ["shell.settings.role == crate::roles::Role::Grantee &&", "role != crate::roles::Role::Author {"] {
         assert!(!code.contains(wrong), "动作段里又自己拼了一次席位判:{wrong}");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains("crate::sign::seat_may(seat, *u)"), "脸上那一行该照闭表现算");
 }
 
@@ -2893,7 +2899,7 @@ fn where_a_thing_lands_is_judged_in_one_place_and_says_why() {
     let home = code_only(&read_src_file("home.rs").expect("读不出 home.rs"));
     assert_eq!(home.matches("pub fn choose(").count(), 1, "落处那一问只许一处判");
     assert_eq!(home.matches("fn numbered(").count(), 1, "往后编号那一句只许一处");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains(".why.say()"), "搬家那一处要把「为什么」说出来");
     assert_eq!(window.matches("crate::home::choose(").count(), 3, "落处那几处调用各问同一句");
     let peek = code_only(&read_src_file("peekx.rs").expect("读不出 peekx.rs"));
@@ -2902,7 +2908,7 @@ fn where_a_thing_lands_is_judged_in_one_place_and_says_why() {
 
 #[test]
 fn the_frame_body_asks_no_question_that_needs_the_disk() {
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(!window.contains("crate::identity::backup_seen("), "备份档那一笔不许在帧里读(壳上那一格由动作层摆)");
     assert_eq!(window.matches("crate::local::Ledger::open(").count(), 0, "窗子不自己开账本目录");
     let at = window.find("fn id_layer_open").expect("开层那一处");
@@ -2952,7 +2958,7 @@ fn which_identity_is_current_is_asked_in_two_named_places() {
         assert!(body.contains("crate::identity::now_row("), "{what}那一路要问那一口");
     }
     for (name, text) in shipped() {
-        if name == "identity.rs" || name == "register.rs" || name == "window.rs" || name == "shell.rs" {
+        if name == "identity.rs" || name == "register.rs" || name == "window.rs" || name == "shown.rs" || name == "shell.rs" {
             continue;
         }
         let code = code_only(&text);
@@ -3001,7 +3007,7 @@ fn boot_never_lands_on_an_empty_seat_and_the_empty_seat_is_judged_once() {
     let action = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     assert_eq!(action.matches("pub fn boot_home(").count(), 1, "开机那一趟只有一处");
     assert!(action.contains("crate::register::change_listed(crate::identity::land_at_boot)"), "开机先落席再开家");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains("crate::action::start(&mut shell)"), "窗子开机走那一处");
     let at = action.find("pub fn start(").expect("开机那一口");
     let start = &action[at..action[at..].find("\n}\n").map(|e| at + e).unwrap_or(action.len())];
@@ -3036,7 +3042,7 @@ fn body_of<'a>(code: &'a str, head: &str) -> &'a str {
 
 #[test]
 fn every_secret_field_is_the_secret_type() {
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     let s = "crate::secret::Secret";
     for (field, ty) in [
         ("id_words", format!("[{s}; 12]")),
@@ -3091,7 +3097,7 @@ fn the_twelve_boxes_are_masked_in_the_kit_and_the_gate_does_not_parse_words_each
     let input = ui("input.rs");
     assert!(body_of(&input, "pub fn secret_numbered(").contains("secret_field("), "the numbered cell is the masked field");
     assert!(body_of(&input, "fn secret_field(").contains(".password(true)"), "遮住那一格恒遮");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(!window.contains("identity::from_words("), "窗子里不许每帧解一次助记词(凑不凑得成交给动作层)");
     assert!(!window.contains("mask_grid(ui, \"gate-words\"") && !window.contains("IdShowWords"), "恢复与导入两处不设显示明文的键");
     let back = body_of(&window, "fn gate_back(");
@@ -3159,7 +3165,7 @@ fn what_the_node_said_is_dispatched_in_one_place() {
         assert!(!code.contains("got.body") && !code.contains("member(\"result\")"), "{name}:不另读一份应答");
         assert!(!code.contains("const MARKS"), "{name}:拒因表只一份,在共用层");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert_eq!(window.matches("Known::SendFailed").count(), 1, "SEND_FAILED 只在收据失败那一处说");
     assert!(app::action::receipt_failed(&app::action::receipt_state(0, 9)));
     assert!(!app::action::receipt_failed(&app::action::receipt_state(1, 9)));
@@ -3283,8 +3289,9 @@ fn a_masked_field_turns_the_input_method_off() {
 #[test]
 fn the_primary_key_reads_the_auto_anchor_setting_in_one_place() {
     assert!(!app::settings::Settings::default().auto_anchor, "自动上链默认关");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
-    let pick = body_of(&window, "fn anchor_key(");
+    let window = code_only(&face_src());
+    let shown = code_only(&read_src_file("shown.rs").expect("读不出 shown.rs"));
+    let pick = body_of(&shown, "fn anchor_key(");
     assert!(pick.contains("settings.auto_anchor") && pick.contains("Key::AnchorNowKey") && pick.contains("Key::AddToLedgerKey"));
     assert!(window.matches("self.anchor_key()").count() >= 2, "新建存证弹窗的落笔键与签发确认卡都读它");
     assert!(!window.contains("anchor_queue_only"), "表单里那一枚内存态单选撤了");
@@ -3386,7 +3393,7 @@ fn kit_names_are_judged_by_the_kit_law_in_one_place() {
     assert!(body_of(&names, "pub fn put_original(").contains("kit_rel("), "原件逐件走转写那一处");
     assert!(body_of(&kitx, "pub fn attach(").contains("attach_all(") && body_of(&kitx, "pub fn attach_all(").contains("put_original("), "附件逐件走转写那一处");
     assert!(!kitx.contains("fn kit_segment("), "转写只此一处");
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     let peek = code_only(&read_src_file("peekx.rs").expect("读不出 peekx.rs"));
     assert!(peek.contains("crate::kitx::preview_names("), "附件列表预览与出包同一处转写");
     assert!(window.contains("crate::peekx::Ask::Names"), "附件列表预览经活读");
@@ -3463,7 +3470,7 @@ fn every_grey_light_says_what_is_missing() {
     seen.dedup();
     assert_eq!(seen.len(), says.len(), "七种缺口七句话");
     assert!(says.iter().all(|(_, k)| !t(*k).is_empty()));
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains("crate::checkx::gap(&x,"), "脸上的缺口由 checkx 出,不在渲染层重算");
     let checkx = code_only(&read_crate_file("zikaron-glue", "book.rs").expect("读不出 book.rs"));
     assert!(checkx.contains("if state != State::Unknown.as_str()"), "只对未定那一态答");
@@ -3548,7 +3555,7 @@ fn every_boolean_is_the_one_toggle_from_the_kit() {
         assert!(!t.contains("ui.checkbox"), "{name} 还有一枚对勾控件");
         assert!(!t.contains(".checkbox("), "{name} 还有一枚对勾控件");
     }
-    let window = code_only(&read_src_file("window.rs").expect("读不出 window.rs"));
+    let window = code_only(&face_src());
     assert!(window.contains("f.switch(ui, t(Key::GrantExclusive), t(Key::GrantExclusiveNote), self.typed.g_exclusive"), "the exclusive flag uses the kit's switch row");
     assert!(window.contains("f.switch(ui, t(Key::SetAutoAnchor), \"\", s.auto_anchor"), "auto put on chain uses the kit's switch");
     assert!(!window.contains("Key::NoticeOn"), "「系统通知 · 已开启」那一行撤了");
@@ -3569,7 +3576,7 @@ fn side_by_side_goes_through_the_one_grid() {
 
 #[test]
 fn the_solid_red_key_is_only_on_a_confirm_card() {
-    let text = read_src_file("window.rs").expect("读不出 window.rs");
+    let text = face_src();
     let lines: Vec<&str> = text.lines().collect();
     let mut at: Vec<(usize, String)> = Vec::new();
     for (i, l) in lines.iter().enumerate() {
@@ -3687,7 +3694,7 @@ fn every_exit_effect_takes_the_gates_pass() {
         assert!(code.contains(sig), "{file}:出口那一处效果不收闸的令牌");
     }
     let gate = code_only(&read_crate_file("zikaron-send", "gate.rs").expect("读不出发送器 gate.rs"));
-    assert!(gate.contains("pub struct Pass {\n    reading: Reading,\n    root: PathBuf,\n}"), "令牌的成员须是私有的");
+    assert!(gate.contains("pub struct Pass {\n    reading: Reading,\n    root: PathBuf,\n    out: Vec<Own>,\n}"), "令牌的成员须是私有的");
     assert_eq!(gate.matches("Pass { reading").count(), 1, "令牌只在闸里造一处");
     for (name, text) in shipped() {
         assert!(!code_only(&text).contains("Pass { reading"), "{name} 自造了令牌");
@@ -3698,7 +3705,7 @@ fn every_exit_effect_takes_the_gates_pass() {
     let anchor = &batch[batch.find("pub fn anchor<").expect("发送那一口")..];
     let anchor = &anchor[..anchor.find("\n}\n").expect("发送那一口的尾")];
     let at = |needle: &str| anchor.find(needle).unwrap_or_else(|| panic!("发送那一口里没有 {needle}"));
-    let order = [at("on_chain(&b.urls"), at("funds_gate(&b, signer, fees"), at("gate::pass(&ask, end, &gate::Touches::None)"), at("sign_new(signer, &b, fees)"), at("Step::Submitted {"), at("cast(&pass,")];
+    let order = [at("on_chain(&b.urls"), at("funds_gate(&b, signer, fees"), at("gate::pass(&ask, end, &gate::Touches::None)"), at("sign_new(signer, &b, fees, "), at("Step::Submitted {"), at("cast(&pass,")];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "发交易:链上已有、余额、出口闸、签名、落在途、广播,依次:{order:?}");
 }
 
@@ -4510,6 +4517,8 @@ fn every_landing_goes_through_one_registry() {
     assert!(!code.contains("o.kind ==") && !code.contains("matches!(o.kind") && !code.contains("(o.kind, o.") && !code.contains("lands_said"), "the window's landing reads kinds through the registry");
     let draw = read_src_file("window/mod.rs").expect("window");
     assert!(code_only(&draw).contains("self.land(ctx, now);") && !code_only(&draw).contains("drain_at("), "draw takes its landings only through `land`");
+    let turn = code_only(&read_src_file("turn.rs").expect("the turn"));
+    assert_eq!((turn.matches("drain_at(").count(), code.matches("turn::landed(").count(), code.matches("drain_at(").count()), (1, 1, 0), "what lands is taken in one place, for the window and for a phone");
     let shell = read_src_file("shell.rs").expect("shell");
     assert!(code_only(&shell).contains("crate::landing::goes_back(o.kind, crate::landing::Back::Vault)"), "the shell routes passcode answers by the registry");
 }
@@ -4654,38 +4663,38 @@ mod upgrade_unread;
 mod motion_in_place;
 #[path = "checks_more/alerts_attention.rs"]
 mod alerts_attention;
-#[path = "checks_more/gaps_b10m.rs"]
-mod gaps_b10m;
-#[path = "checks_more/window_b10.rs"]
-mod window_b10;
-#[path = "checks_more/window_b10_layout.rs"]
-mod window_b10_layout;
-#[path = "checks_more/gaps_b11.rs"]
-mod gaps_b11;
-#[path = "checks_more/gaps_b12.rs"]
-mod gaps_b12;
-#[path = "checks_more/gaps_b13.rs"]
-mod gaps_b13;
+#[path = "checks_more/input_shapes.rs"]
+mod input_shapes;
+#[path = "checks_more/send_sheets.rs"]
+mod send_sheets;
+#[path = "checks_more/wizard_layout.rs"]
+mod wizard_layout;
+#[path = "checks_more/estimate_refusals.rs"]
+mod estimate_refusals;
+#[path = "checks_more/backup_index.rs"]
+mod backup_index;
+#[path = "checks_more/node_cell_locks.rs"]
+mod node_cell_locks;
 #[path = "checks_more/local_verbs.rs"]
 mod local_verbs;
-#[path = "checks_more/door_b15.rs"]
-mod door_b15;
-#[path = "checks_more/gaps_r20b1.rs"]
-mod gaps_r20b1;
-#[path = "checks_more/gaps_r20b2.rs"]
-mod gaps_r20b2;
-#[path = "checks_more/a8_gates.rs"]
-mod a8_gates;
-#[path = "checks_more/a8_send.rs"]
-mod a8_send;
+#[path = "checks_more/door_requests.rs"]
+mod door_requests;
+#[path = "checks_more/foreign_home.rs"]
+mod foreign_home;
+#[path = "checks_more/identity_secrets.rs"]
+mod identity_secrets;
+#[path = "checks_more/vault_gates.rs"]
+mod vault_gates;
+#[path = "checks_more/send_gates.rs"]
+mod send_gates;
 #[path = "checks_more/bridge.rs"]
 mod bridge;
 #[path = "checks_more/venue.rs"]
 mod venue;
-#[path = "checks_more/a8_skeleton.rs"]
-mod a8_skeleton;
-#[path = "checks_more/gaps_r21b2.rs"]
-mod gaps_r21b2;
+#[path = "checks_more/shell_skeleton.rs"]
+mod shell_skeleton;
+#[path = "checks_more/homes_landing.rs"]
+mod homes_landing;
 #[path = "checks_more/local_writes.rs"]
 mod local_writes;
 #[path = "checks_more/gate_landing.rs"]
@@ -4718,46 +4727,56 @@ mod identity_page;
 mod first_run;
 #[path = "checks_more/wiring_points.rs"]
 mod wiring_points;
+#[path = "checks_more/silent_node.rs"]
+mod silent_node;
+#[path = "checks_more/tool_params.rs"]
+mod tool_params;
+#[path = "checks_more/shared_key.rs"]
+mod shared_key;
 #[path = "checks_more/network_page.rs"]
 mod network_page;
 #[path = "checks_more/chain_pages.rs"]
 mod chain_pages;
-#[path = "checks_more/r39b2.rs"]
-mod r39b2;
+#[path = "checks_more/records_handed_in.rs"]
+mod records_handed_in;
 #[path = "checks_more/mirror_adopt.rs"]
 mod mirror_adopt;
 #[path = "checks_more/wizard_way_out.rs"]
 mod wizard_way_out;
-#[path = "checks_more/send_r23.rs"]
-mod send_r23;
-#[path = "checks_more/r30b1.rs"]
-mod r30b1;
-#[path = "checks_more/r30b2.rs"]
-mod r30b2;
-#[path = "checks_more/r30b3.rs"]
-mod r30b3;
-#[path = "checks_more/r30b4.rs"]
-mod r30b4;
+#[path = "checks_more/send_queue.rs"]
+mod send_queue;
+#[path = "checks_more/node_table_reads.rs"]
+mod node_table_reads;
+#[path = "checks_more/bilingual_evidence.rs"]
+mod bilingual_evidence;
+#[path = "checks_more/grant_packages.rs"]
+mod grant_packages;
+#[path = "checks_more/drops_and_marks.rs"]
+mod drops_and_marks;
 #[path = "checks_more/frame_turn.rs"]
 mod frame_turn;
-#[path = "checks_more/r32b5.rs"]
-mod r32b5;
-#[path = "checks_more/r30fc.rs"]
-mod r30fc;
+#[path = "checks_more/seat_homes.rs"]
+mod seat_homes;
+#[path = "checks_more/report_catches_up.rs"]
+mod report_catches_up;
 #[path = "checks_more/settled_kept.rs"]
 mod settled_kept;
 #[path = "checks_more/walks_live.rs"]
 mod walks_live;
-#[path = "checks_more/r33b2.rs"]
-mod r33b2;
-#[path = "checks_more/r34b4.rs"]
-mod r34b4;
-#[path = "checks_more/r34b7.rs"]
-mod r34b7;
-#[path = "checks_more/r34n10.rs"]
-mod r34n10;
+#[path = "checks_more/handover_and_reader.rs"]
+mod handover_and_reader;
+#[path = "checks_more/queue_placing.rs"]
+mod queue_placing;
+#[path = "checks_more/refusal_said_once.rs"]
+mod refusal_said_once;
+#[path = "checks_more/sheet_geometry.rs"]
+mod sheet_geometry;
 #[path = "checks_more/update_turn.rs"]
 mod update_turn;
+#[path = "checks_more/shown_apart.rs"]
+mod shown_apart;
+#[path = "checks_more/page_reads.rs"]
+mod page_reads;
 #[path = "checks_more/lang_turn.rs"]
 mod lang_turn;
 #[path = "checks_more/grant_links.rs"]
@@ -4892,7 +4911,9 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = zikaron::json::parse(&std::fs::read(root.join("family-components.json")).expect("the registry")).expect("the registry is JSON");
     let table = std::fs::read_to_string(root.join("FAMILY.md")).expect("the table");
-    let releases: Vec<&str> = table.split("\n## Changes in ").skip(1).collect();
+    let mut parts = table.split("\n## Changes in ");
+    let taken = numbers_named(parts.next().expect("the changes since the release"));
+    let releases: Vec<&str> = parts.collect();
     let (now, before) = releases.split_first().expect("the release's changes");
     let now = numbers_named(now);
     let mut earlier: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
@@ -4907,11 +4928,13 @@ fn a_components_number_moves_once_a_release_and_each_move_has_its_line() {
         let number = c.member("familyVersion").and_then(|v| v.as_int()).expect("a number");
         let previous = c.member("origin").and_then(|o| o.member("previous")).and_then(|v| v.as_int());
         let last = earlier.get(id).copied();
-        match now.get(id) {
+        let ours = c.member("origin").and_then(|o| o.member("by")).and_then(|v| v.as_str()) == Some("ZIKARON");
+        let line = if ours { now.get(id) } else { taken.get(id).or_else(|| now.get(id)) };
+        match line {
             None => assert_eq!(Some(number), last, "{id} has no line in this release, so it keeps the number of the last"),
             Some(lines) => {
                 assert_eq!(lines, &vec![number], "{id} moves once this release, its one line naming its number");
-                assert_eq!(previous, last, "{id}'s previous number is the last release's");
+                assert!(previous >= last && previous < Some(number), "{id}'s previous number is the last release's, or a later one another product of the family gave it: {previous:?} after {last:?}");
                 assert!(last.map_or(number == 1, |l| number > l), "{id} is past the last release's number (the highest of the family's, plus one), or new at one");
             }
         }

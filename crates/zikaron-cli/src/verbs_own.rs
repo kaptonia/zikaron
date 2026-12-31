@@ -257,6 +257,23 @@ pub const AT_DESK: [&str; 4] = ["init", "key-words", "key-primary", "vault-resea
 
 pub const HOMED_NEEDS: [(&str, &[Need]); 3] = [("history", &[Need::OneOf(&["file", "dir", "repo"])]), ("kit-export", &[Need::Flag("out")]), ("grant-package", &[Need::Flag("out")])];
 
+pub const ASKED: [(&str, &[Need]); 14] = [
+    ("grant", &[Need::Flag("grantee"), Need::Flag("work"), Need::AnyOf(&["terms", "terms-file"])]),
+    ("revoke", &[Need::Flag("grant")]),
+    ("annotate", &[Need::Flag("note")]),
+    ("retract", &[Need::Flag("subject")]),
+    ("grant-package", &[Need::Flag("grant")]),
+    ("chain-check", &[Need::Flag("hop")]),
+    ("face-home", &[Need::Flag("chain")]),
+    ("face-account", &[Need::Flag("platform"), Need::Flag("handle")]),
+    ("face-key", &[Need::Flag("address")]),
+    ("face-name", &[Need::Flag("name")]),
+    ("face-release", &[Need::Flag("subject")]),
+    ("face-reroot", &[Need::Flag("to")]),
+    ("face-origin", &[Need::Flag("from")]),
+    ("endpoints-set", &[Need::Flag("endpoint")]),
+];
+
 pub const THROUGH_HOME: [&str; 5] = ["history", "grant", "kit-export", "kit-verify", "migrate"];
 
 pub const HOME_FLAGS: [(&str, &[&str]); 5] = [

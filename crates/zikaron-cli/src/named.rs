@@ -33,6 +33,9 @@ pub fn send_refused(code: &str, detail: &str, network: bool, line: String) -> An
     if code == Code::TooEarly.as_str() {
         return crate::verbs::too_early(detail);
     }
+    if code == Code::NonceGap.as_str() {
+        return crate::verbs::nonce_gap(detail);
+    }
     let members = vec![(Key::Token, s(code)), (Key::Detail, s(detail))];
     let a = if network { out::unanswered(Reason::SendRefused, members) } else { out::denied(Reason::SendRefused, members) };
     a.telling(line)

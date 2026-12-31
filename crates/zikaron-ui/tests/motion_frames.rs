@@ -546,7 +546,7 @@ fn a_folds_height_falls_to_its_head_with_no_step_at_the_end() {
     let mut draw = |ui: &mut egui::Ui| {
         ui.add_space(40.0);
         let top = ui.cursor().min.y;
-        let _ = fold::fold(ui, "c14-fold", "详细信息", |ui| {
+        let _ = fold::fold(ui, "details-fold", "详细信息", |ui| {
             for i in 0..6 {
                 ui.label(format!("第 {i} 行"));
             }

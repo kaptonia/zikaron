@@ -857,7 +857,7 @@ fn a_retraction_the_convention_forbids_is_refused_by_name_and_not_one_byte_moves
 #[test]
 fn a_disk_failure_says_the_systems_words_in_detail() {
     use std::os::unix::fs::PermissionsExt;
-    let w = scratch("p5-io");
+    let w = scratch("disk-failure");
     let locked = w.join("locked");
     std::fs::create_dir_all(&locked).expect("建不出");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("改不了权限");

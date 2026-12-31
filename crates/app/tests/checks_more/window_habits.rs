@@ -101,7 +101,7 @@ fn the_busy_words_under_the_passcode_cells_are_centred_under_them() {
     let ctx = egui::Context::default();
     super::vault_open();
     app::keybox::lock();
-    let lead = 4.25 * 2.0 + 6.0;
+    let lead = zikaron_ui::mark::TRACK.x + zikaron_ui::tokens::S2;
     for lang in app::lang::Lang::ALL {
         app::lang::set(lang);
         for wizard in [false, true] {

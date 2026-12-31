@@ -455,7 +455,25 @@ fn without_password(c: zikaron_net::Choice) -> zikaron_net::Choice {
     }
 }
 
+static ROAD: std::sync::Mutex<Option<zikaron_net::Choice>> = std::sync::Mutex::new(None);
+
+pub struct Road(());
+
+pub fn take_road(c: zikaron_net::Choice) -> Road {
+    *ROAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+    Road(())
+}
+
+impl Drop for Road {
+    fn drop(&mut self) {
+        *ROAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 pub fn proxy_now() -> zikaron_net::Choice {
+    if let Some(c) = ROAD.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return c;
+    }
     match face_now() {
         Ok(Face::Held(choice, _)) => choice,
         Ok(Face::Shut) => LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(zikaron_net::Choice::System),

@@ -37,6 +37,7 @@ pub enum Known {
     MachineShape,
     InsufficientFunds,
     NonceUsed,
+    NonceGap,
     AlreadyPending,
     Underpriced,
     GasTooLow,
@@ -343,7 +344,7 @@ impl Known {
         }
     }
 
-    pub const ALL: [Known; 277] = [
+    pub const ALL: [Known; 278] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -381,6 +382,7 @@ impl Known {
         Known::MachineShape,
         Known::InsufficientFunds,
         Known::NonceUsed,
+        Known::NonceGap,
         Known::AlreadyPending,
         Known::Underpriced,
         Known::GasTooLow,
@@ -662,6 +664,7 @@ impl Known {
             Known::MachineShape => "MACHINE_SHAPE",
             Known::InsufficientFunds => "INSUFFICIENT_FUNDS",
             Known::NonceUsed => "NONCE_USED",
+            Known::NonceGap => "NONCE_GAP",
             Known::AlreadyPending => "ALREADY_PENDING",
             Known::Underpriced => "UNDERPRICED",
             Known::GasTooLow => "GAS_TOO_LOW",
@@ -947,6 +950,7 @@ impl Known {
             Known::MachineShape => L::FaultWhatMachineShape,
             Known::InsufficientFunds => L::FaultWhatInsufficientFunds,
             Known::NonceUsed => L::FaultWhatNonceUsed,
+            Known::NonceGap => L::FaultWhatNonceGap,
             Known::AlreadyPending => L::FaultWhatAlreadyPending,
             Known::Underpriced => L::FaultWhatUnderpriced,
             Known::GasTooLow => L::FaultWhatGasTooLow,
@@ -1230,6 +1234,7 @@ impl Known {
             Known::MachineShape => Some(L::FaultNextMachineShape),
             Known::InsufficientFunds => Some(L::FaultNextInsufficientFunds),
             Known::NonceUsed => Some(L::FaultNextNonceUsed),
+            Known::NonceGap => Some(L::FaultNextNonceGap),
             Known::AlreadyPending => Some(L::FaultNextAlreadyPending),
             Known::Underpriced => Some(L::FaultNextUnderpriced),
             Known::GasTooLow => Some(L::FaultNextGasTooLow),
@@ -1502,6 +1507,7 @@ pub fn translate(k: Known) -> (&'static str, &'static str) {
         Known::MachineShape => ("本机设置文件格式无效", "The machine settings file is malformed"),
         Known::InsufficientFunds => ("签名地址的余额不足以支付该交易的费用上限", "The signing address cannot cover this transaction's fee cap"),
         Known::NonceUsed => ("节点返回:该交易的序号已被使用", "The node reports this transaction's nonce is already used"),
+        Known::NonceGap => ("该账户在这条链上更早的一个交易序号还空着:未签名也未发送任何交易", "An earlier nonce of this account on this chain is still empty: no transaction was signed or sent"),
         Known::AlreadyPending => ("节点返回:同一交易已在交易池中", "The node reports the same transaction is already in its pool"),
         Known::Underpriced => ("节点返回:该交易的出价过低", "The node reports this transaction is underpriced"),
         Known::GasTooLow => ("节点返回:该交易的 gas 不足", "The node reports this transaction's gas is too low"),
@@ -1757,6 +1763,8 @@ pub struct Fault {
     status: Option<u16>,
     script: Option<zikaron_net::PacTrouble>,
     on_chain: Option<(Vec<String>, String, u64)>,
+    held_by_all: Vec<String>,
+    gone: Vec<String>,
     out: Option<String>,
     tails: Option<Box<crate::lang::Words>>,
     each: Vec<crate::lang::Words>,
@@ -1831,6 +1839,8 @@ impl Fault {
             status: None,
             script: None,
             on_chain: None,
+            held_by_all: Vec::new(),
+            gone: Vec::new(),
             out: None,
             machine: None,
             no_answer: false,
@@ -1888,6 +1898,18 @@ impl Fault {
         self.on_chain.as_ref()
     }
 
+    pub fn held_by_all(&self) -> &[String] {
+        &self.held_by_all
+    }
+
+    pub fn once_gone(self, gone: Vec<String>) -> Fault {
+        Fault { gone, ..self }
+    }
+
+    pub fn gone(&self) -> &[String] {
+        &self.gone
+    }
+
     pub fn out(&self) -> Option<&str> {
         self.out.as_deref()
     }
@@ -1923,7 +1945,7 @@ impl Fault {
 
     pub fn unknown(tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false, words: None }
+        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, held_by_all: Vec::new(), gone: Vec::new(), out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false, words: None }
     }
 
     pub fn class(&self) -> Class {
@@ -2216,6 +2238,7 @@ pub fn known_of_sent(c: zikaron_send::Code) -> Known {
         C::WrongChain => Known::WrongChain,
         C::InsufficientFunds => Known::InsufficientFunds,
         C::NonceUsed => Known::NonceUsed,
+        C::NonceGap => Known::NonceGap,
         C::AlreadyPending => Known::AlreadyPending,
         C::Underpriced => Known::Underpriced,
         C::GasTooLow => Known::GasTooLow,
@@ -2264,8 +2287,15 @@ impl From<zikaron_send::Trouble> for Fault {
     fn from(t: zikaron_send::Trouble) -> Fault {
         let f = match (&t.code, &t.why) {
             (zikaron_send::Code::ScanRefused, zikaron_send::Why::Scan { refused, .. }) => Fault::scan_refused(crate::lang::both_of(|| crate::chainx::said_of(&t.why)), refused),
-            (zikaron_send::Code::OnChain, zikaron_send::Why::OnChain { names, tx, block, .. }) => {
-                Fault { on_chain: Some((names.clone(), tx.clone(), *block)), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
+            (zikaron_send::Code::OnChain, zikaron_send::Why::OnChain { names, agreed, tx, block }) => {
+                Fault { on_chain: Some((names.clone(), tx.clone(), *block)), held_by_all: agreed.clone(), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
+            }
+            (zikaron_send::Code::NonceGap, zikaron_send::Why::NonceGap { next, nonce }) => {
+                let said = crate::lang::both_of(|| crate::lang::fill2(crate::lang::Key::NonceGapSaid, &next.to_string(), &nonce.to_string()));
+                Fault::known(Known::NonceGap, crate::lang::both_of(|| crate::chainx::said_of(&t.why))).said_as(Some(said))
+            }
+            (zikaron_send::Code::Underpriced, zikaron_send::Why::InTheWay { .. }) => {
+                Fault::known(Known::Underpriced, crate::lang::both_of(|| crate::chainx::said_of(&t.why))).worded(Some(crate::lang::Key::FaultWhatInTheWay), Some(crate::lang::Key::FaultNextInTheWay))
             }
             _ => Fault::known(known_of_sent(t.code), crate::lang::both_of(|| crate::chainx::said_of(&t.why))),
         };
@@ -2314,6 +2344,14 @@ impl zikaron_seal::Coded for Fault {
 #[cfg(test)]
 mod unanswered_tests {
     use super::*;
+
+    #[test]
+    fn a_price_too_low_to_replace_says_the_earlier_one_is_in_the_way() {
+        let node = || zikaron_send::Why::Text("replacement transaction underpriced".into());
+        let said = |why| Fault::from(zikaron_send::Trouble::new(zikaron_send::Code::Underpriced, why)).what_key();
+        assert_eq!(said(zikaron_send::Why::InTheWay { tx: "0x01".into(), why: Box::new(node()) }), Some(crate::lang::Key::FaultWhatInTheWay), "victim: one told to try later, whose own transaction hangs in the way");
+        assert_eq!(said(node()), Some(Known::Underpriced.what()), "a first send too cheap: as before");
+    }
 
     #[test]
     fn a_node_reached_that_refused_is_never_said_unreachable() {

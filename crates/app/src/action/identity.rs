@@ -226,7 +226,7 @@ pub(super) fn delete_identity(shell: &mut Shell, id: &str) -> Result<String, cra
     use crate::fault::{Fault, Known};
     let reg = crate::register::view()?;
     let row = reg.find(id).cloned().ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
-    let handed = !row.backed() && {
+    let handed = (!row.backed() || !crate::identity::outside_words(&row).is_empty()) && {
         let mut items: Vec<Vec<u8>> = Vec::new();
         for s in row.seats() {
             let Some(home) = row.home(s) else { continue };

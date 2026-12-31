@@ -10,6 +10,7 @@ pub enum Code {
     WrongChain,
     InsufficientFunds,
     NonceUsed,
+    NonceGap,
     AlreadyPending,
     Underpriced,
     GasTooLow,
@@ -58,7 +59,7 @@ impl Code {
         matches!(self, Code::WrongChain)
     }
 
-    pub const ALL: [Code; 49] = [
+    pub const ALL: [Code; 50] = [
         Code::NoEndpoint,
         Code::SettingsShape,
         Code::Unreachable,
@@ -67,6 +68,7 @@ impl Code {
         Code::WrongChain,
         Code::InsufficientFunds,
         Code::NonceUsed,
+        Code::NonceGap,
         Code::AlreadyPending,
         Code::Underpriced,
         Code::GasTooLow,
@@ -120,6 +122,7 @@ impl Code {
             Code::WrongChain => "WRONG_CHAIN",
             Code::InsufficientFunds => "INSUFFICIENT_FUNDS",
             Code::NonceUsed => "NONCE_USED",
+            Code::NonceGap => "NONCE_GAP",
             Code::AlreadyPending => "ALREADY_PENDING",
             Code::Underpriced => "UNDERPRICED",
             Code::GasTooLow => "GAS_TOO_LOW",
@@ -218,6 +221,8 @@ pub enum Why {
     TooEarly { chain: u64, head_time: u64, after: u64 },
     NoNodes,
     NonceUnread { node: String },
+    NonceGap { next: u64, nonce: u64 },
+    InTheWay { tx: String, why: Box<Why> },
     Scan { unanswered: Vec<Why>, refused: Vec<scan::Refusal> },
 }
 
@@ -283,6 +288,8 @@ pub fn said(w: &Why) -> String {
         Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => "no nodes".to_string(),
         Why::NonceUnread { node } => format!("{node}: nonce unreadable"),
+        Why::NonceGap { next, nonce } => format!("nextNonce={next} nonce={nonce}"),
+        Why::InTheWay { tx, why } => format!("{} tx={tx}", said(why)),
         Why::Scan { unanswered, refused } => {
             let mut parts: Vec<String> = unanswered.iter().map(said).collect();
             parts.extend(refused.iter().map(scan_tail));

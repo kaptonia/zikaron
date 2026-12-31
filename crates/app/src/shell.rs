@@ -464,7 +464,6 @@ pub struct Shell {
     pub swapping: bool,
     pub seat_wish: Option<crate::roles::Role>,
     pub identity_wish: Option<String>,
-    pub lock_pending: bool,
     pub backup_made: Option<(String, crate::backup::Summary)>,
     pub backup_peek: Option<(String, crate::backup::Summary)>,
     pub items_now: Option<u64>,
@@ -497,6 +496,12 @@ pub struct Shell {
     pub followed: bool,
 }
 
+#[cfg(target_os = "android")]
+fn documents_folder() -> String {
+    crate::platform::hosted::kept_dir()
+}
+
+#[cfg(not(target_os = "android"))]
 fn documents_folder() -> String {
     let home = crate::platform::home_dir();
     let docs = home.as_ref().map(|h| h.join("Documents")).filter(|d| d.is_dir());
@@ -695,7 +700,6 @@ impl Shell {
             swapping: false,
             seat_wish: None,
             identity_wish: None,
-            lock_pending: false,
             backup_made: None,
             backup_peek: None,
             items_now: None,
@@ -779,8 +783,10 @@ impl Shell {
     }
 
     pub fn after_unlock(&mut self) {
-        self.lock_pending = false;
         self.reread_vault();
+        if !self.unlocked() {
+            return;
+        }
         if let Some(o) = crate::local::take_opened() {
             self.faults.extend(o.troubles);
         }
@@ -938,8 +944,11 @@ impl Shell {
         }
     }
 
+    pub fn lock_waits(&self) -> bool {
+        crate::keybox::lock_waits()
+    }
+
     pub fn begin_lock(&mut self) {
-        self.lock_pending = true;
         crate::keybox::begin_lock();
         self.reread_vault();
         self.anchor = None;
@@ -1013,6 +1022,10 @@ impl Shell {
         self.vault = v;
         self.vault_recoverable = crate::keybox::recoverable().unwrap_or(true);
         self.primary = primary_reading();
+    }
+
+    pub fn seated(&self) -> Option<(&crate::identity::Row, crate::roles::Role)> {
+        self.identities.as_ref()?.now()
     }
 
     pub fn seat_identities(&mut self, reg: Option<crate::identity::Registry>) {
@@ -1106,7 +1119,7 @@ impl Shell {
         self.next_lane(usize::MAX).is_none() && !self.queue.items.is_empty() && !self.placed_now() && !self.failed.contains_key(&crate::task::Kind::Ledger)
     }
 
-    fn queue_places(&self) -> impl Fn(&str) -> Option<crate::queue::Place> + use<> {
+    pub(crate) fn queue_places(&self) -> impl Fn(&str) -> Option<crate::queue::Place> + use<> {
         let mut held = std::collections::BTreeMap::new();
         if !self.queue.items.is_empty() {
             let asked: std::collections::BTreeSet<String> = self.queue.items.iter().map(|q| q.id.to_ascii_lowercase()).collect();
@@ -1905,6 +1918,19 @@ impl Shell {
         self.aside = aside_now();
     }
 
+    pub fn reread_pens(&mut self) {
+        let mut troubles = Vec::new();
+        self.seen_pens = pens_mark();
+        self.handed_off = self.home.as_ref().and_then(|h| handed_off(h, &mut troubles));
+        self.faults.extend(troubles);
+        self.moved += 1;
+    }
+
+    pub fn seat_root(&self) -> Option<String> {
+        let (row, role) = self.identities.as_ref()?.now()?;
+        row.address(role).map(|a| a.hex())
+    }
+
     pub fn kits_here(&self) -> Option<Vec<crate::kitsindex::Row>> {
         let (rows, root) = (self.kits_index.as_ref()?, self.kits_root.as_deref()?);
         Some(rows.iter().filter(|r| r.root.eq_ignore_ascii_case(root)).cloned().collect())
@@ -2095,7 +2121,6 @@ impl Shell {
             swapping: _,
             seat_wish: _,
             identity_wish: _,
-            lock_pending: _,
             backup_made: _,
             backup_peek: _,
             items_now: _,
@@ -2659,7 +2684,9 @@ impl Shell {
                         self.leave(Keep::Anchored { root, rows, at, whole });
                     }
                     self.reconciled = Some((label.clone(), *complete, *entries));
-                    self.reconciled_at = Some(crate::when::wall_secs());
+                    if !*recounted {
+                        self.reconciled_at = Some(crate::when::wall_secs());
+                    }
                     self.pen = if *complete { Pen::Granted } else { Pen::Held };
                     let lacks = label == zikaron::v2::tokens::Label::Unproven.as_str() || !crate::auditx::rows_of(report, zikaron::v2::tokens::Key::Missing).is_empty();
                     let asked_of = |a: &AuditRead| a.mark == self.book_mark && a.label == *label && a.report == *report && a.nodes == self.endpoints;
@@ -2779,7 +2806,7 @@ impl Shell {
                     self.stuck = None;
                     self.reread(Reread::Landed);
                 }
-                Ok(Done::Submitted { tx, chain, url, ids, gas, queue }) => {
+                Ok(Done::Submitted { tx, chain, url, ids, gas, queue, .. }) => {
                     self.queue = queue.clone();
                     if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {
                         self.leave(Keep::Queue { root });
@@ -2788,7 +2815,7 @@ impl Shell {
                     self.gas_lane = None;
                     self.stuck = None;
                     self.reread(Reread::Landed);
-                    if !self.lock_pending {
+                    if !self.lock_waits() {
                         crate::action::wait_submitted(self, tx.clone(), *chain, url.clone(), ids.clone(), *gas);
                     }
                 }
@@ -2966,9 +2993,7 @@ impl Shell {
         if got.iter().any(|o| !matches!(&o.result, Ok(Done::Looked(l)) if l.still())) {
             self.sweep();
         }
-        if self.lock_pending && !self.tasks.flying().into_iter().any(|k| k.writes_local()) {
-            self.lock_pending = false;
-            crate::keybox::lock();
+        if !self.tasks.flying().into_iter().any(|k| k.writes_local()) && crate::keybox::finish_lock() {
             self.after_lock();
         }
         if self.held_dirty && !self.tasks.in_flight(crate::task::Kind::Held) {
@@ -3005,7 +3030,7 @@ impl Shell {
     }
 
     pub fn idle_tick(&mut self, last: f64, now: f64) -> bool {
-        if self.rekeying || self.lock_pending || !self.unlocked() || !crate::machine::idle_locks(&self.machine, last, now) {
+        if self.rekeying || self.lock_waits() || !self.unlocked() || !crate::machine::idle_locks(&self.machine, last, now) {
             return false;
         }
         matches!(crate::action::apply(self, crate::action::Action::Lock), crate::action::Applied::LockedUp)

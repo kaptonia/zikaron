@@ -1,6 +1,7 @@
 use crate::node::Endpoint;
 use crate::{Code, End, Facts, Trouble, Why};
 use std::path::PathBuf;
+use zikaron_anchor::nonce::Own;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Exit {
@@ -27,6 +28,9 @@ pub trait Held: Facts {
     fn placed(&self) -> Vec<Placed> {
         Vec::new()
     }
+    fn out(&self) -> Vec<Own> {
+        Vec::new()
+    }
 }
 
 impl<E: End + Facts> Held for E {
@@ -46,6 +50,23 @@ impl<E: End + Facts> Held for E {
     fn placed(&self) -> Vec<Placed> {
         End::read_queue(self).map(|q| placed_in(&q)).unwrap_or_default()
     }
+    fn out(&self) -> Vec<Own> {
+        End::read_queue(self).map(|q| out_in(&q)).unwrap_or_default()
+    }
+}
+
+pub fn out_in(q: &zikaron_seal::queue::Queue) -> Vec<Own> {
+    let mut out: Vec<Own> = Vec::new();
+    for step in q.items.iter().map(|i| &i.step) {
+        let (Some((txs, chain)), Some(nonce)) = (step.awaited(), step.nonce()) else { continue };
+        for tx in txs {
+            let Some(hash) = zikaron::hexfmt::decode(&tx).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { continue };
+            if !out.iter().any(|o| o.tx == hash) {
+                out.push(q.raw_of(&tx).and_then(Own::of_raw).unwrap_or(Own { chain: Some(chain), from: None, nonce, tx: hash }));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -285,6 +306,7 @@ pub fn tail<H: Held>(ask: &Ask, end: &H) -> Result<(Vec<String>, usize), H::Fail
 pub struct Pass {
     reading: Reading,
     root: PathBuf,
+    out: Vec<Own>,
 }
 
 impl Pass {
@@ -294,6 +316,10 @@ impl Pass {
 
     pub fn root(&self) -> &std::path::Path {
         &self.root
+    }
+
+    pub fn out(&self) -> &[Own] {
+        &self.out
     }
 
     pub fn anchors(&self) -> Vec<zikaron_glue::pack::Anchor> {
@@ -331,6 +357,6 @@ pub fn pass<H: Held>(ask: &Ask, end: &H, touches: &Touches) -> Result<Pass, H::F
         let code = r.unread_codes.first().copied().unwrap_or(Code::Unreachable);
         return Err(end.unread_on(&chains, Trouble::new(code, Why::Each(r.unread.clone())).into()));
     }
-    Ok(Pass { reading: r, root: ask.root.clone() })
+    Ok(Pass { reading: r, root: ask.root.clone(), out: end.out() })
 }
 

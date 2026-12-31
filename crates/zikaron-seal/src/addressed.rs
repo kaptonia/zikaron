@@ -329,13 +329,57 @@ fn next_segment(r: &mut dyn Read, held: &mut Option<u8>, buf: &mut Vec<u8>) -> s
     Ok(false)
 }
 
+struct Pour<'a> {
+    r: &'a mut dyn Read,
+    head: &'a [u8; HEAD],
+    sched: &'a Schedule,
+    held: Option<u8>,
+    seg: Vec<u8>,
+    last: bool,
+}
+
+fn pour(p: Pour<'_>, first: &[u8], w: &mut dyn Write) -> Result<(), Refused> {
+    let Pour { r, head, sched, mut held, mut seg, mut last } = p;
+    w.write_all(first).map_err(|e| io("write", &e))?;
+    let mut i: u32 = 0;
+    while !last {
+        i = i.checked_add(1).ok_or_else(|| Refused::Broken(i.to_string()))?;
+        last = next_segment(r, &mut held, &mut seg).map_err(|e| io("read", &e))?;
+        let mut plain = crypto::xchacha_open(&sched.key, &sched.nonce(i, last), head, &seg).ok_or_else(|| Refused::Broken(i.to_string()))?;
+        let wrote = w.write_all(&plain).map_err(|e| io("write", &e));
+        zikaron_os::wipe(&mut plain);
+        wrote?;
+    }
+    Ok(())
+}
+
+pub fn open_to(file: &Path, key: &dyn Recipient, out: &mut dyn Write) -> Result<(), Refused> {
+    let f = std::fs::File::open(file).map_err(|e| io(&format!("open {}", file.display()), &e))?;
+    let mut r = std::io::BufReader::new(f);
+    let (head, one_time) = read_head(&mut r)?;
+    let mut held = None;
+    let mut seg = Vec::new();
+    let last = next_segment(&mut r, &mut held, &mut seg).map_err(|e| io("read", &e))?;
+    if seg.len() < TAG {
+        return Err(Refused::Broken("0".into()));
+    }
+    let mut x = key.agree(&one_time).ok_or(Refused::NotRecipient)?;
+    let sched = Schedule::of(&x, &one_time, &key.public());
+    zikaron_os::wipe(&mut x);
+    let mut first = crypto::xchacha_open(&sched.key, &sched.nonce(0, last), &head, &seg).ok_or(Refused::NotRecipient)?;
+    let poured = pour(Pour { r: &mut r, head: &head, sched: &sched, held, seg, last }, &first, out);
+    zikaron_os::wipe(&mut first);
+    poured?;
+    out.flush().map_err(|e| io("write", &e))
+}
+
 pub fn open(file: &Path, keys: &[&dyn Recipient]) -> Result<Opened, Refused> {
     let f = std::fs::File::open(file).map_err(|e| io(&format!("open {}", file.display()), &e))?;
     let mut r = std::io::BufReader::new(f);
     let (head, one_time) = read_head(&mut r)?;
     let mut held = None;
     let mut seg = Vec::new();
-    let mut last = next_segment(&mut r, &mut held, &mut seg).map_err(|e| io("read", &e))?;
+    let last = next_segment(&mut r, &mut held, &mut seg).map_err(|e| io("read", &e))?;
     if seg.len() < TAG {
         return Err(Refused::Broken("0".into()));
     }
@@ -357,15 +401,7 @@ pub fn open(file: &Path, keys: &[&dyn Recipient]) -> Result<Opened, Refused> {
         zikaron_os::owner_only(&mut o);
         let out = o.open(&opened.file).map_err(|e| io("write", &e))?;
         let mut w = std::io::BufWriter::new(out);
-        w.write_all(&first).map_err(|e| io("write", &e))?;
-        let mut i: u32 = 0;
-        while !last {
-            i = i.checked_add(1).ok_or_else(|| Refused::Broken(i.to_string()))?;
-            last = next_segment(&mut r, &mut held, &mut seg).map_err(|e| io("read", &e))?;
-            let mut plain = crypto::xchacha_open(&sched.key, &sched.nonce(i, last), &head, &seg).ok_or_else(|| Refused::Broken(i.to_string()))?;
-            w.write_all(&plain).map_err(|e| io("write", &e))?;
-            zikaron_os::wipe(&mut plain);
-        }
+        pour(Pour { r: &mut r, head: &head, sched: &sched, held, seg, last }, &first, &mut w)?;
         let f = w.into_inner().map_err(|e| io("write", e.error()))?;
         f.sync_all().map_err(|e| io("write", &e))
     })();
@@ -565,6 +601,35 @@ mod tests {
         let d = scratch("forms");
         let o = open(&at(&d, "f.zkit", &out), &[&k]).unwrap();
         assert_eq!(std::fs::read(&o.file).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn opening_to_a_writer_gives_the_very_bytes_and_refuses_whatever_opening_to_a_file_refuses() {
+        let _turn = turn();
+        let d = scratch("to");
+        let k = key(3);
+        let rooms = opened_rooms();
+        let to = |name: &str, bytes: &[u8], key: &Bytes| {
+            let mut out = Vec::new();
+            open_to(&at(&d, name, bytes), key, &mut out).map(|()| out)
+        };
+        for n in [0, 1, SEGMENT - 1, SEGMENT, SEGMENT + 1, 2 * SEGMENT, 3 * SEGMENT + 17] {
+            let sealed = sealed_to(&k, &plain(n));
+            assert_eq!(to("p", &sealed, &k), Ok(plain(n)), "{n} bytes");
+        }
+        let good = sealed_to(&k, &plain(3 * SEGMENT + 100));
+        let s = SEGMENT + TAG;
+        assert_eq!(to("k", &good, &key(4)), Err(Refused::NotRecipient));
+        let mut flipped = good.clone();
+        flipped[HEAD + s + 2] ^= 1;
+        assert_eq!(to("f", &flipped, &k), Err(Refused::Broken("1".into())));
+        assert!(matches!(to("c", &good[..good.len() - 3], &k), Err(Refused::Broken(_))));
+        let swapped = [&good[..HEAD + s], &good[HEAD + 2 * s..HEAD + 3 * s], &good[HEAD + s..HEAD + 2 * s], &good[HEAD + 3 * s..]].concat();
+        assert_eq!(to("s", &swapped, &k), Err(Refused::Broken("1".into())));
+        assert!(matches!(to("l", &[&good[..], &[0u8; 20][..]].concat(), &k), Err(Refused::Broken(_))));
+        assert_eq!(to("h", &good[..HEAD], &k), Err(Refused::Broken("0".into())));
+        assert_eq!(to("n", b"plain bytes", &k), Err(Refused::NotAddressed));
+        assert_eq!(opened_rooms(), rooms, "and no folder is made on the way");
     }
 
     #[test]

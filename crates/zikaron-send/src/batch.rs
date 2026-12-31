@@ -14,6 +14,18 @@ pub trait Signer {
     fn from(&self) -> Option<[u8; 20]>;
     #[allow(clippy::too_many_arguments)]
     fn sign(&self, chain: u64, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], input: Option<Vec<u8>>, fees: Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), rpc::Trouble>;
+    fn seal_at(&self, dir: &std::path::Path) -> Option<crate::sent::Seal> {
+        let _ = dir;
+        None
+    }
+}
+
+fn own_out<E: End>(end: &E, q: &Queue, chain: u64, from: &[u8; 20], signer: &dyn Signer) -> Vec<zikaron_anchor::nonce::Own> {
+    let mut own = gate::out_in(q);
+    if let Ok(machine) = end.machine() {
+        own.extend(crate::sent::own(&machine, chain, from, &|d| signer.seal_at(d)));
+    }
+    own
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +137,7 @@ pub fn estimate(a: &GasAsk) -> Result<Estimate, Trouble> {
         NoGas::Refused((t, _)) => Trouble::new(Code::GasRefused, t.why),
         NoGas::NotText(other) => Trouble::new(Code::ChainShape, Why::GasNotText(format!("{:?}", other))),
         NoGas::Unreadable(hex) => Trouble::new(Code::ChainShape, Why::GasNotQty(hex)),
-        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::GAS_LIMIT)),
+        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::GAS_MAX)),
     })?;
     let head_time = node::head_time(eps, chain).ok().map(|(time, _, _)| time);
     let (fees, more_left) = node::fees(eps, chain);
@@ -513,7 +525,7 @@ pub fn anchor<E: End + Facts>(end: &E, b: Batch, signer: &dyn Signer, gas: Optio
     funds_gate(&b, signer, fees, &|n| end.note(n)).map_err(|t| refused(t.into(), &b.ids))?;
     let pass = gate::pass(&ask, end, &gate::Touches::None).map_err(|f| refused(f, &b.ids))?;
     end.note(Note::Stage(0));
-    let (raw, hash, nonce) = sign_new(signer, &b, fees).map_err(|t| refused(t.into(), &b.ids))?;
+    let (raw, hash, nonce) = sign_new(signer, &b, fees, &own_out(end, &disk, chain, &from, signer)).map_err(|t| refused(t.into(), &b.ids))?;
     let tx = zikaron::hexfmt::encode(&hash);
     let (out, queue) = keep::amend(end, |q| match out_on(q, &b.ids, b.chain) {
         Some(out) => Some(out),
@@ -564,7 +576,7 @@ fn earlier((txs, chain, ids): (Vec<String>, u64, Vec<String>), b: &Batch, gas: O
     Sent { tx: txs.last().cloned().unwrap_or_default(), chain, url, ids, gas, queue, earlier: true }
 }
 
-fn sign_new(signer: &dyn Signer, b: &Batch, fees: Fees) -> Result<(Vec<u8>, [u8; 32], u64), Trouble> {
+fn sign_new(signer: &dyn Signer, b: &Batch, fees: Fees, own: &[zikaron_anchor::nonce::Own]) -> Result<(Vec<u8>, [u8; 32], u64), Trouble> {
     let urls = &b.urls;
     let first = urls.first().map(NodeAddr::said).unwrap_or_default();
     let open = |url: &NodeAddr| node::endpoint_at(url.for_transport()).ok_or_else(|| Trouble::new(Code::SettingsShape, node::address_said(url.for_transport())));
@@ -572,6 +584,14 @@ fn sign_new(signer: &dyn Signer, b: &Batch, fees: Fees) -> Result<(Vec<u8>, [u8;
     let Some(from) = signer.from() else {
         return Err(last.unwrap_or_else(|| Trouble::text(Code::NoEndpoint, first)));
     };
+    let sign = |nonce: u64, taker: &str| match signer.sign(b.chain, Some(b.registry), &b.hashes, b.carried.as_ref().map(|_| b.calldata()), fees, nonce) {
+        Ok((raw, hash)) => Ok((raw, hash, nonce)),
+        Err(t) => Err(node::said_trouble(taker, &t)),
+    };
+    let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
+    if let Some(nonce) = zikaron_anchor::nonce::pick(&eps, b.chain, &from, own) {
+        return sign(nonce, urls.first().map(NodeAddr::for_transport).unwrap_or_default());
+    }
     let params = zikaron_anchor::send::nonce_params(&from);
     let mut nodes: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = Vec::new();
     let mut words: Vec<(usize, Trouble)> = Vec::new();
@@ -586,10 +606,7 @@ fn sign_new(signer: &dyn Signer, b: &Batch, fees: Fees) -> Result<(Vec<u8>, [u8;
         Ok(j) => {
             let taker = j.sources.first().cloned().unwrap_or_default();
             match j.value.as_str().and_then(node::wei).and_then(|n| u64::try_from(n).ok()) {
-                Some(nonce) => match signer.sign(b.chain, Some(b.registry), &b.hashes, b.carried.as_ref().map(|_| b.calldata()), fees, nonce) {
-                    Ok((raw, hash)) => return Ok((raw, hash, nonce)),
-                    Err(t) => return Err(node::said_trouble(&taker, &t)),
-                },
+                Some(nonce) => return sign(nonce, &taker),
                 None => last = Some(nonce_unread(&taker)),
             }
         }
@@ -759,6 +776,10 @@ fn may_go_again<E: End + Facts>(end: &E, b: &mut Batch, stuck: &Stuck, fees: Fee
     let pass = gate::pass(ask, end, &gate::Touches::None)?;
     if signer.from() != Some(stuck.from) {
         return Err(Trouble::text(Code::AddressMismatch, zikaron::hexfmt::encode(&stuck.from)).into());
+    }
+    let eps: Vec<Endpoint> = b.urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
+    if let Some(gap) = zikaron_anchor::nonce::gap(&eps, b.chain, &stuck.from, &own_out(end, &keep::read(end)?, b.chain, &stuck.from, signer), stuck.nonce) {
+        return Err(gap.trouble().into());
     }
     Ok(pass)
 }

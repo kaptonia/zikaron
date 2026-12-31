@@ -86,6 +86,10 @@ impl zikaron_send::batch::Signer for Secret {
     fn sign(&self, chain: u64, registry: Option<[u8; 20]>, hashes: &[[u8; 32]], input: Option<Vec<u8>>, fees: zikaron_anchor::send::Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), zikaron_anchor::rpc::Trouble> {
         self.with_tx_key(|k| zikaron_anchor::send::sign_at(k, chain, zikaron_anchor::send::Form::Registry, registry, hashes, input, fees, nonce))
     }
+
+    fn seal_at(&self, dir: &std::path::Path) -> Option<zikaron_send::sent::Seal> {
+        zikaron_send::one::PlainSigner::seal_at(self, dir)
+    }
 }
 
 impl zikaron_send::one::PlainSigner for Secret {

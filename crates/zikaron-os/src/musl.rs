@@ -9,9 +9,8 @@ unsafe extern "C" {
     fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
 }
 
-// SAFETY: callers pass what renameat2(2) takes: two directory descriptors and two NUL-terminated paths that live for the call; the symbol is defined once, in this crate, for the musl build only.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn renameat2(olddir: i32, from: *const std::ffi::c_char, newdir: i32, to: *const std::ffi::c_char, flags: u32) -> i32 {
+// SAFETY: callers pass what renameat2(2) takes: two directory descriptors and two NUL-terminated paths that live for the call.
+pub unsafe fn renameat2(olddir: i32, from: *const std::ffi::c_char, newdir: i32, to: *const std::ffi::c_char, flags: u32) -> i32 {
     // SAFETY: the arguments are those of renameat2(2), passed through as the kernel takes them; musl's syscall sets errno and answers -1 on failure as the C library's wrapper does.
     unsafe { syscall(SYS_RENAMEAT2, olddir as std::ffi::c_long, from, newdir as std::ffi::c_long, to, flags as std::ffi::c_long) as i32 }
 }

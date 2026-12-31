@@ -1,7 +1,7 @@
 use zikaron::json::Value;
 use zikaron_anchor::judge::{self, Missing, NoReading};
 use zikaron_anchor::rpc::{Endpoint, Trouble};
-use zikaron_anchor::send::{self, NoGas, NotSent, GAS_LIMIT};
+use zikaron_anchor::send::{self, NoGas, NotSent, GAS_MAX};
 use zikaron_anchor::wire::{self, W};
 
 fn w(s: &str) -> W {
@@ -13,11 +13,14 @@ fn estimate(answer: Result<Value, Trouble>) -> Result<u64, NoGas<Trouble>> {
 }
 
 #[test]
-fn an_estimate_is_read_once_by_its_shape_and_held_at_the_ceiling() {
+fn an_estimate_is_read_once_by_its_shape_and_held_only_to_what_a_transaction_can_carry() {
     let q = |s: &str| estimate(Ok(Value::Str(s.into())));
     assert_eq!(q("0x0"), Ok(0), "zero is a quantity (its limit is zero too: `limit_for(0) == 0`)");
-    assert_eq!(q("0x30d40"), Ok(GAS_LIMIT), "exactly the ceiling");
-    assert_eq!(q("0x30d41"), Err(NoGas::OverCap(u128::from(GAS_LIMIT) + 1)), "one past it");
+    assert_eq!(q("0x3c6f8"), Ok(247_544), "a chain that prices new state higher; victim: one whose batch is refused whole for a number written down once");
+    assert_eq!(q("0x124f80"), Ok(1_200_000), "a batch of many entries");
+    assert_eq!(q(&format!("0x{GAS_MAX:x}")), Ok(GAS_MAX), "the field's bound");
+    assert_eq!(q(&format!("0x{:x}", u128::from(GAS_MAX) + 1)), Err(NoGas::OverCap(u128::from(GAS_MAX) + 1)), "one past it");
+    assert_eq!(q(&format!("0x{:x}", u64::MAX)), Err(NoGas::OverCap(u128::from(u64::MAX))), "the widest 64-bit quantity");
     assert_eq!(q(&format!("0x{}", "f".repeat(32))), Err(NoGas::OverCap(u128::MAX)), "the widest quantity read");
     assert_eq!(q("0x00010"), Ok(16), "leading zeros read");
     for bad in ["0X10", "0x", &format!("0x1{}", "0".repeat(32)), "10", "0xzz"] {
@@ -32,32 +35,9 @@ fn an_estimate_is_read_once_by_its_shape_and_held_at_the_ceiling() {
     assert_eq!(head_net, Err(NoGas::Network(net)), "the head broke: the network's, the estimate never asked");
     let head_node = send::estimate_gas(|| Err(node.clone()), |_| Ok(Value::Str("0x1".into())), Value::Null, |t| matches!(t, Trouble::Transport(_)));
     assert_eq!(head_node, Err(NoGas::Refused(node)));
-    assert_eq!((send::limit_for(30_000), send::limit_for(133_334), send::limit_for(GAS_LIMIT)), (45_000, GAS_LIMIT, GAS_LIMIT));
-}
-
-#[test]
-fn a_plain_estimate_is_read_the_same_way_without_the_anchor_ceiling() {
-    let plain = |answer: Result<Value, Trouble>| send::estimate_plain_gas(|| Ok(0x40), |_| answer, Value::Null, |t| matches!(t, Trouble::Transport(_)));
-    let q = |s: &str| plain(Ok(Value::Str(s.into())));
-    assert_eq!(q("0x3c6f8"), Ok(247_544), "the book's declare on Sepolia");
-    assert_eq!(q("0x30d41"), Ok(u64::from(GAS_LIMIT) + 1), "one past the anchor's ceiling");
-    assert_eq!(q("0x0"), Ok(0));
-    assert_eq!(q(&format!("0x{:x}", send::PLAIN_GAS_MAX)), Ok(send::PLAIN_GAS_MAX), "the field's bound");
-    assert_eq!(q(&format!("0x{:x}", u128::from(send::PLAIN_GAS_MAX) + 1)), Err(NoGas::OverCap(u128::from(send::PLAIN_GAS_MAX) + 1)), "one past it");
-    assert_eq!(q(&format!("0x{:x}", u64::MAX)), Err(NoGas::OverCap(u128::from(u64::MAX))), "the widest 64-bit quantity");
-    assert_eq!(q(&format!("0x{}", "f".repeat(32))), Err(NoGas::OverCap(u128::MAX)), "the widest quantity read");
-    assert_eq!(q("0X10"), Err(NoGas::Unreadable("0X10".into())));
-    assert_eq!(plain(Ok(Value::Int(16))), Err(NoGas::NotText(Value::Int(16))));
-    let net = Trouble::Transport(zikaron_anchor::rpc::Broke::Said("broke".into()));
-    let node = Trouble::Node("{\"code\":3,\"message\":\"execution reverted\"}".into());
-    assert_eq!(plain(Err(net.clone())), Err(NoGas::Network(net)));
-    assert_eq!(plain(Err(node.clone())), Err(NoGas::Refused(node)));
-    assert_eq!(send::plain_limit_for(247_544), 371_316, "one and a half times, the transaction's limit");
-    assert_eq!(send::plain_limit_for(1), 2, "rounded up");
-    assert_eq!(send::plain_limit_for(0), 0);
-    assert_eq!(send::plain_limit_for(send::PLAIN_GAS_MAX), u64::MAX, "the bound's limit fills the field");
-    assert_eq!(send::plain_limit_for(u64::MAX), u64::MAX, "past the bound: the field's largest, never wrapped");
-    let f = zikaron_anchor::send::Fees::of(Some(10), Some(3)).with_plain_estimate(247_544);
+    assert_eq!((send::limit_for(0), send::limit_for(1), send::limit_for(30_000), send::limit_for(133_334), send::limit_for(247_544)), (0, 2, 45_000, 200_001, 371_316), "one and a half times, rounded up, whatever the number");
+    assert_eq!((send::limit_for(GAS_MAX), send::limit_for(u64::MAX)), (u64::MAX, u64::MAX), "the bound's limit fills the field, never wrapped");
+    let f = send::Fees::of(Some(10), Some(3)).with_estimate(247_544);
     assert_eq!((f.gas_limit, f.cap_wei()), (371_316, 23 * 371_316), "the cap the balance check and the card read");
 }
 
@@ -89,9 +69,9 @@ fn estimates_that_differ_are_a_quantity_read_by_the_largest() {
         other => panic!("none a quantity: {other:?}"),
     }
     let j = judged(vec![("http://a", Ok("\"0x30d40\"")), ("http://b", Ok("\"0x30d41\""))]).expect("read");
-    assert_eq!(read(&j), Err(NoGas::OverCap(u128::from(GAS_LIMIT) + 1)), "the largest one past the ceiling");
+    assert_eq!(read(&j), Ok(200_001), "the largest, whatever it is");
     let j = judged(vec![("http://a", Ok("\"0x0\"")), ("http://b", Ok("\"0x30d40\""))]).expect("read");
-    assert_eq!(read(&j), Ok(GAS_LIMIT), "zero beside the ceiling");
+    assert_eq!(read(&j), Ok(200_000), "zero beside another");
     let j = judged(vec![("http://a", Ok("\"0x0\"")), ("http://b", Ok("\"0x0\""))]).expect("read");
     assert_eq!(read(&j), Ok(0), "zero alone");
     let widest = format!("\"0x{}\"", "f".repeat(32));
@@ -168,7 +148,7 @@ fn the_command_line_asks_fees_then_the_estimate_at_the_pinned_head_then_sends_on
 fn an_estimate_that_gives_no_figure_sends_nothing() {
     let reverted = Trouble::Node("{\"code\":3,\"message\":\"execution reverted\"}".into());
     let limited = Trouble::Node("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into());
-    for (form, estimate) in [("refusedAboutTheCall", Err(reverted)), ("rateLimited", Err(limited)), ("pastTheCeiling", Ok(w("\"0x30d41\""))), ("notText", Ok(w("16")))] {
+    for (form, estimate) in [("refusedAboutTheCall", Err(reverted)), ("rateLimited", Err(limited)), ("pastWhatATransactionCarries", Ok(w("\"0xffffffffffffffff\""))), ("notText", Ok(w("16")))] {
         let (got, asked) = send_with(estimate);
         assert!(matches!(got, Err(NotSent::Gas(_))), "{form}: {got:?}");
         assert!(!asked.iter().any(|(m, _)| m == "eth_sendRawTransaction" || m == "eth_getTransactionCount"), "{form}: nothing sent");
@@ -215,4 +195,12 @@ fn the_command_line_checks_the_balance_against_the_gas_cap_and_the_data_fee_of_a
             None => assert!(matches!(&got, Err(NotSent::Send(_))) && !sent, "{form}: an oracle whose answer does not read sends nothing"),
         }
     }
+}
+
+#[test]
+fn a_balance_sent_whole_keeps_room_for_the_data_charge_to_double_and_no_other_send_does() {
+    let f = send::Fees { max_fee: 10, priority: 1, gas_limit: 100, from_chain: true, data: 7 };
+    assert_eq!((f.cap_wei(), f.emptying().cap_wei()), (1_007, 1_014));
+    assert_eq!(send::Fees { data: 0, ..f }.emptying().cap_wei(), 1_000, "a chain without that charge: to the last wei, as before");
+    assert_eq!(send::Fees { data: u128::MAX, ..f }.emptying().cap_wei(), u128::MAX, "never wraps");
 }

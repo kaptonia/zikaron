@@ -66,9 +66,10 @@ fn comment_ranges(b: &[u8]) -> Result<Vec<(usize, usize)>, String> {
     Ok(out)
 }
 
-pub const NEEDED: [(&str, &[&str]); 2] = [
+pub const NEEDED: [(&str, &[&str]); 3] = [
     ("zikaron", &["libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0"]),
     ("app", &["ld-linux-aarch64.so.1", "ld-linux-x86-64.so.2", "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0"]),
+    ("libzikaron_mobile.so", &["libc.so", "libdl.so", "libm.so"]),
 ];
 
 pub fn allowed(program: &str) -> Option<&'static [&'static str]> {
@@ -236,6 +237,9 @@ mod tests {
         let windowed = ["libc.so.6", "libwayland-client.so.0", "libX11.so.6"];
         assert_eq!(beyond("zikaron", &linked(&windowed)), Ok(vec!["libX11.so.6".to_string(), "libwayland-client.so.0".into()]), "a window library is one too many");
         assert_eq!(beyond("app", &linked(&windowed)), Ok(vec!["libX11.so.6".to_string(), "libwayland-client.so.0".into()]));
+        let phone = ["libdl.so", "libm.so", "libc.so"];
+        assert_eq!(beyond("libzikaron_mobile.so", &linked(&phone)), Ok(Vec::new()), "the phone library needs the three of the system");
+        assert_eq!(beyond("libzikaron_mobile.so", &linked(&[&phone[..], &["liblog.so"]].concat())), Ok(vec!["liblog.so".to_string()]), "one more is one too many");
         assert_eq!(needed(&linked(&[])), Ok(Vec::new()));
         assert!(beyond("zikaron-desk", &linked(&four)).is_err_and(|e| e.contains("no table")), "a program the table does not name");
         assert!(needed(&image()).is_ok_and(|n| n.is_empty()), "no dynamic section: nothing needed");

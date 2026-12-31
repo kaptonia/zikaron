@@ -146,8 +146,7 @@ fn font(_role: Role) -> egui::FontId {
     key_font()
 }
 
-const BUSY_RING_R: f32 = 6.0;
-const BUSY_RING_W: f32 = BUSY_RING_R * 2.0 + 8.0;
+const BUSY_LEAD: f32 = crate::mark::TRACK.x + tokens::S2;
 
 pub fn key_font() -> egui::FontId {
     egui::FontId::new(Type::Key.size(), crate::fonts::medium())
@@ -157,7 +156,7 @@ pub fn size_of(ui: &egui::Ui, k: &Key) -> egui::Vec2 {
     let words = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font(k.role), Color32::BLACK).size().x;
     let busy = k.phase.now(crate::motion::now(ui.ctx())).busy();
     let w = match k.busy_text {
-        Some(b) if busy => words(b) + BUSY_RING_W,
+        Some(b) if busy => words(b) + BUSY_LEAD,
         _ => words(k.text),
     };
     let glyphs = [k.lead, k.trail].iter().flatten().count() as f32 * (12.0 + 6.0);
@@ -318,22 +317,16 @@ pub fn paint(ui: &egui::Ui, rect: Rect, resp: &egui::Response, k: &Key, phase: P
     if busy > 0.0 && k.busy_text.is_some() {
         let colour = text.gamma_multiply(busy);
         let g = p.layout_no_wrap(k.busy_text.unwrap_or_default().to_string(), egui::FontId::new(Type::Key.size(), crate::fonts::medium()), colour);
-        let total = BUSY_RING_W + g.size().x;
+        let total = BUSY_LEAD + g.size().x;
         let x = r.center().x - total / 2.0;
         let y = r.center().y;
-        crate::mark::spinner(ctx, p, pos2(x + BUSY_RING_R, y), BUSY_RING_R, 1.6, colour, tokens::CYCLE);
-        p.galley(pos2(x + BUSY_RING_W, y - g.size().y / 2.0), g, colour);
+        let (track, light) = busy_inks(k.role);
+        let bar = Rect::from_min_size(pos2(x, y - crate::mark::TRACK.y / 2.0), crate::mark::TRACK);
+        crate::mark::track(ctx, p, bar, track.gamma_multiply(busy), light.gamma_multiply(busy));
+        p.galley(pos2(x + BUSY_LEAD, y - g.size().y / 2.0), g, colour);
     } else if busy > 0.0 {
         let bar = Rect::from_min_max(pos2(r.left() + 14.0, r.center().y - 1.5), pos2(r.right() - 14.0, r.center().y + 1.5));
-        let (track, fill_c) = if k.role.solid() {
-            (Color32::from_white_alpha(77), Color32::WHITE)
-        } else if k.role == Role::Guide {
-            (c(C::Line), c(C::Pen))
-        } else if k.role == Role::Danger {
-            (c(C::Line), c(C::BadInk))
-        } else {
-            (c(C::Line), c(C::Accent))
-        };
+        let (track, fill_c) = busy_inks(k.role);
         p.rect_filled(bar, egui::CornerRadius::same(2), track.gamma_multiply(busy));
         let clip = p.with_clip_rect(bar);
         match phase {
@@ -364,8 +357,20 @@ pub fn paint(ui: &egui::Ui, rect: Rect, resp: &egui::Response, k: &Key, phase: P
     }
 }
 
+fn busy_inks(role: Role) -> (Color32, Color32) {
+    if role.solid() {
+        (Color32::from_white_alpha(77), Color32::WHITE)
+    } else if role == Role::Guide {
+        (c(C::Line), c(C::Pen))
+    } else if role == Role::Danger {
+        (c(C::Line), c(C::BadInk))
+    } else {
+        (c(C::Line), c(C::Accent))
+    }
+}
+
 const WORDS_OUT: f32 = 0.16 * crate::tokens::PACE;
-const CHECK_DRAW: f32 = 0.34 * crate::tokens::PACE;
+pub(crate) const CHECK_DRAW: f32 = 0.34 * crate::tokens::PACE;
 const CHECK_SPRING: f32 = 0.42 * crate::tokens::PACE;
 
 pub fn icon_key(ui: &mut egui::Ui, g: Glyph, size: f32, enabled: bool, tip: &str) -> egui::Response {

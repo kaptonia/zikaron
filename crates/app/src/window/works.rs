@@ -1,8 +1,10 @@
 use super::*;
+use crate::shown::works::{self as shown, Anchoring, Detail, DetailActs};
 
 pub(super) const DATE_W: f32 = 200.0;
 
 const STATE_W: f32 = 160.0;
+pub(super) const STATE_MAX_W: f32 = 200.0;
 
 const DROP_ROW_H: f32 = 84.0;
 
@@ -12,26 +14,12 @@ impl Win {
     }
 
     pub(super) fn work_lines(&self) -> Vec<WorkLine> {
-        let chain_now = self.shell.chain_now();
-        let Some((rows, _)) = self.shell.rows.as_ref() else { return Vec::new() };
-        let reading = crate::retractx::read(rows);
-        let mut out: Vec<WorkLine> = rows
-            .iter()
-            .filter(|r| r.kind == zikaron_glue::book::Kind::History)
-            .filter_map(|r| {
-                let work = r.work.clone()?;
-                let deleted = crate::retractx::deleted_by(rows, &reading, &r.id);
-                Some(WorkLine { name: human_summary(r, chain_now), work, id: r.id.clone(), seq: r.seq, lamp: r.lamp, deleted, row: r.clone() })
-            })
-            .collect();
-        out.sort_by(|a, b| b.row.pos().cmp(&a.row.pos()));
-        out
+        self.seen().work_lines()
     }
 
     pub(super) fn works(&mut self, ui: &mut egui::Ui, now: f64) {
         self.ensure_rows(now);
         self.ensure_grants(now);
-        let read = self.shell.rows.is_some();
         let mut open: Option<String> = None;
         let mut new_record: Option<String> = None;
         let mut query = self.ux.search.get("works").cloned().unwrap_or_default();
@@ -42,41 +30,14 @@ impl Win {
             new_record = self.drop_or_pick(ui.ctx(), "works-new", &d, crate::platform::Pick::FileOrFolder, now);
         });
         stagger(ui, 1, |ui| search_row(ui, "works", &mut query, t(Key::SearchWorks), &mut range, today));
-        let at = self.shell.remembered.as_ref().map(|r| r.at);
-        let hide = self.shell.settings.hide_local_deletions;
+        let at = self.seen().remembered_at();
+        let hide = self.seen().hides_local();
         let (view, generation) = kept(ui.ctx(), self.shell.moved, "works", (&query, &range, at, hide), || {
-            let works = self.work_lines();
-            let listed: Listed = works
-                .iter()
-                .filter(|w| !(hide && w.lamp.local()))
-                .filter(|w| matches(&query, &[&w.name, &w.work, &format!("#{}", w.seq), &work_state(w, at).0]))
-                .filter(|w| crate::when::within(w.row.anchored_at, &range.0, &range.1))
-                .map(|w| {
-                    let (label, tone, live) = work_state(w, at);
-                    let row = table::Row {
-                        cells: vec![
-                            table::Cell::Text(w.name.clone()),
-                            if live { table::Cell::PillLive(label, tone) } else { table::Cell::Pill(label, tone) },
-                            table::Cell::Mono(first_anchor_say(w.row.anchored_at)),
-                        ],
-                        click: true,
-                        gone: w.deleted.is_some(),
-                        on: false,
-                    };
-                    (row, w.id.clone())
-                })
-                .collect();
-            (works.is_empty(), listed)
+            works_listed(self.seen().works(&query, &range, at, hide))
         });
         stagger(ui, 2, |ui| {
-            let cols = [table::col(t(Key::U3Work), table::Col::Fr(1.0)), table::col(t(Key::NavAnchoring), table::Col::Px(STATE_W)), table::col(t(Key::U4RecordFirstAt), table::Col::Px(DATE_W))];
-            let empty = t(if !read {
-                Key::WbNotRead
-            } else if view.0 {
-                Key::V2WorksEmpty
-            } else {
-                Key::SearchNone
-            });
+            let cols = [table::col(t(Key::U3Work), table::Col::Fr(1.0)), table::col(t(Key::NavAnchoring), table::Col::Auto { min: STATE_W, max: STATE_MAX_W }), table::col(t(Key::U4RecordFirstAt), table::Col::Px(DATE_W))];
+            let empty = self.seen().works_empty(view.0);
             open = listed_table(ui, "works", table::Spec::new(&cols, generation).head(true).empty(empty), &view.1);
         });
         self.ux.search.insert("works", query);
@@ -91,9 +52,7 @@ impl Win {
     }
 
     pub(super) fn works_pending(&mut self, ui: &mut egui::Ui, now: f64) {
-        let chain_now = self.shell.chain_now();
         self.ensure_rows(now);
-        let items_none = self.shell.queue.items.is_empty();
         let mut query = self.ux.search.get("queue").cloned().unwrap_or_default();
         let mut open: Option<String> = None;
         let mut send_all = false;
@@ -103,51 +62,18 @@ impl Win {
             input::search(ui, &mut query, t(Key::SearchQueue), w);
         });
         let (listed, generation) = kept(ui.ctx(), self.shell.moved, "queue", &query, || {
-            let rows_all: &[crate::ledgerx::Row] = self.shell.rows.as_ref().map(|(r, _)| r.as_slice()).unwrap_or_default();
-            let reading = crate::retractx::read(rows_all);
-            self.shell
-                .queue
-                .items
-                .iter()
-                .map(|q| (q, rows_all.iter().find(|x| x.id == q.id)))
-                .filter_map(|(q, row)| {
-                    let face = row.map(|x| row_face(rows_all, &reading, x, chain_now));
-                    let seq = row.map(|x| format!("#{}", x.seq)).unwrap_or_default();
-                    if !matches(&query, &[&seq, face.as_ref().map(|f| f.0).unwrap_or(""), face.as_ref().map(|f| f.1.as_str()).unwrap_or(""), &q.id]) {
-                        return None;
-                    }
-                    let (tag, summary) = face.map(|f| (f.0.to_string(), f.1)).unwrap_or_else(|| (t(Key::None_).to_string(), t(Key::UnnamedRecord).to_string()));
-                    let lamp = row.map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
-                    let r = table::Row {
-                        cells: vec![
-                            row.map(|x| table::Cell::Seq(x.seq)).unwrap_or(table::Cell::Empty),
-                            table::Cell::Tag(tag),
-                            table::Cell::Text(summary),
-                            table::Cell::Mono(crate::when::when(q.at)),
-                            table::Cell::Mark(lamp_mark(lamp)),
-                        ],
-                        click: true,
-                        gone: false,
-                        on: false,
-                    };
-                    Some((r, q.id.clone()))
-                })
-                .collect::<Listed>()
+            pending_listed(self.seen().pending(&query))
         });
         stagger(ui, 1, |ui| {
             let cols = [table::SEQ, table::TYPE, table::col("", table::Col::Fr(1.0)), table::col("", table::Col::Px(DATE_W)), table::MARK];
-            let empty = t(if items_none { Key::U3QueueEmpty } else { Key::SearchNone });
+            let empty = self.seen().pending_empty();
             open = listed_table(ui, "queue", table::Spec::new(&cols, generation).empty(empty), &listed);
         });
         let mut copied = None;
         stagger(ui, 2, |ui| {
             card::section(ui, t(Key::U3BatchLabel), "", |ui| {
                 card::form(ui, |ui, f| {
-                    let can = self.shell.queue.sendable();
-                    let say = match self.shell.gas {
-                        Some((n, g)) if n == can && n > 0 => fill2(Key::U3BatchEstimate, &n.to_string(), &g.to_string()),
-                        _ => fill1(Key::U3BatchNoEstimate, &can.to_string()),
-                    };
+                    let say = self.seen().batch_said();
                     if f.act(ui, &say, "", key::Key::new(t(Key::U3SendAll), Role::Guide).enabled(self.send_all_ready())).clicked() {
                         send_all = true;
                     }
@@ -157,8 +83,8 @@ impl Win {
             });
         });
         tell_copied(ui.ctx(), copied);
-        if let Some(chain) = self.shell.resume_blocked {
-            states::okline(ui, Mark::Warn, &fill1(Key::QueueResumeNoNode, &chain.to_string()));
+        if let Some(said) = self.seen().no_node() {
+            states::okline(ui, Mark::Warn, &said);
         }
         self.ux.search.insert("queue", query);
         if sync {
@@ -178,63 +104,34 @@ impl Win {
             states::empty(ui, Glyph::File, t(if self.shell.rows.is_some() { Key::DetailGone } else { Key::WbNotRead }));
             return;
         };
-        let queued_at = if w.lamp == crate::ledgerx::Lamp::Submitted {
-            None
-        } else {
-            self.shell.queue.items.iter().filter(|q| !q.step.in_flight()).position(|q| q.id == w.id)
-        };
-        let at = self.shell.remembered.as_ref().map(|r| r.at);
         let mut confirm: Option<U3Confirm> = None;
         let mut send_this = false;
         let mut grant = false;
         let mut kit = false;
-        stagger(ui, 0, |ui| {
-            let (label, tone, live) = work_state(&w, at);
-            card::hero(ui, &w.name, &format!("#{} \u{b7} {}", w.seq, t(Key::TagAnchor)), w.deleted.is_some(), &[card::HeroPill { words: label.clone(), tone, live }]);
-        });
-        if let Some(n) = w.deleted {
-            stagger(ui, 1, |ui| states::note_box(ui, &fill1(Key::V2DeletedNote, &n.to_string())));
-        }
         let files = self.files_of(&w.id, now);
+        let d = self.seen().work(&w, &files);
+        stagger(ui, 0, |ui| detail_hero(ui, &d));
+        if let Some(n) = &d.note {
+            stagger(ui, 1, |ui| states::note_box(ui, n));
+        }
         stagger(ui, 2, |ui| {
             card::section(ui, t(Key::BasicInfo), "", |ui| {
-                card::form(ui, |ui, f| {
-                    anchor_rows(ui, f, w.lamp, w.row.anchored_at, at, crate::ledgerx::refusal_of(&w.id, &self.shell.queue));
-                    let _ = f.info(ui, t(Key::V2RecordNo), card::Show::Mono(&format!("#{}", w.seq)));
-                    if !files.is_empty() {
-                        let _ = f.info(ui, t(Key::U3File), card::Show::Text(&files.join(", ")));
-                    }
-                });
+                card::form(ui, |ui, f| detail_basics(ui, f, &d));
             });
         });
         if w.lamp == crate::ledgerx::Lamp::Submitted {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
-        if w.deleted.is_none() {
-            let anchored = queued_at.is_none() && w.lamp == crate::ledgerx::Lamp::Anchored;
-            let remembered = matches!(w.lamp, crate::ledgerx::Lamp::Remembered | crate::ledgerx::Lamp::RememberedStale);
-            let why = if anchored { "" } else { t(if queued_at.is_none() && remembered { Key::V2AwaitThisCheck } else { Key::V2AnchorFirstHint }) };
-            let offer = DetailActs { chain: queued_at.map(|i| Some(i + 1)), kit: true, grant: Some((anchored, why, Key::V2GrantToOthers)), annotate: false };
+        if let Some(offer) = &d.acts {
             stagger(ui, 3, |ui| {
-                let hit = detail_acts(ui, &offer);
+                let hit = detail_acts(ui, offer);
                 send_this |= hit.send.is_some();
                 grant = hit.grant;
                 kit = hit.kit;
             });
         }
-        stagger(ui, 4, |ui| {
-            let mut rows = vec![
-                (t(Key::ContentHash), Val::mono(w.work.clone())),
-                (t(Key::DetailPick), Val::mono(w.id.clone())),
-                (t(Key::EntryPrev), w.row.prev.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::None_)))),
-                (t(Key::CanonBytes), Val::figure(w.row.bytes.to_string())),
-            ];
-            if let Some((chain, tx)) = w.row.tx.clone() {
-                rows.push((t(Key::AnchorTx), Val::mono(format!("{chain} \u{b7} {tx}"))));
-            }
-            details_card(ui, "work-details", &rows);
-        });
-        if w.deleted.is_none() {
+        stagger(ui, 4, |ui| details_card(ui, "work-details", &d.details));
+        if d.delete {
             stagger(ui, 5, |ui| {
                 card::form(ui, |ui, f| {
                     if f.danger(ui, t(Key::V2DeleteWork)).clicked() {
@@ -263,45 +160,23 @@ impl Win {
     }
 
     pub(super) fn pending_detail(&mut self, ui: &mut egui::Ui, id: &str, now: f64) {
-        let chain_now = self.shell.chain_now();
         self.ensure_rows(now);
-        let items = self.shell.queue.items.clone();
-        let Some(q) = items.iter().find(|q| q.id.eq_ignore_ascii_case(id)).cloned() else {
+        let Some(q) = self.shell.queue.items.iter().find(|q| q.id.eq_ignore_ascii_case(id)).cloned() else {
             self.entry_detail(ui, id, now);
             return;
         };
-        let rows_all: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
-        let reading = crate::retractx::read(&rows_all);
-        let row = rows_all.iter().find(|x| x.id == q.id).cloned();
-        let pos = items.iter().filter(|x| !x.step.in_flight()).position(|x| x.id == q.id);
-        let (tag, summary) = row.as_ref().map(|x| {
-            let f = row_face(&rows_all, &reading, x, chain_now);
-            (f.0.to_string(), f.1)
-        })
-        .unwrap_or_else(|| (t(Key::None_).to_string(), t(Key::UnnamedRecord).to_string()));
-        let lamp = row.as_ref().map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
-        let at = self.shell.remembered.as_ref().map(|r| r.at);
+        let d = self.seen().waiting(&q);
         let mut send_this = false;
-        stagger(ui, 0, |ui| {
-            let sub = row.as_ref().map(|x| format!("#{} \u{b7} {tag}", x.seq)).unwrap_or_else(|| tag.clone());
-            card::hero(ui, &summary, &sub, false, &[lamp_hero(lamp, at)]);
-        });
+        stagger(ui, 0, |ui| detail_hero(ui, &d));
         stagger(ui, 1, |ui| {
             card::section(ui, t(Key::BasicInfo), "", |ui| {
                 card::form(ui, |ui, f| {
-                    anchor_rows(ui, f, lamp, row.as_ref().and_then(|r| r.anchored_at), at, crate::ledgerx::refusal_of(&q.id, &self.shell.queue));
-                    if let Some(r) = row.as_ref() {
-                        let _ = f.info(ui, t(Key::V2RecordNo), card::Show::Mono(&format!("#{}", r.seq)));
-                    }
-                    let _ = f.info(ui, t(Key::U3QueuedAt), card::Show::Mono(&crate::when::when(q.at)));
-                    match pos {
-                        Some(_) => {
-                            let batch = self.shell.next_batch(usize::MAX);
-                            let with = match batch.iter().position(|b| b.eq_ignore_ascii_case(&q.id)) {
-                                Some(k) => fill1(Key::U3FirstN, &(k + 1).to_string()),
-                                None => t(Key::U3GoesLater).to_string(),
-                            };
-                            if f.act(ui, t(Key::U3SendsWith), &with, key::Key::new(t(Key::U3SendNow), Role::Guide)).clicked() {
+                    detail_basics(ui, f, &d);
+                    let Some(w) = &d.queued else { return };
+                    let _ = f.info(ui, t(Key::U3QueuedAt), card::Show::Mono(&w.at));
+                    match &w.with {
+                        Some(with) => {
+                            if f.act(ui, t(Key::U3SendsWith), with, key::Key::new(t(Key::U3SendNow), Role::Guide)).clicked() {
                                 send_this = true;
                             }
                         }
@@ -312,27 +187,57 @@ impl Win {
                 });
             });
         });
-        let mut raw = Vec::new();
-        if let Some(w) = row.as_ref().and_then(|r| r.work.clone()) {
-            raw.push((t(Key::ContentHash), Val::mono(w)));
-        }
-        raw.push((t(Key::DetailPick), Val::mono(q.id.clone())));
-        if let Some(r) = row.as_ref() {
-            raw.push((t(Key::EntryPrev), r.prev.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::None_)))));
-            raw.push((t(Key::CanonBytes), Val::figure(r.bytes.to_string())));
-        }
-        stagger(ui, 3, |ui| details_card(ui, "pending-details", &raw));
+        stagger(ui, 3, |ui| details_card(ui, "pending-details", &d.details));
         if send_this {
             self.send_this(q.id.clone(), now);
         }
     }
 }
 
-pub(super) struct DetailActs<'a> {
-    pub(super) chain: Option<Option<usize>>,
-    pub(super) kit: bool,
-    pub(super) grant: Option<(bool, &'a str, Key)>,
-    pub(super) annotate: bool,
+fn works_listed(works: shown::Works) -> (bool, Listed) {
+    let listed = works
+        .rows
+        .into_iter()
+        .map(|w| {
+            let row = table::Row {
+                cells: vec![table::Cell::Text(w.name), if w.live { table::Cell::PillLive(w.word, w.tone) } else { table::Cell::Pill(w.word, w.tone) }, table::Cell::Mono(w.first)],
+                click: true,
+                gone: w.gone,
+                on: false,
+            };
+            (row, w.id)
+        })
+        .collect();
+    (works.none, listed)
+}
+
+fn pending_listed(rows: Vec<shown::PendingRow>) -> Listed {
+    rows.into_iter()
+        .map(|r| {
+            let row = table::Row {
+                cells: vec![r.seq.map(table::Cell::Seq).unwrap_or(table::Cell::Empty), table::Cell::Tag(r.tag), table::Cell::Text(r.summary), table::Cell::Mono(r.at), table::Cell::Mark(lamp_mark(r.lamp))],
+                click: true,
+                gone: false,
+                on: false,
+            };
+            (row, r.id)
+        })
+        .collect()
+}
+
+pub(super) fn detail_hero(ui: &mut egui::Ui, d: &Detail) {
+    let (words, tone, live) = d.pill.clone();
+    card::hero(ui, &d.title, &d.sub, d.gone, &[card::HeroPill { words, tone, live }]);
+}
+
+pub(super) fn detail_basics(ui: &mut egui::Ui, f: &mut card::Form, d: &Detail) {
+    anchor_rows(ui, f, &d.anchoring);
+    if let Some(no) = &d.no {
+        let _ = f.info(ui, t(Key::V2RecordNo), card::Show::Mono(no));
+    }
+    if !d.files.is_empty() {
+        let _ = f.info(ui, t(Key::U3File), card::Show::Text(&d.files));
+    }
 }
 
 #[derive(Default)]
@@ -374,23 +279,21 @@ pub(super) fn detail_acts(ui: &mut egui::Ui, a: &DetailActs) -> DetailHit {
     hit
 }
 
-pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, lamp: crate::ledgerx::Lamp, anchored_at: Option<u64>, at: Option<u64>, refused: Option<&str>) {
-    match anchored_at {
-        Some(a) if lamp == crate::ledgerx::Lamp::Anchored => {
-            let when = crate::when::when(a);
+pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, a: &Anchoring) {
+    match a {
+        Anchoring::At(when) => {
             let _ = f.line(ui, None, t(Key::NavAnchoring), "", false, false, c(C::Ink), |ui| {
-                ui.label(egui::RichText::new(&when).font(Type::MonoSmall.font()).color(c(C::Ink)));
+                ui.label(egui::RichText::new(when).font(Type::MonoSmall.font()).color(c(C::Ink)));
                 mark::mark(ui, Mark::Ok);
             });
         }
-        _ => {
-            let (tone, _) = lamp_pill(lamp);
-            let _ = f.info(ui, t(Key::NavAnchoring), card::Show::Pill(&lamp_label(lamp, true, at), tone));
-            if let (crate::ledgerx::Lamp::Refused, Some(code)) = (lamp, refused) {
-                let _ = f.info(ui, t(Key::U3NoEstimateWhy), card::Show::Text(&crate::fault::refusal_words(code)));
+        Anchoring::Not { word, tone, why, first } => {
+            let _ = f.info(ui, t(Key::NavAnchoring), card::Show::Pill(word, *tone));
+            if let Some(why) = why {
+                let _ = f.info(ui, t(Key::U3NoEstimateWhy), card::Show::Text(why));
             }
-            if let Some(a) = anchored_at {
-                let _ = f.info(ui, t(Key::U4RecordFirstAt), card::Show::Mono(&crate::when::when(a)));
+            if let Some(first) = first {
+                let _ = f.info(ui, t(Key::U4RecordFirstAt), card::Show::Mono(first));
             }
         }
     }

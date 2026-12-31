@@ -14,6 +14,7 @@ pub mod endpoints;
 pub mod input;
 pub mod judge;
 pub mod node;
+pub mod nonce;
 pub mod oneread;
 pub mod patience;
 pub mod proofs;

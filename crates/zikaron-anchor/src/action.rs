@@ -31,12 +31,12 @@ struct Inner {
     indexed: Mutex<BTreeMap<(u64, String, u64), Indexed>>,
     indexed_out: std::sync::Condvar,
     index_missed: Mutex<Vec<crate::scan::IndexMiss>>,
-    unvouched: Mutex<Vec<(u64, String, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
     grace: Mutex<Option<std::time::Duration>>,
     unwanted: Mutex<Option<Unwanted>>,
     cut_short: std::sync::atomic::AtomicBool,
+    unnamed: Mutex<BTreeMap<String, crate::rpc::Trouble>>,
     behind: bool,
 }
 
@@ -336,6 +336,24 @@ pub fn heard_from(place: &str) -> Option<String> {
     current().and_then(|a| a.0.heard.lock().unwrap_or_else(|e| e.into_inner()).get(place).cloned())
 }
 
+pub fn unnamed(place: &str) -> Option<crate::rpc::Trouble> {
+    current().and_then(|a| a.0.unnamed.lock().unwrap_or_else(|e| e.into_inner()).get(place).cloned())
+}
+
+pub fn chain_asked(place: &str, said: &Result<W, crate::rpc::Trouble>) {
+    let Some(a) = current() else { return };
+    let mut unnamed = a.0.unnamed.lock().unwrap_or_else(|e| e.into_inner());
+    match said {
+        Err(crate::rpc::Trouble::Transport(crate::rpc::Broke::Short)) => {}
+        Err(t) if !crate::patience::lacks_the_method(crate::patience::CHAIN_ID, t) => {
+            unnamed.insert(place.to_string(), t.clone());
+        }
+        _ => {
+            unnamed.remove(place);
+        }
+    }
+}
+
 pub fn opened() -> Option<std::time::Instant> {
     NOW.with(|n| n.borrow().as_ref().map(|a| a.0.opened.0))
 }
@@ -383,23 +401,14 @@ pub fn log_index_serves(chain: u64, table: &str) -> bool {
     !log_indexes_of(chain, table).is_empty() && index_misses(chain).is_empty()
 }
 
-pub fn log_index_serves_for(chain: u64, table: &str, filter: &str, place: &str) -> bool {
-    !log_indexes_of(chain, table).is_empty() && !index_doubted(chain, filter, place)
+pub fn log_index_serves_for(chain: u64, table: &str, filter: &str) -> bool {
+    !log_indexes_of(chain, table).is_empty() && !index_unread(chain, filter)
 }
 
-pub(crate) fn index_unvouched(chain: u64, filter: &str, place: &str) {
-    if let Some(a) = current() {
-        let mut held = a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner());
-        if !held.iter().any(|(c, f, p)| *c == chain && f == filter && p == place) {
-            held.push((chain, filter.to_string(), place.to_string()));
-        }
-    }
-}
-
-pub(crate) fn index_doubted(chain: u64, filter: &str, place: &str) -> bool {
+pub(crate) fn index_unread(chain: u64, filter: &str) -> bool {
     let Some(a) = current() else { return false };
-    let unread = a.0.indexed.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|((c, f, _), x)| *c == chain && f == filter && matches!(x, Indexed::Unread));
-    unread || a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, f, p)| *c == chain && f == filter && p == place)
+    let held = a.0.indexed.lock().unwrap_or_else(|e| e.into_inner());
+    held.iter().any(|((c, f, _), x)| *c == chain && f == filter && matches!(x, Indexed::Unread))
 }
 
 pub(crate) fn index_missed(m: crate::scan::IndexMiss) {
@@ -640,7 +649,7 @@ thread_local! {
     static ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub fn anew<R>(ask: impl FnOnce() -> R) -> R {
+fn anew<R>(ask: impl FnOnce() -> R) -> R {
     struct Back(bool);
     impl Drop for Back {
         fn drop(&mut self) {

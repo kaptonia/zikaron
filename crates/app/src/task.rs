@@ -209,7 +209,7 @@ pub enum Done {
         places: std::collections::BTreeMap<String, zikaron_seal::queue::Place>,
         r#gen: u64,
     },
-    Kit { root: std::path::PathBuf, publish: Option<String>, path: String, kit_id: String, entries: usize, files: usize, pulled: Vec<String>, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, unreadable: Vec<(String, crate::fault::Fault)>, withdrawn: Vec<String>, facts: crate::kitsindex::RowFacts, companion: Option<String> },
+    Kit { root: std::path::PathBuf, publish: Option<String>, path: String, kit_id: String, entries: usize, files: usize, pulled: Vec<String>, dropped: Vec<String>, originals: Vec<String>, left_out: Vec<String>, unreadable: Vec<(String, crate::fault::Fault)>, withdrawn: Vec<String>, bare: Vec<zikaron_glue::pack::Bare>, facts: crate::kitsindex::RowFacts, companion: Option<String> },
     Grants { r#gen: u64, rows: Vec<crate::grantx::Row> },
     Book {
         who: String,
@@ -250,6 +250,7 @@ pub enum Done {
         ids: Vec<String>,
         gas: Option<u64>,
         queue: crate::queue::Queue,
+        held: Vec<String>,
     },
     Anchored {
         tx: String,

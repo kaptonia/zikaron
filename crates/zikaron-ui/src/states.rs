@@ -194,11 +194,12 @@ pub fn checks(ui: &mut egui::Ui, rows: &[(Mark, String, Option<String>)], two_ac
     for (i, (m, name, tail)) in rows.iter().enumerate() {
         let x = rect.left() + (cw + 16.0) * (i % across) as f32;
         let y = rect.top() + row_h * (i / across) as f32 + row_h / 2.0;
-        mark::paint_mark(ui.ctx(), p, pos2(x + 9.0, y), *m, tokens::MARK);
+        let turned = mark::part(ui.ctx(), name, || mark::turn(ui.ctx(), *m));
+        mark::paint_turn(ui.ctx(), p, pos2(x + 9.0, y), *m, tokens::MARK, turned);
         let tail_w = tail.as_ref().map(|t| p.layout_no_wrap(t.clone(), Type::MonoSmall.font(), c(C::Ink3)).size().x + 12.0).unwrap_or(0.0);
         paint::at(p, ui, pos2(x + 28.0, y), egui::Align2::LEFT_CENTER, name, Type::Small, c(C::Ink), (cw - 28.0 - tail_w).max(0.0));
         if let Some(t) = tail {
-            p.text(pos2(x + cw - 12.0, y), egui::Align2::RIGHT_CENTER, t, Type::MonoSmall.font(), c(C::Ink3));
+            p.text(pos2(x + cw - 12.0, y), egui::Align2::RIGHT_CENTER, t, Type::MonoSmall.font(), c(C::Ink3).gamma_multiply(mark::come(turned)));
         }
     }
 }

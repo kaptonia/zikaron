@@ -30,12 +30,12 @@ impl handover::Form for Zk {
     }
 }
 
-fn root_id(items: &[Vec<u8>]) -> Option<[u8; 32]> {
+pub fn root_id(items: &[Vec<u8>]) -> Option<[u8; 32]> {
     ledger::root_of(items).ok()?;
     zikaron_glue::book::root_entry(items).map(|e| e.id)
 }
 
-fn by_seq(mut items: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+pub fn by_seq(mut items: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     items.sort_by_key(|b| zikaron_glue::book::check(b).map(|e| (e.law, e.seq)).unwrap_or((zikaron_glue::book::Law::Two, u64::MAX)));
     items
 }
@@ -73,6 +73,39 @@ fn open_place(at: &str, create: bool) -> Result<(Place, Vec<Vec<u8>>), Answer> {
         }
     }
     Ok((Place::Dir(dir), items))
+}
+
+pub fn write_file(at: &std::path::Path, items: &[Vec<u8>], note: &Note) -> Result<(), crate::kitout::Trouble> {
+    let bundle = crate::kitout::Bundle {
+        entries: by_seq(items.to_vec()),
+        files: vec![(NOTE_FILE.to_string(), note.bytes())],
+        note: KIT_NOTE.to_string(),
+        ..Default::default()
+    };
+    crate::kitout::export(at, bundle, crate::kitout::Form::File).map(|_| ())
+}
+
+pub struct Unread {
+    pub token: String,
+    pub detail: Option<String>,
+}
+
+pub fn read_file(at: &std::path::Path) -> Result<(Vec<Vec<u8>>, Note), Unread> {
+    let bare = |token: &str| Unread { token: token.to_string(), detail: None };
+    if !zikaron_glue::container::is_container_at(at) {
+        return Err(bare("E_FILE_MAGIC"));
+    }
+    let unpacked = zikaron_glue::read::unpack(at).map_err(|b| Unread { token: b.code().to_string(), detail: Some(b.subject()) })?;
+    let read = (|| {
+        if let Err((verdict, _)) = zikaron_glue::book::kit_verdict(&unpacked.dir) {
+            return Err(bare(&verdict));
+        }
+        let items = zikaron_glue::read::kit_entries(&unpacked.dir).map_err(|_| bare(zikaron_kit::tokens::KitFailToken::Unreadable.as_str()))?;
+        let note = std::fs::read(unpacked.dir.join(zikaron_glue::names::FILES_DIR).join(NOTE_FILE)).ok().and_then(|b| Note::of(&b)).ok_or_else(|| bare("E_HANDOFF_NOTE"))?;
+        Ok((items, note))
+    })();
+    drop(unpacked);
+    read
 }
 
 pub fn hand_over(a: &Args) -> Answer {
@@ -115,13 +148,7 @@ pub fn hand_over(a: &Args) -> Answer {
     if let Err(t) = zikaron_seal::pens::write(&machine, &pens) {
         return crate::sealed::refused(&t);
     }
-    let bundle = crate::kitout::Bundle {
-        entries: by_seq(items.clone()),
-        files: vec![(NOTE_FILE.to_string(), note.bytes())],
-        note: KIT_NOTE.to_string(),
-        ..Default::default()
-    };
-    match crate::kitout::export(std::path::Path::new(&out_path), bundle, crate::kitout::Form::File) {
+    match write_file(std::path::Path::new(&out_path), &items, &note) {
         Ok(_) => out::affirmed(vec![
             (Key::Entries, Value::Int(items.len() as u64)),
             (Key::Handoff, s(&note.id.hex())),
@@ -141,33 +168,12 @@ fn refused(token: &str, said: Said, more: Vec<(Key, Value)>) -> Answer {
     out::denied(Reason::Handoff, ms).telling(said.text().to_string())
 }
 
-fn read_handoff(file: &str) -> Result<(Vec<Vec<u8>>, Note), Answer> {
-    let p = std::path::Path::new(file);
-    if !zikaron_glue::container::is_container_at(p) {
-        return Err(refused("E_FILE_MAGIC", Said::HandoffFile, vec![]));
-    }
-    let unpacked = zikaron_glue::read::unpack(p).map_err(|b| refused(b.code(), Said::HandoffFile, vec![(Key::Detail, s(&b.subject()))]))?;
-    let read = (|| {
-        if let Err((verdict, _)) = zikaron_glue::book::kit_verdict(&unpacked.dir) {
-            return Err(refused(&verdict, Said::HandoffFile, vec![]));
-        }
-        let items = zikaron_glue::read::kit_entries(&unpacked.dir).map_err(|_| refused(zikaron_kit::tokens::KitFailToken::Unreadable.as_str(), Said::HandoffFile, vec![]))?;
-        let note = std::fs::read(unpacked.dir.join(zikaron_glue::names::FILES_DIR).join(NOTE_FILE))
-            .ok()
-            .and_then(|b| Note::of(&b))
-            .ok_or_else(|| refused("E_HANDOFF_NOTE", Said::HandoffFile, vec![]))?;
-        Ok((items, note))
-    })();
-    drop(unpacked);
-    read
-}
-
 pub fn take_over(a: &Args) -> Answer {
     let at = a.need("ledger");
     let file = a.need("handoff");
-    let (theirs, note) = match read_handoff(&file) {
+    let (theirs, note) = match read_file(std::path::Path::new(&file)) {
         Ok(x) => x,
-        Err(answer) => return answer,
+        Err(u) => return refused(&u.token, Said::HandoffFile, u.detail.iter().map(|d| (Key::Detail, s(d))).collect()),
     };
     let theirs = by_seq(theirs);
     let Some(root) = root_id(&theirs) else {

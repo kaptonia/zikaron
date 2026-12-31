@@ -16,9 +16,10 @@ pub fn place(ui: &mut egui::Ui, path: &str, none: &str, room: f32) {
 }
 
 pub fn mark_words(ui: &mut egui::Ui, m: crate::mark::Mark, words: &str) {
+    let turned = crate::mark::turn(ui.ctx(), m);
     if !words.is_empty() {
-        ui.label(egui::RichText::new(words).font(Type::Note.font()).color(c(C::Ink2)));
+        ui.label(egui::RichText::new(words).font(Type::Note.font()).color(c(C::Ink2).gamma_multiply(crate::mark::come(turned))));
     }
     let (r, _) = ui.allocate_exact_size(vec2(tokens::MARK, tokens::MARK), egui::Sense::hover());
-    crate::mark::paint_mark(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK);
+    crate::mark::paint_turn(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK, turned);
 }

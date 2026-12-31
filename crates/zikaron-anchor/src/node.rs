@@ -287,11 +287,15 @@ impl OnItsChain {
             let serves = match known {
                 Some(serves) => serves,
                 None => {
+                    if let Some(t) = zikaron_anchor::action::unnamed(&place) {
+                        return Err(t);
+                    }
                     let empty = Value::Arr(Vec::new());
                     let said = match within {
                         Some(d) => self.ep.call_within("eth_chainId", &empty, d),
                         None => self.ep.call("eth_chainId", &empty),
                     };
+                    zikaron_anchor::action::chain_asked(&place, &said);
                     match chain_named(&said) {
                         Named::Chain(serves) => {
                             SERVES.lock().unwrap_or_else(|e| e.into_inner()).insert((place.clone(), chain), serves);
@@ -332,7 +336,13 @@ impl rpc::Endpoint for OnItsChain {
         if let Err(t) = self.heard(None) {
             return Some(Err(t));
         }
-        self.ep.call_batch(asks)
+        let got = self.ep.call_batch(asks);
+        if let Some(Ok(answers)) = &got {
+            for said in asks.iter().zip(answers).filter(|((m, _), _)| *m == "eth_chainId").filter_map(|(_, a)| a.as_ref()) {
+                zikaron_anchor::action::chain_asked(&endpoints::place_of(&self.at), said);
+            }
+        }
+        got
     }
     fn another(&self) -> Option<Box<dyn rpc::Endpoint + Send>> {
         Some(Box::new(OnItsChain { at: self.at.clone(), ep: self.ep.another()? }))
@@ -562,9 +572,15 @@ pub fn two_places<R>(urls: &[NodeAddr], view: &[Option<&R>], said: impl Fn(&R) -
     endpoints::distinct_places(urls.iter().zip(view).filter(|(_, r)| r.is_some_and(&said)).map(|(u, _)| u.for_transport())) >= 2
 }
 
+fn silent_now(e: &Endpoint) -> Option<rpc::Trouble> {
+    let place = e.url.place();
+    zikaron_anchor::action::unnamed(&place).filter(|_| !SERVES.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&(place, e.chain)))
+}
+
 fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>, floor: Option<u64>, all: bool) -> (Vec<(String, Result<wire::W, zikaron_anchor::judge::Missing>)>, Vec<Why>) {
     let mut seen: Vec<String> = Vec::new();
     let mut slots: Vec<(String, Option<zikaron_anchor::judge::Missing>)> = Vec::new();
+    let mut silent: Vec<String> = Vec::new();
     let mut nodes: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = Vec::new();
     let mut unread: Vec<Why> = Vec::new();
     let places = endpoints::places_of(eps.iter().map(|e| e.url.for_transport()));
@@ -576,6 +592,11 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
         let url = e.url.for_transport().to_string();
         if let Some(m) = passed_over(&url) {
             slots.push((url, Some(m)));
+            continue;
+        }
+        if let Some(t) = silent_now(e) {
+            silent.push(url.clone());
+            slots.push((url, Some(zikaron_anchor::judge::Missing::Trouble(t))));
             continue;
         }
         match open(&url) {
@@ -596,7 +617,7 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
     };
     let mut got = endpoints::ask_each(nodes, method, params, &enough);
     let had_enough = enough(&viewed(&got));
-    let again: Vec<usize> = if had_enough { Vec::new() } else { got.iter().enumerate().filter(|(_, (_, a))| matches!(a, Some(Err(t)) if asked_again(method, t))).map(|(i, _)| i).collect() };
+    let again: Vec<usize> = if had_enough { Vec::new() } else { got.iter().enumerate().filter(|(_, (_, a))| matches!(a, Some(Err(t)) if asked_again(method, t))).filter(|(_, (n, _))| method != "eth_chainId" || zikaron_anchor::action::unnamed(&endpoints::place_of(n)).is_none()).map(|(i, _)| i).collect() };
     if !again.is_empty() && method != rpc::BROADCAST {
         zikaron_anchor::action::step_aside(zikaron_anchor::patience::waited(AGAIN_AFTER));
         let reopened: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = again.iter().filter_map(|i| open(&got[*i].0).map(|h| (got[*i].0.clone(), one_ask(h)))).collect();
@@ -612,8 +633,10 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
             }
         }
     }
+    let enough_without = !silent.is_empty() && enough(&viewed(&got));
     let answers: Vec<(String, Result<wire::W, zikaron_anchor::judge::Missing>)> = slots
         .into_iter()
+        .filter(|(url, _)| !enough_without || !silent.contains(url))
         .filter_map(|(url, before)| match before {
             Some(m) => Some((url, Err(m))),
             None => {
@@ -754,6 +777,8 @@ pub fn node_list(eps: &[Endpoint], chain: u64) -> String {
 
 pub struct Table {
     eps: Vec<Endpoint>,
+    chain: u64,
+    own: Vec<crate::nonce::Own>,
     place: String,
     name: String,
 }
@@ -762,7 +787,11 @@ impl Table {
     pub fn new(eps: Vec<Endpoint>, chain: u64) -> Table {
         let place = node_list(&eps, chain);
         let name = eps.iter().map(|e| e.url.said()).collect::<Vec<_>>().join(" ");
-        Table { eps, place, name }
+        Table { eps, chain, own: Vec::new(), place, name }
+    }
+
+    pub fn owning(self, own: Vec<crate::nonce::Own>) -> Table {
+        Table { own, ..self }
     }
 
     fn telling(method: &str, missing: &[(String, zikaron_anchor::judge::Missing)]) -> rpc::Trouble {
@@ -876,6 +905,9 @@ impl rpc::Endpoint for Within {
 }
 
 impl rpc::Endpoint for Table {
+    fn picked_nonce(&mut self, from: &[u8; 20]) -> Option<u64> {
+        crate::nonce::pick(&self.eps, self.chain, from, &self.own)
+    }
     fn call(&mut self, method: &str, params: &Value) -> Result<wire::W, rpc::Trouble> {
         self.ask_through(method, params, &endpoint_at)
     }
@@ -1135,7 +1167,7 @@ fn chain_named(said: &Result<wire::W, rpc::Trouble>) -> Named {
 fn hear_chains(eps: &[Endpoint], chain: u64, all: bool) -> Vec<String> {
     let unknown: Vec<Endpoint> = {
         let known = SERVES.lock().unwrap_or_else(|e| e.into_inner());
-        eps.iter().filter(|e| !known.contains_key(&(e.url.place(), chain))).cloned().collect()
+        eps.iter().filter(|e| !known.contains_key(&(e.url.place(), chain)) && zikaron_anchor::action::unnamed(&e.url.place()).is_none()).cloned().collect()
     };
     if unknown.is_empty() {
         return Vec::new();
@@ -1222,7 +1254,7 @@ pub fn ask_ahead(eps: &[Endpoint], chain: u64, asks: &(dyn Fn(&mut dyn rpc::Endp
     let mut nodes: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = Vec::new();
     for (e, place) in mine.iter().zip(places) {
         let url = e.url.for_transport().to_string();
-        if seen.contains(&place) || passed_over(&url).is_some() {
+        if seen.contains(&place) || passed_over(&url).is_some() || silent_now(e).is_some() {
             continue;
         }
         seen.push(place);
@@ -1325,18 +1357,21 @@ pub fn tx_as_held(urls: &[NodeAddr], chain: u64, tx: &str) -> AsHeld {
     let addrs: Vec<NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
     let held = |w: &wire::W| !w.is_null() && matches!(wire::to_core(w), Some(Value::Obj(_)));
     let came = each_node(&addrs, &endpoint_at, move |_, ep| ep.map(|ep| ep.call_within("eth_getTransactionByHash", &q, ONE_ASK)), |view| view.iter().any(|g| matches!(g, Some(Some(Ok(w))) if held(w))), |g: &Option<Result<wire::W, rpc::Trouble>>| matches!(g, Some(Ok(_))));
-    let mut every_said = true;
-    for g in came {
+    let mut without: Vec<&NodeAddr> = Vec::new();
+    for (at, g) in addrs.iter().zip(came) {
         match g.flatten() {
-            Some(Ok(w)) if w.is_null() => {}
-            Some(Ok(w)) => match wire::to_core(&w) {
-                Some(v @ Value::Obj(_)) => return AsHeld::Held(v),
-                _ => every_said = false,
-            },
-            _ => every_said = false,
+            Some(Ok(w)) if w.is_null() => without.push(at),
+            Some(Ok(w)) => {
+                if let Some(v @ Value::Obj(_)) = wire::to_core(&w) {
+                    return AsHeld::Held(v);
+                }
+            }
+            _ => {}
         }
     }
-    if every_said {
+    let places = |of: &[&NodeAddr]| endpoints::distinct_places(of.iter().map(|u| u.for_transport()));
+    let asked = places(&addrs.iter().collect::<Vec<_>>());
+    if places(&without) >= asked.min(2) {
         AsHeld::Nobody
     } else {
         AsHeld::Unread
@@ -1530,6 +1565,29 @@ mod tests {
     }
 
     #[test]
+    fn a_transaction_two_places_say_they_do_not_hold_is_held_by_none_though_another_does_not_answer() {
+        forget_serving();
+        fn on(m: &str, said: &str) -> String {
+            if m == "eth_chainId" { CHAIN_HEX.to_string() } else { said.to_string() }
+        }
+        let none = |m: &str, _: usize| on(m, r#""result":null"#);
+        let refuses = |m: &str, _: usize| on(m, r#""error":{"code":-32005,"message":"rate limit exceeded"}"#);
+        let odd = |m: &str, _: usize| on(m, r#""result":"0x""#);
+        let holds = |m: &str, _: usize| on(m, r#""result":{"hash":"0xab","nonce":"0x1"}"#);
+        let tx = format!("0x{}", "ab".repeat(32));
+        let ((a, _), (b, _), (r, _), (o, _), (h, _)) = (node(none), node(none), node(refuses), node(odd), node(holds));
+        let read = |us: &[&String]| tx_as_held(&us.iter().map(|u| NodeAddr::new((*u).clone())).collect::<Vec<_>>(), 31337, &tx);
+        assert_eq!(read(&[&a, &b, &r]), AsHeld::Nobody, "victim: one whose transaction was dropped while one node of the list never answers: no way to send it again opens");
+        assert_eq!(read(&[&r, &a, &o, &b]), AsHeld::Nobody, "wherever the silent ones stand, and one that answers no shape is silent too");
+        assert!(matches!(read(&[&a, &b, &r, &h]), AsHeld::Held(_)), "one that holds it settles it, however many do not");
+        assert_eq!(read(&[&a, &r, &o]), AsHeld::Unread, "one answer of several is not enough");
+        assert_eq!(read(&[&a, &a, &r]), AsHeld::Unread, "one place written twice is one answer");
+        assert_eq!(read(&[&r, &o]), AsHeld::Unread, "none answered");
+        assert_eq!(read(&[&a]), AsHeld::Nobody, "victim: one who set a single node: its answer is all there is to have");
+        assert_eq!(read(&[&r]), AsHeld::Unread);
+    }
+
+    #[test]
     fn a_transaction_known_to_any_node_is_known_whichever_refuses() {
         let refuses = |_: &str, _: usize| r#""error":{"code":-32000,"message":"busy"}"#.to_string();
         let knows = |_: &str, _: usize| r#""result":{"hash":"0xab"}"#.to_string();
@@ -1612,7 +1670,7 @@ mod tests {
     }
 
     #[test]
-    fn a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again() {
+    fn a_node_that_lacks_a_method_rests_from_it_alone_and_is_asked_the_other_questions() {
         zikaron_anchor::patience::set_waits(Some(std::time::Duration::ZERO));
         let (lacking, lacking_asked) = node(|m, _| match m {
             RAW => r#""error":{"code":-32601,"message":"the method eth_getRawTransactionByHash does not exist/is not available"}"#.into(),
@@ -1625,6 +1683,7 @@ mod tests {
         let eps = vec![Endpoint::at(31337, NodeAddr::new(lacking.clone())), Endpoint::at(31337, NodeAddr::new(full))];
         let read = OneRead::open();
         let raw = Value::Arr(vec![Value::Str(format!("0x{}", "ab".repeat(32)))]);
+        let began = std::time::Instant::now();
         let first = ask(&eps, RAW, &raw).expect("the raw transaction from the node that has the method");
         assert!(first.single_source, "{first:?}");
         assert_eq!(times(&lacking_asked, RAW), 1, "a method missing is not asked again");
@@ -1634,8 +1693,11 @@ mod tests {
         let again = ask(&eps, RAW, &raw).expect("the raw transaction again");
         drop(read);
         let next_read = ask(&eps, RAW, &raw).expect("the raw transaction in the next read");
-        assert_eq!(times(&lacking_asked, RAW), 1, "a method a node said it lacks is not asked of it again");
-        assert_eq!(times(&full_asked, RAW), 3, "the node that has it is asked each time");
+        for _ in 0..20 {
+            assert!(ask(&eps, RAW, &raw).is_ok(), "read from the node that has it");
+        }
+        assert!(began.elapsed() >= endpoints::REST_FIRST || times(&lacking_asked, RAW) == 1, "not asked of it while it rests, however many the reads: {}", times(&lacking_asked, RAW));
+        assert_eq!(times(&full_asked, RAW), 23, "the node that has it is asked each time");
         for r in [&again, &next_read] {
             assert_eq!((r.single_source, r.sources), (true, 1), "{r:?}");
             assert!(matches!(r.unanswered.as_slice(), [Why::Node { node, trouble: rpc::Trouble::Node(said) }] if *node == zikaron_net::sayable(&lacking) && said.contains("-32601")), "{:?}", r.unanswered);
@@ -1643,8 +1705,7 @@ mod tests {
         let balance = ask(&eps, "eth_getBalance", &balance_q()).expect("the balance in the next read");
         assert!(!balance.single_source && balance.sources == 2, "{:?}", balance.unanswered);
         assert_eq!(times(&lacking_asked, "eth_getBalance"), 2, "every other method is still asked of it");
-        assert_eq!(endpoints::lacking(&endpoints::place_of(&lacking), RAW).as_deref().map(|s| s.contains("-32601")), Some(true), "kept by place and method");
-        assert_eq!(endpoints::lacking(&endpoints::place_of(&lacking), "eth_getBalance"), None);
+        assert_eq!(endpoints::resting(&endpoints::place_of(&lacking), "eth_getBalance"), None, "by method");
     }
 
     #[test]
@@ -1654,12 +1715,13 @@ mod tests {
             "eth_getCode" => r#""error":{"code":-32601,"message":"method not found"}"#.into(),
             _ => r#""result":"0x5""#.into(),
         });
+        let began = std::time::Instant::now();
         let mut ep = endpoint_at(&url).expect("opens");
         assert_eq!(zikaron_anchor::scan::code_at(ep.as_mut(), 31337, &[0x22; 20], 5), Ok(None), "declined: unproven");
         assert_eq!(zikaron_anchor::scan::code_at(ep.as_mut(), 31337, &[0x22; 20], 6), Ok(None));
         let mut reopened = endpoint_at(&url).expect("opens again");
         assert_eq!(zikaron_anchor::scan::code_at(reopened.as_mut(), 31337, &[0x33; 20], 7), Ok(None));
-        assert_eq!(times(&asked, "eth_getCode"), 1, "asked once, declined by memory after");
+        assert!(began.elapsed() >= endpoints::REST_FIRST || times(&asked, "eth_getCode") == 1, "asked once, declined while it rests");
         assert!(reopened.call("eth_blockNumber", &Value::Arr(Vec::new())).is_ok());
         assert_eq!(times(&asked, "eth_blockNumber"), 1, "another method goes to the node");
     }
@@ -1798,7 +1860,7 @@ mod tests {
             let (eps, _, open) = chans(&[silent, "up-d", row], answer);
             let r = ask_with_open(&eps, "eth_blockNumber", &code, false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
             assert_eq!((r.sources, r.single_source), (2, false), "{form}: the row and the other bear it: {:?}", r.unanswered);
-            assert!(r.unanswered.is_empty(), "{form}: a reading two places made names nobody (A10): {:?}", r.unanswered);
+            assert!(r.unanswered.is_empty(), "{form}: a reading two places made names nobody: {:?}", r.unanswered);
         }
         let (eps, _, open) = chans(&["up-e", row, "up-f"], answer);
         let urls: Vec<NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
@@ -2128,7 +2190,7 @@ mod tests {
         let (eps, _, open) = chans(&["full-a", "full-b", row], answer);
         let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open, None).map_err(|(t, _)| format!("{t:?}")).expect("a reading");
         assert_eq!((r.sources, r.single_source), (2, false), "{:?}", r.unanswered);
-        assert!(r.unanswered.is_empty(), "two places alike make the reading and name nobody, the row not yet there among them (A10): {:?}", r.unanswered);
+        assert!(r.unanswered.is_empty(), "two places alike make the reading and name nobody, the row not yet there among them: {:?}", r.unanswered);
         let (eps, _, open) = chans(&["full-c", "short-d"], answer);
         let r = ask_with_open(&eps, "eth_getLogs", &logs_over(0, 1000), false, &*open, None).map_err(|(t, _)| format!("{t:?}"));
         assert!(r.is_err_and(|t| t.contains("Disagree")), "a JSON-RPC node short of the other still disagrees");

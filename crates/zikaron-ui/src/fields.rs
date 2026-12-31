@@ -250,9 +250,6 @@ pub fn marked(ui: &mut egui::Ui, label: &str, label_w: f32, text: &mut String, h
     let resp = line(&mut child, text, hint, field.width(), look);
     if let Some(m) = mark {
         crate::mark::paint_mark(ui.ctx(), &p, pos2(rect.right() - tokens::MARK / 2.0, rect.center().y), m, tokens::MARK);
-        if m.spins() {
-            ui.ctx().request_repaint();
-        }
     }
     resp
 }

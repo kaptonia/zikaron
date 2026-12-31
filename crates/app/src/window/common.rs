@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) use crate::shown::words::{eth_held, matches, stage_words, still_needs};
+
 pub(super) fn lang_pick(ui: &mut egui::Ui, id_salt: &str) -> Option<crate::lang::Lang> {
     let langs = crate::lang::Lang::ALL;
     let cur = langs.iter().position(|l| *l == crate::lang::lang()).unwrap_or(0);
@@ -181,41 +183,23 @@ pub(super) fn lamp_pill_ui(ui: &mut egui::Ui, l: crate::ledgerx::Lamp, at: Optio
 }
 
 impl Win {
+    pub(super) fn home_at(&self) -> Option<std::path::PathBuf> {
+        self.shell.home.as_ref().map(|h| h.root().to_path_buf())
+    }
+
     pub(super) fn last_batch_rows(&self, ui: &mut egui::Ui, f: &mut card::Form) -> Option<String> {
-        let b = crate::queue::last_batch(&self.shell.queue, self.shell.sent.as_ref())?;
-        let count = |n: usize| fill1(Key::U3EntriesCount, &n.to_string());
-        let (m, said) = match b.stands {
-            crate::queue::Stands::Awaited(n) => (Mark::Busy, format!("{} \u{b7} {}", t(Key::LampSubmitted), count(n))),
-            crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", t(Key::LampAnchored), count(n))),
-            crate::queue::Stands::Ended { confirmed, sent, dropped } => (if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())),
-        };
-        let _ = f.info(ui, t(Key::U3LastSend), card::Show::Mark(m, &said));
-        f.info(ui, t(Key::SendTx), card::Show::Copy(&format!("{} \u{b7} {}", b.chain, b.tx)))
+        let b = self.seen().last_batch()?;
+        f.key(("last-batch", b.chain, &b.tx));
+        let _ = f.info(ui, t(Key::U3LastSend), card::Show::Mark(b.mark, &b.said));
+        f.info(ui, t(Key::SendTx), card::Show::Copy(&b.place()))
     }
 
     pub(super) fn work_label(&self, work: &str) -> String {
-        self.shell
-            .rows
-            .as_ref()
-            .and_then(|(rows, _)| {
-                rows.iter()
-                    .filter(|r| r.kind == zikaron_glue::book::Kind::History)
-                    .find(|r| r.work.as_deref().map(|w| w.eq_ignore_ascii_case(work)).unwrap_or(false))
-                    .and_then(|r| r.facts.record_name())
-            })
-            .unwrap_or_else(|| t(Key::UnnamedRecord).to_string())
+        self.seen().work_label(work)
     }
 
     pub(super) fn recent_addresses(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.shell.settings.book.clone();
-        if let Some(g) = self.shell.grants.as_ref() {
-            for r in g.iter().rev() {
-                if !v.iter().any(|x| x.eq_ignore_ascii_case(&r.grantee)) {
-                    v.push(r.grantee.clone());
-                }
-            }
-        }
-        v
+        self.seen().recent_addresses()
     }
 
     pub(super) fn phase_of(&self, k: crate::task::Kind) -> Phase {
@@ -287,30 +271,6 @@ impl Win {
     }
 }
 
-pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
-    use crate::task::Kind;
-    match k {
-        Kind::Anchor => &[Key::StageSign, Key::StageBroadcast],
-        Kind::Check => &[Key::StageParseGrant, Key::StageReadChain, Key::OsSixChecks, Key::StageCompareFile, Key::StageCompareTerms],
-        Kind::Verify => &[Key::StageReadKit, Key::StageReadChain, Key::StageCompareEach],
-        Kind::Book => &[Key::StageConnect, Key::StageScanBlocks],
-        Kind::Diligence => &[Key::StageConnect, Key::StageScanBlocks, Key::StageCheckLedger],
-        Kind::Kit => &[Key::StageGather, Key::StageCheckOriginals, Key::StageWriteKit, Key::StageReadChain, Key::StageSeal],
-        Kind::Badge => &[Key::StageGrantChain, Key::StageWriteBadge],
-        Kind::Review => &[Key::StageReadChain, Key::StageReadUpstream],
-        Kind::Reconcile => &[Key::StageCheckLedger],
-        Kind::Archive => &[Key::DoMeasure],
-        Kind::Publish => &[Key::StageFetchFiles],
-        Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],
-        Kind::Chain => &[Key::StageReadChain],
-        Kind::ChainTime => &[Key::StageReadChain],
-        Kind::Rotate => &[Key::StageReadChain],
-        Kind::Gate => &[Key::StageReadChain],
-        Kind::ChainCheck => &[Key::StageConnect],
-        _ => &[],
-    }
-}
-
 pub(super) const DATE_W: f32 = 136.0;
 const SEARCH_MIN_W: f32 = 180.0;
 
@@ -372,11 +332,6 @@ pub(super) fn search_row(ui: &mut egui::Ui, id: &str, query: &mut String, hint: 
     }
 }
 
-pub(super) fn matches(query: &str, fields: &[&str]) -> bool {
-    let q = query.trim().to_lowercase();
-    q.is_empty() || fields.iter().any(|f| f.to_lowercase().contains(&q))
-}
-
 fn boxed_cell<R>(ui: &mut egui::Ui, salt: &str, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> (R, egui::Rect) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, tk::INPUT_H), egui::Sense::hover());
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("zikaron-boxed", salt)).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -436,15 +391,6 @@ pub(super) fn file_row(f: &mut card::Form, ui: &mut egui::Ui, label: &str, path:
     f.file(ui, label, &name, path, t(Key::PickNone));
 }
 
-pub(super) fn still_needs(items: &[(bool, Key)]) -> String {
-    let need: Vec<&str> = items.iter().filter(|(missing, _)| *missing).map(|(_, k)| t(*k)).collect();
-    if need.is_empty() {
-        String::new()
-    } else {
-        crate::lang::fill1(Key::GrantStillNeed, &need.join(t(Key::ListJoin)))
-    }
-}
-
 pub(super) fn rot_back_key(ui: &mut egui::Ui, backed: &mut bool) -> bool {
     *backed = true;
     foot_cancel(ui, true)
@@ -462,36 +408,6 @@ pub(super) fn foot_key(ui: &mut egui::Ui, text: &str) -> bool {
     key::key(ui, text, Role::Secondary, true).clicked()
 }
 
-pub(super) fn eth_cap(wei: u128) -> String {
-    eth_digits(wei, true)
-}
-
-pub(super) fn eth_held(wei: u128) -> String {
-    eth_digits(wei, false)
-}
-
-fn eth_digits(wei: u128, up: bool) -> String {
-    const WEI_DECIMALS: u32 = 18;
-    if wei == 0 {
-        return "0".to_string();
-    }
-    let digits = wei.ilog10() + 1;
-    let first = (WEI_DECIMALS + 1).saturating_sub(digits);
-    let places = 4.max(first + 2).min(WEI_DECIMALS);
-    let step = 10u128.pow(WEI_DECIMALS - places);
-    let mut scaled = wei / step;
-    if up && wei % step != 0 {
-        scaled += 1;
-    }
-    let scale = 10u128.pow(places);
-    let mut frac = format!("{:0width$}", scaled % scale, width = places as usize);
-    while frac.len() > 4 && frac.ends_with('0') {
-        frac.pop();
-    }
-    format!("{}.{}", scaled / scale, frac)
-}
-
-pub(super) use crate::when::wall_secs;
 
 impl Win {
     pub(super) fn progress(&self) -> crate::nav::Progress {
@@ -522,72 +438,6 @@ impl Win {
     }
 }
 
-#[cfg(test)]
-mod amounts {
-    use super::{eth_cap, eth_held};
-
-    const ETH: u128 = 1_000_000_000_000_000_000;
-    const GWEI: u128 = 1_000_000_000;
-
-    #[test]
-    fn zero_is_zero() {
-        assert_eq!(eth_cap(0), "0");
-        assert_eq!(eth_held(0), "0");
-    }
-
-    #[test]
-    fn one_wei_is_not_zero() {
-        assert_eq!(eth_cap(1), "0.000000000000000001");
-        assert_eq!(eth_held(1), "0.000000000000000001");
-    }
-
-    #[test]
-    fn exactly_at_the_fourth_decimal() {
-        assert_eq!(eth_cap(ETH / 10_000), "0.0001");
-        assert_eq!(eth_held(ETH / 10_000), "0.0001");
-    }
-
-    #[test]
-    fn six_gwei() {
-        assert_eq!(eth_cap(6 * GWEI), "0.000000006");
-        assert_eq!(eth_held(6 * GWEI), "0.000000006");
-    }
-
-    #[test]
-    fn small_amounts_keep_three_significant_digits() {
-        assert_eq!(eth_cap(94_500_000_000_000), "0.0000945");
-        assert_eq!(eth_held(94_500_000_000_000), "0.0000945");
-        assert_eq!(eth_cap(420_000_000_000_000), "0.00042");
-        assert_eq!(eth_held(420_000_000_000_000), "0.00042");
-        assert_eq!(eth_cap(94_512_345_678_901), "0.0000946");
-        assert_eq!(eth_held(94_512_345_678_901), "0.0000945");
-    }
-
-    #[test]
-    fn whole_amounts_keep_four_decimals() {
-        assert_eq!(eth_cap(2 * ETH), "2.0000");
-        assert_eq!(eth_held(2 * ETH), "2.0000");
-        assert_eq!(eth_cap(2 * ETH + 1), "2.0001");
-        assert_eq!(eth_held(2 * ETH + 1), "2.0000");
-        assert_eq!(eth_held(12_345_678_900_000_000_000), "12.3456");
-        assert_eq!(eth_cap(12_345_678_900_000_000_000), "12.3457");
-    }
-
-    #[test]
-    fn the_top_of_u128() {
-        assert_eq!(eth_cap(u128::MAX), "340282366920938463463.3747");
-        assert_eq!(eth_held(u128::MAX), "340282366920938463463.3746");
-    }
-
-    #[test]
-    fn rounding_up_carries_across_places() {
-        assert_eq!(eth_cap(99_950_000_000_000), "0.0001");
-        assert_eq!(eth_held(99_950_000_000_000), "0.0000999");
-        assert_eq!(eth_cap(999_999_999_999_999_999), "1.0000");
-        assert_eq!(eth_held(999_999_999_999_999_999), "0.9999");
-    }
-}
-
 pub(super) fn spoken() -> (crate::lang::Lang, crate::when::Zone) {
     (crate::lang::lang(), crate::when::zone())
 }
@@ -613,5 +463,5 @@ pub(super) fn kept<K: std::hash::Hash, V: Send + Sync + 'static>(ctx: &egui::Con
 pub(super) type Listed = Vec<(table::Row, String)>;
 
 pub(super) fn listed_table(ui: &mut egui::Ui, salt: &str, spec: table::Spec, rows: &Listed) -> Option<String> {
-    table::table_with(ui, salt, spec, rows.len(), |i| rows[i].0.clone()).clicked.and_then(|i| rows.get(i).map(|r| r.1.clone()))
+    table::table_known(ui, salt, spec, rows.len(), |i| rows[i].0.clone(), &|i| motion::key_of(&rows[i].1)).clicked.and_then(|i| rows.get(i).map(|r| r.1.clone()))
 }

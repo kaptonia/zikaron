@@ -11,6 +11,7 @@
 #            executable. No certificate comes here: whoever publishes compares the tar with the sum in this job's
 #            log and signs and packages it on their own machine (packaging/macos/build.sh --from-app)
 #   windows  the package folder and the installer, installed and removed: package-windows.yml as it stands
+#   android  the phone package, not signed: its release signature is made by hand on another machine
 #   source   the source archive of the commit, and that what it unpacks to is that commit's files
 #
 # Every action is GitHub's own, pinned by commit; zig is pinned by its SHA-256, cargo-zigbuild by its version and
@@ -143,6 +144,60 @@ jobs:
   windows:
     needs: version
     uses: ./.github/workflows/package-windows.yml
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ANDROID_NDK_VERSION: 27.2.12479018
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.epoch }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: android sdk and ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: rust android target
+        run: rustup target add aarch64-linux-android
+      - name: dependencies of the phone library and the packaging tool
+        run: |
+          cargo fetch --locked --manifest-path android/rust/Cargo.toml
+          cargo fetch --locked --manifest-path android/rust/uniffi-bindgen/Cargo.toml
+          cargo fetch --locked
+      - name: release package, not signed
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+      # Its version is the one asked for, it carries no path of this runner, and nobody has signed it: the release
+      # signature is made by hand, on another machine.
+      - name: what it is
+        run: |
+          mkdir dist
+          apk="dist/$ARTIFACT-$VERSION-android-arm64-unsigned.apk"
+          cp android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          head -1 "$RUNNER_TEMP/badging"
+          grep -q "versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          if "$tools/apksigner" verify "$apk" > /dev/null 2>&1; then echo "::error::it is signed"; exit 1; fi
+          cargo build --release --locked -p "$PACK"
+          mkdir "$RUNNER_TEMP/apk"
+          unzip -q "$apk" -d "$RUNNER_TEMP/apk"
+          find "$RUNNER_TEMP/apk" -type f -print0 | xargs -0 "target/release/$PACK" no-paths
+          ( cd dist && sha256sum "$(basename "$apk")" | tee SHA256SUMS-android.txt )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ needs.version.outputs.version }}-android
+          path: dist/
+          if-no-files-found: error
 
   source:
     needs: version

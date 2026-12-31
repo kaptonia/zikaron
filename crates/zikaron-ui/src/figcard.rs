@@ -38,18 +38,22 @@ pub fn figure_card(ui: &mut egui::Ui, label: &str, figure: &str, foot: Option<(O
                 _ => c(C::Ink2),
             };
             let x = inner.left();
+            let turned = m.and_then(|m| mark::turn(ui.ctx(), m));
             let lead = match m {
                 Some(Mark::Ok) => {
-                    icons::glyph_at(p, Glyph::Ok, pos2(x + 7.0, ly), 14.0, ink);
+                    if let Some(t) = turned {
+                        mark::paint_gone(p, pos2(x + 7.0, ly), 14.0, t, None);
+                    }
+                    icons::glyph_drawn(p, Glyph::Ok, pos2(x + 7.0, ly), 14.0, ink, turned.map_or(1.0, |t| t.drawn()));
                     14.0 + 6.0
                 }
                 Some(m) => {
-                    mark::paint_mark(ui.ctx(), p, pos2(x + 7.0, ly), m, 14.0);
+                    mark::paint_turn(ui.ctx(), p, pos2(x + 7.0, ly), m, 14.0, turned);
                     14.0 + 6.0
                 }
                 None => 0.0,
             };
-            paint::at(p, ui, pos2(x + lead, ly), egui::Align2::LEFT_CENTER, words, Type::Small, ink, (inner.width() - lead).max(0.0));
+            paint::at(p, ui, pos2(x + lead, ly), egui::Align2::LEFT_CENTER, words, Type::Small, ink.gamma_multiply(mark::come(turned)), (inner.width() - lead).max(0.0));
         }
         None => {
             p.text(pos2(inner.left(), inner.bottom() - FIGURE_LINE / 2.0), egui::Align2::LEFT_CENTER, fit, font, c(C::Ink));

@@ -12,12 +12,14 @@ use windows as imp;
 
 pub mod cli_path;
 pub mod door;
+mod hosted;
 pub mod machine;
 #[cfg(windows)]
 pub mod msi;
 mod own;
 pub mod proxy;
 pub mod version;
+pub use hosted::{hosted_zone, set_system_proxies, set_user_home, set_zone_rules, Zone};
 pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windows, place_of as proxy_place_of, Place as ProxyPlace, Proxies};
 
 #[cfg(not(any(unix, windows)))]
@@ -267,7 +269,7 @@ impl Drop for LockFile {
 pub const HOME_VAR: &str = imp::HOME_VAR;
 
 pub fn user_home() -> Option<std::path::PathBuf> {
-    home_from(std::env::var_os(HOME_VAR), imp::home_dir)
+    hosted::hosted_home().or_else(|| home_from(std::env::var_os(HOME_VAR), imp::home_dir))
 }
 
 fn home_from(var: Option<std::ffi::OsString>, otherwise: impl FnOnce() -> Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
@@ -291,7 +293,7 @@ pub enum NoData {
 }
 
 pub fn data_named() -> Result<Option<std::path::PathBuf>, NoData> {
-    named_data(std::env::var_os(DATA_VAR))
+    named_data(hosted::hosted_home().is_none().then(|| std::env::var_os(DATA_VAR)).flatten())
 }
 
 fn named_data(var: Option<std::ffi::OsString>) -> Result<Option<std::path::PathBuf>, NoData> {
@@ -314,7 +316,7 @@ fn data_from(named: Option<std::path::PathBuf>, home: impl FnOnce() -> Option<st
 }
 
 pub fn system_proxies() -> Option<Proxies> {
-    proxy::system()
+    hosted::system_or(proxy::system)
 }
 
 pub fn wipe(b: &mut [u8]) {

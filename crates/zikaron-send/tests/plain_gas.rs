@@ -55,7 +55,7 @@ fn eps(url: &str) -> Vec<Endpoint> {
 }
 
 #[test]
-fn a_book_call_or_a_gas_transfer_carries_its_estimate_past_the_anchor_ceiling() {
+fn a_book_call_or_a_gas_transfer_carries_one_and_a_half_times_its_estimate() {
     let declare = zikaron_send::one::Call::book(CHAIN, BOOK, zikaron_anchor::book::Call::Declare, &[0x22; 20]);
     let (gas, fees) = zikaron_send::one::estimate(&eps(&node(247_544)), &FROM, &declare).expect("the book's declare is estimated, not refused");
     assert_eq!((gas, fees.gas_limit), (247_544, 371_316), "one and a half times the estimate, no ceiling");
@@ -68,12 +68,15 @@ fn a_book_call_or_a_gas_transfer_carries_its_estimate_past_the_anchor_ceiling() 
 }
 
 #[test]
-fn an_anchor_estimated_past_the_ceiling_is_still_refused() {
+fn an_anchors_batch_carries_its_estimate_by_the_same_rule_however_large() {
     let data = zikaron_anchor::send::registry_calldata(&[[0x77; 32]]);
     let ask = |url: &str| zikaron_send::batch::GasAsk { chain: CHAIN, call: zikaron_anchor::send::estimate_call(&FROM, &[0x11; 20], &data), data: data.clone(), eps: eps(url) };
-    let refused = zikaron_send::batch::estimate(&ask(&node(200_001))).expect_err("past the ceiling");
+    for gas in [30_000, 200_000, 200_001, 247_544, 1_200_000] {
+        let taken = zikaron_send::batch::estimate(&ask(&node(gas))).expect("victim: one with many entries waiting, or on a chain that prices new state higher, whose whole batch is refused");
+        let one = zikaron_send::one::estimate(&eps(&node(gas)), &FROM, &zikaron_send::one::Call::transfer(CHAIN, [0x22; 20], 1)).expect("a single send");
+        assert_eq!((taken.gas, taken.fees.gas_limit), (gas, (gas * 3).div_ceil(2)));
+        assert_eq!((taken.gas, taken.fees.gas_limit), (one.0, one.1.gas_limit), "one rule for every send");
+    }
+    let refused = zikaron_send::batch::estimate(&ask(&node(u64::MAX))).expect_err("past what a transaction can carry");
     assert_eq!(refused.code, Code::GasRefused);
-    assert!(format!("{:?}", refused.why).contains("200001 > 200000"), "{:?}", refused.why);
-    let taken = zikaron_send::batch::estimate(&ask(&node(200_000))).expect("at the ceiling");
-    assert_eq!((taken.gas, taken.fees.gas_limit), (200_000, 200_000));
 }

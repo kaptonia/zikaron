@@ -15,6 +15,8 @@ pub static TABLE: Table = Table {
     alone_home: ALONE_HOME,
     alone_more: &[],
     told,
+    says: crate::flagsays::says,
+    guide,
 };
 
 const WITHHELD: [&str; 2] = ["keygen", crate::verbs_own::BUILD];
@@ -77,6 +79,13 @@ const JOINED: [&str; 1] = ["hop"];
 const ALONE_HOME: (&str, &str) = ("ledger", zikaron_seal::envelope::LEDGER_DIR);
 
 const SENDS: [&str; 2] = ["anchor", "chain-bridge"];
+
+fn guide() -> &'static str {
+    out::say(
+        "home 是一个数据目录的路径,多数工具都要。key-list 列出本机身份。存证:history 记下作品,anchor 上链(会花 gas),scan 与 audit 读回核对,kit-export 导出给别人;别人给的用 kit-verify 核。授权:grant 签发,grant-package 导出给对方,revoke 撤销。写好的记录要等 anchor 才上链。",
+        "home is the path of a data folder, and most tools need it. key-list lists this machine's identities. To record work: history writes it down, anchor puts it on chain (this spends gas), scan and audit read it back, kit-export hands it over; check what others give you with kit-verify. To license work: grant issues, grant-package exports it to the grantee, revoke takes it back. Nothing written is on chain until anchor.",
+    )
+}
 
 fn told(tool: &str) -> &'static str {
     let (zh, en) = match tool {

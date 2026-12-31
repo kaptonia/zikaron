@@ -43,6 +43,7 @@ pub enum Reason {
     Handoff,
     OnChain,
     TooEarly,
+    NonceGap,
     SendRefused,
     ReadOnly,
     GrantWithheld,
@@ -110,6 +111,7 @@ impl Reason {
             Reason::Handoff => "E_HANDOFF",
             Reason::OnChain => "E_ON_CHAIN",
             Reason::TooEarly => "E_TOO_EARLY",
+            Reason::NonceGap => "E_NONCE_GAP",
             Reason::SendRefused => "E_SEND_REFUSED",
             Reason::ReadOnly => "E_READ_ONLY",
             Reason::GrantWithheld => "E_GRANT_WITHHELD",
@@ -132,7 +134,7 @@ impl Reason {
         }
     }
 
-    pub const ALL: [Reason; 61] = [
+    pub const ALL: [Reason; 62] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -175,6 +177,7 @@ impl Reason {
         Reason::Handoff,
         Reason::OnChain,
         Reason::TooEarly,
+        Reason::NonceGap,
         Reason::SendRefused,
         Reason::ReadOnly,
         Reason::GrantWithheld,
@@ -277,6 +280,8 @@ pub enum Key {
     Deleted,
     Originals,
     LeftOut,
+    Held,
+    Owed,
     Handoff,
     Taken,
     Closing,
@@ -361,6 +366,8 @@ impl Key {
             Key::FirstAt => "firstAt",
             Key::Originals => "originals",
             Key::LeftOut => "leftOut",
+            Key::Held => "held",
+            Key::Owed => "owed",
             Key::Companion => "companion",
             Key::WorkFound => "workFound",
             Key::Mismatches => "mismatches",
@@ -381,7 +388,7 @@ impl Key {
             Key::Sealed => "sealed",
         }
     }
-    pub const ALL: [Key; 73] = [
+    pub const ALL: [Key; 75] = [
         Key::Ok,
         Key::Reason,
         Key::Detail,
@@ -431,6 +438,8 @@ impl Key {
         Key::Deleted,
         Key::Originals,
         Key::LeftOut,
+        Key::Held,
+        Key::Owed,
         Key::Companion,
         Key::WorkFound,
         Key::Mismatches,

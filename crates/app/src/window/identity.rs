@@ -1,4 +1,6 @@
 use super::*;
+
+pub(super) use crate::shown::words::{id_name};
 use zikaron_ui::sheetparts as parts;
 
 impl Win {
@@ -6,70 +8,22 @@ impl Win {
         let seat = self.shell.settings.role;
         let reg = self.shell.identities.clone().unwrap_or_default();
         let current = reg.now().map(|(r, s)| (r.clone(), s));
-        let unseated = self.shell.seat_unseated();
-        let has_words = current.as_ref().map(|(r, _)| r.kind() == crate::identity::Kind::Words).unwrap_or(false);
-        let can_sign = !unseated && self.shell.anchor.is_some();
-        let name = current.as_ref().map(|(r, _)| id_name(r)).unwrap_or_else(|| t(Key::IdNone).to_string());
-        let kind = current.as_ref().map(|(r, _)| format!("{} \u{b7} {}", t(id_seat_key(seat)), t(id_kind_key(r.kind())))).unwrap_or_default();
+        let registry = self.ux.register_at.get_or_insert_with(|| crate::register::path().map(|p| p.display().to_string()).unwrap_or_default()).clone();
+        let more = current.as_ref().and_then(|_| self.own_card_more(seat));
+        let key_rows = self.own_key_rows(current.as_ref().map(|(r, _)| r), seat);
+        let own = self.own_details(current.is_some() && !self.shell.seat_unseated(), seat);
+        let k = self.seen().keys(more, key_rows, own, registry);
+        let unseated = k.unseated;
         if self.shell.tasks.in_flight(crate::task::Kind::Keystore) && !self.status_reports(crate::task::Kind::Keystore) {
             states::note_box(ui, t(Key::V2Encrypting));
         }
         if unseated {
             zikaron_ui::callout::callout(ui, t(Key::IdSeatEmptyNote));
         }
-        let created = match current.as_ref().map(|(r, _)| r.created.clone()) {
-            Some(ref c) if c != crate::identity::NO_CREATED => c.get(0..10).unwrap_or(c).to_string(),
-            _ => t(Key::IdCreatedNone).to_string(),
-        };
-        let root = current.as_ref().and_then(|(r, _)| r.address(seat)).or(self.shell.anchor);
-        let addr = self.shell.anchor.filter(|_| !unseated).and(root).map(|a| a.hex());
         let middle = self.own_id_middle();
-        let seen = self.shell.backup_seen.clone();
-        let file = seen.as_ref().map(file_backup);
-        let backed = match &current {
-            Some((r, _)) => {
-                let has_file = matches!(file, Some(FileBackup::There | FileBackup::NoPlace));
-                let k = match (r.backed_words, has_file) {
-                    (true, true) => Key::IdBackedBoth,
-                    (true, false) => Key::IdBackedWords,
-                    (false, true) => Key::IdBackedFile,
-                    (false, false) => Key::IdNotBacked,
-                };
-                (if r.backed_words || has_file { Mark::Ok } else { Mark::Warn }, t(k).to_string())
-            }
-            None => (Mark::Todo, t(Key::SetNotRead).to_string()),
-        };
-        let backup_at = match file {
-            Some(FileBackup::Never) => (Mark::Todo, t(Key::IdBackupNever).to_string()),
-            Some(FileBackup::There) => (Mark::Ok, t(Key::IdBackupThere).to_string()),
-            Some(FileBackup::NoPlace) => (Mark::Ok, t(Key::IdBackupNoPlace).to_string()),
-            Some(FileBackup::Gone) => (Mark::Bad, t(Key::IdBackupGone).to_string()),
-            None => (Mark::Todo, t(Key::SetNotRead).to_string()),
-        };
         let primary = self.shell.primary.clone();
-        let this_primary = match (&primary, &current) {
-            (Some((p, _)), Some((r, _))) => p.eq_ignore_ascii_case(&r.id),
-            _ => false,
-        };
-        let primary_name = primary
-            .as_ref()
-            .and_then(|(p, _)| reg.find(p))
-            .map(id_name)
-            .unwrap_or_else(|| t(Key::IdNone).to_string());
-        let mut sub = match &current {
-            Some(_) if this_primary => format!("{} \u{b7} {}", t(id_seat_key(seat)), t(Key::IdPrimaryTag)),
-            Some(_) => kind.clone(),
-            None => String::new(),
-        };
-        if let Some(more) = current.as_ref().and_then(|_| self.own_card_more(seat)) {
-            sub = if sub.is_empty() { more } else { format!("{sub} \u{b7} {more}") };
-        }
-        let addr_short = addr.as_deref().map(card::short).unwrap_or_default();
-        let addr_fact = match (&addr, unseated) {
-            (Some(_), _) => card::Fact::Mono(&addr_short),
-            (None, true) => card::Fact::Warn(t(Key::IdSeatEmpty)),
-            (None, false) => card::Fact::Warn(t(if current.is_some() { Key::IdKeyMissing } else { Key::SetNoKey })),
-        };
+        let addr_short = k.addr.as_deref().map(card::short).unwrap_or_default();
+        let addr_fact = if k.addr.is_some() { card::Fact::Mono(&addr_short) } else { card::Fact::Warn(k.addr_why) };
         let middle_fact = middle.as_ref().map(|(label, m, said)| {
             let fact = match m {
                 Mark::Ok => card::Fact::Text(said),
@@ -78,17 +32,14 @@ impl Win {
             };
             (*label, fact)
         });
-        let backed_fact = if backup_at.0 == Mark::Bad {
-            card::Fact::Warn(&backup_at.1)
-        } else if backed.0 == Mark::Ok {
-            card::Fact::Text(&backed.1)
-        } else {
-            card::Fact::Warn(&backed.1)
+        let backed_fact = match k.backed_fact() {
+            (true, said) => card::Fact::Text(said),
+            (false, said) => card::Fact::Warn(said),
         };
         let mut copy = false;
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
-                copy = f.summary(ui, Glyph::Key, card::Tint::Blue, &name, None, &sub, |ui| addr.is_some() && key::key(ui, t(Key::IdDoCopy), Role::Secondary, true).clicked());
+                copy = f.summary(ui, Glyph::Key, card::Tint::Blue, &k.name, None, &k.sub, |ui| k.addr.is_some() && key::key(ui, t(Key::IdDoCopy), Role::Secondary, true).clicked());
                 let mut facts = vec![(t(Key::IdRoot), addr_fact)];
                 facts.extend(middle_fact);
                 facts.push((t(Key::IdBackupState), backed_fact));
@@ -127,8 +78,8 @@ impl Win {
         stagger(ui, 2, |ui| {
             card::section(ui, t(Key::IdExportGroup), "", |ui| {
                 card::form(ui, |ui, f| {
-                    backup = f.go(ui, t(Key::IdDoBackupGo), "", can_sign, "").clicked();
-                    words = f.go(ui, t(Key::IdWordsTitle), "", !unseated && has_words, if has_words || current.is_none() { "" } else { t(Key::IdNoWordsHint) }).clicked();
+                    backup = f.go(ui, t(Key::IdDoBackupGo), "", k.can_sign, "").clicked();
+                    words = f.go(ui, t(Key::IdWordsTitle), "", !unseated && k.has_words, if k.has_words || current.is_none() { "" } else { t(Key::IdNoWordsHint) }).clicked();
                 });
             });
         });
@@ -141,11 +92,11 @@ impl Win {
         stagger(ui, 3, |ui| {
             card::section(ui, t(Key::IdGroup), "", |ui| {
                 card::form(ui, |ui, f| {
-                    let _ = f.info(ui, t(Key::IdPrimaryTag), card::Show::Text(if this_primary { t(Key::IdPrimaryThis) } else { &primary_name }));
+                    let _ = f.info(ui, t(Key::IdPrimaryTag), card::Show::Text(if k.this_primary { t(Key::IdPrimaryThis) } else { &k.primary_name }));
                     if let Some((name, how)) = &primary_how {
                         let _ = f.info(ui, name, card::Show::Text(how));
                     }
-                    if !this_primary {
+                    if !k.this_primary {
                         set_primary = f.go(ui, t(Key::PrimaryTitle), "", current.is_some() && !unseated, "").clicked();
                     }
                     if reg.rows.len() > 1 {
@@ -156,37 +107,13 @@ impl Win {
                     new = f.go(ui, t(Key::IdNewTitle), "", true, "").clicked();
                     import = f.go(ui, t(Key::IdImportTitle), "", true, "").clicked();
                     rename = f.go(ui, t(Key::IdDoRenameGo), "", current.is_some(), "").clicked();
-                    own_press = self.own_id_rows(ui, f, current.is_some(), unseated, can_sign);
+                    own_press = self.own_id_rows(ui, f, current.is_some(), unseated, k.can_sign);
                 });
             });
         });
         self.own_keys_after(ui, now);
-        let registry = self.ux.register_at.get_or_insert_with(|| crate::register::path().map(|p| p.display().to_string()).unwrap_or_default()).clone();
-        let seat_addr = |which: crate::roles::Role| current.as_ref().and_then(|(r, _)| r.address(which)).map(|a| Val::mono(a.hex())).unwrap_or_else(|| Val::text(t(Key::IdSeatEmpty)));
-        let mut raw: Vec<(&str, Val)> = Vec::new();
-        if let Some(a) = self.shell.anchor.filter(|_| !unseated) {
-            if let Some(r) = &addr {
-                raw.push((t(Key::IdRoot), Val::mono(r.clone())));
-            }
-            raw.push((t(Key::IdAddress), Val::mono(a.hex())));
-            raw.extend(self.own_key_rows(current.as_ref().map(|(r, _)| r), seat));
-        }
-        for which in crate::roles::Role::ALL {
-            raw.push((t(id_seat_row_key(which)), seat_addr(which)));
-        }
-        if let Some(b) = seen.as_ref().filter(|b| b.at != crate::identity::NO_BACKUP_AT) {
-            raw.push((t(Key::IdBackupAt), Val::figure(b.at.clone())));
-        }
-        raw.push((t(Key::IdBackupAt), Val::text(backup_at.1.clone())));
-        raw.push((t(Key::IdCreated), Val::figure(created.clone())));
-        raw.push((t(Key::IdStore), Val::text(t(Key::IdKeybox))));
-        if has_words {
-            raw.push((t(Key::IdPaths), Val::mono(crate::roles::Role::ALL.iter().map(|r| crate::family::path_text(*r)).collect::<Vec<_>>().join(" \u{b7} "))));
-        }
-        raw.push((t(Key::IdRegistry), Val::mono(registry)));
-        raw.extend(self.own_details(current.is_some() && !unseated, seat));
         let mut open = self.ux.u3.keys_details;
-        stagger(ui, 4, |ui| details_card_held(ui, "keys-details", &raw, &mut open));
+        stagger(ui, 4, |ui| details_card_held(ui, "keys-details", &k.details, &mut open));
         self.ux.u3.keys_details = open;
         let mut delete = false;
         stagger(ui, 5, |ui| {
@@ -198,7 +125,7 @@ impl Win {
             self.own_id_pressed(p, now);
         }
         if copy {
-            if let Some(a) = &addr {
+            if let Some(a) = &k.addr {
                 ui.ctx().copy_text(a.clone());
                 self.toasts.say(t(Key::SaidCopiedAddress), Tone::Note, now);
             }
@@ -673,7 +600,7 @@ impl Win {
                             });
                             tell_copied(ui.ctx(), copied);
                             if let Some(b) = &seen {
-                                if file_backup(b) == FileBackup::Gone {
+                                if crate::shown::settings::file_backup(b) == crate::shown::settings::FileBackup::Gone {
                                     states::err_box(ui, "id-delete-backup", t(Key::IdBackupGone), t(Key::FaultNextBackupNotLanded), t(Key::U3RawError), &b.at);
                                 }
                             }
@@ -864,59 +791,6 @@ fn key_file_fields(st: &mut fields::Stack, ui: &mut egui::Ui, me: &mut Win) {
 fn key_file_passwords(st: &mut fields::Stack, ui: &mut egui::Ui, me: &mut Win) {
     st.field(ui, t(Key::IdPassword), None, None, |ui, w| secret_strength(ui, "id-key-file-pw", &mut me.ux.id_pw, t(Key::IdPasswordHint), w));
     st.field(ui, t(Key::IdPasswordAgain), None, None, |ui, w| secret_again(ui, "id-key-file-pw2", &mut me.ux.id_pw2, &me.ux.id_pw, w));
-}
-
-pub(super) fn id_name(r: &crate::identity::Row) -> String {
-    id_name_of(&r.label, crate::roles::Role::ALL.iter().find_map(|s| r.address(*s)))
-}
-
-fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
-    if !label.trim().is_empty() {
-        return label.to_string();
-    }
-    addr.map(|a| card::short(&a.hex())).unwrap_or_else(|| t(Key::Unnamed).to_string())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FileBackup {
-    There,
-    NoPlace,
-    Gone,
-    Never,
-}
-
-pub(super) fn file_backup(b: &crate::identity::BackupSeen) -> FileBackup {
-    match (b.at == crate::identity::NO_BACKUP_AT, b.marked, b.exists && b.opens) {
-        (false, _, true) => FileBackup::There,
-        (false, _, false) => FileBackup::Gone,
-        (true, true, _) => FileBackup::NoPlace,
-        (true, false, _) => FileBackup::Never,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unnamed_identity_is_said_by_its_address_cut_short() {
-        let (a, b) = (crate::key::Address([0x11; 20]), crate::key::Address([0x22; 20]));
-        assert_eq!(id_name_of("bench", Some(a)), "bench");
-        assert_eq!(id_name_of("  ", Some(a)), card::short(&a.hex()));
-        assert_ne!(id_name_of("", Some(a)), id_name_of("", Some(b)), "two unnamed identities told apart");
-        assert_eq!(crate::lang::both_of(|| id_name_of("", None)), crate::lang::both_of(|| t(Key::Unnamed)));
-    }
-
-    #[test]
-    fn a_key_files_backup_is_judged_once() {
-        use crate::identity::{BackupSeen, NO_BACKUP_AT};
-        let seen = |at: &str, marked: bool, there: bool| BackupSeen { at: at.to_string(), marked, exists: there, opens: there };
-        assert_eq!(file_backup(&seen(NO_BACKUP_AT, true, false)), FileBackup::NoPlace, "imported from a key file");
-        assert_eq!(file_backup(&seen(NO_BACKUP_AT, false, false)), FileBackup::Never);
-        assert_eq!(file_backup(&seen("/k/key.json", true, true)), FileBackup::There);
-        assert_eq!(file_backup(&seen("/k/key.json", true, false)), FileBackup::Gone);
-        assert_eq!(file_backup(&BackupSeen { at: "/k/key.json".into(), marked: true, exists: true, opens: false }), FileBackup::Gone, "there but not opening as this key");
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

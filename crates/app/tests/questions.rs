@@ -685,7 +685,7 @@ fn a_node_refusing_batches_is_asked_one_by_one_and_the_reading_stands_on_both() 
     assert_eq!(count(&asked_b, "eth_getProof"), 0, "b: a node refusing batches is not asked for proofs");
     assert_eq!(facts_asked(&asked_a), 0, "a: no fact asked one by one");
     assert_eq!(batched(&asked_a, "eth_getCode"), 6, "a: the code asked in batch, once each");
-    assert_eq!(batched(&asked_a, "eth_getBlockByNumber"), 5, "a: each block's time once with the transactions; no block before, its proofs refused (#606)");
+    assert_eq!(batched(&asked_a, "eth_getBlockByNumber"), 5, "a: each block's time once with the transactions; no block before, its proofs refused");
     assert_eq!(count(&asked_b, "eth_getBlockByNumber"), 5, "b: blocks asked as before");
     assert_eq!(count(&asked_b, "eth_getCode"), 6, "b: the code asked as before");
 }

@@ -536,7 +536,7 @@ fn a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machine
     let sums = [line("ZIKARON-0.2.4.2-macos-arm64.dmg", "aa"), line("ZIKARON-0.2.4.2-preview-macos-arm64.dmg", "bb")].concat();
     assert_eq!(u::sums_line(sums.as_bytes(), "ZIKARON-0.2.4.2-preview-macos-arm64.dmg").map(|d| d.trim_start_matches("0x").to_string()), Some("bb".repeat(32)), "the sums are read by the name taken");
     let dir = tmp("worded-form");
-    for (file, form) in [("ZIKARON-0.2.4.2-preview-windows-x86_64.msi", u::Form::Msi), ("zikaron-desk_0.2.5-stable_amd64.deb", u::Form::Deb), ("ZIKARON-0.2.5-stable-x86_64.AppImage", u::Form::AppImage)] {
+    for (file, form) in [("ZIKARON-0.2.4.2-preview-windows-x86_64.msi", u::Form::Msi), ("ZIKARON-0.2.5.1-preview-android-arm64.apk", u::Form::Apk), ("zikaron-desk_0.2.5-stable_amd64.deb", u::Form::Deb), ("ZIKARON-0.2.5-stable-x86_64.AppImage", u::Form::AppImage)] {
         let at = dir.join(file);
         std::fs::write(&at, b"package").expect("package");
         let r = u::Ready { version: read("0.2.5"), path: at.clone(), digest: u::digest_of_file(&at).expect("digest"), block: 12 };
@@ -544,4 +544,10 @@ fn a_package_whose_name_says_preview_or_stable_after_its_version_is_this_machine
         assert_eq!(u::open_checked(&r, &|_, f| { seen.set(f); true }), u::Did::Opened);
         assert_eq!(seen.get(), Some(form), "{file}: opened as what it is; victim: one whose downloaded installer opens as an unknown file");
     }
+}
+
+#[test]
+fn a_phone_takes_its_own_package_and_no_other() {
+    assert_eq!(u::name_for((0, 2, 6, 0), "android", "aarch64", false, false).as_deref(), Some("ZIKARON-0.2.6-android-arm64.apk"));
+    assert_eq!(u::name_for((0, 2, 6, 0), "android", "x86_64", false, false), None, "victim: one offered a package that cannot run on the phone");
 }

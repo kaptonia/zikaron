@@ -33,7 +33,8 @@ impl Win {
         let auditing = self.shell.tasks.in_flight(crate::task::Kind::Audit);
         let in_step = count.is_none() || self.shell.audit_report_in_step().is_some();
         let held = in_flight.then(|| crate::fault::Fault::known(crate::fault::Known::InFlight, crate::lang::both_of(|| t(Key::TaskAnchor).to_string())));
-        let behind = (!in_step && !auditing).then(|| crate::fault::Fault::known(if self.shell.audit.is_none() { crate::fault::Known::NotAudited } else { crate::fault::Known::AuditBehind }, String::new()));
+        let behind = (!in_step && !auditing).then(|| if self.shell.audit.is_none() { crate::fault::Fault::known(crate::fault::Known::NotAudited, String::new()) } else { crate::own::behind(&self.shell) });
+        let silent = behind.as_ref().filter(|_| !crate::own::silent(&self.shell).is_empty()).map(|f| [f.human(), &f.next()].join(if crate::lang::lang() == crate::lang::Lang::En { " " } else { "" }));
         let why = held.or(behind).map(|f| f.human().to_string()).unwrap_or_default();
         let trouble = self.ux.move_trouble.clone();
         let (mut go, mut close) = (false, false);
@@ -45,6 +46,9 @@ impl Win {
                 sheet::title(ui, t(Key::ChainMoveTitle), "");
                 if let Some(f) = &trouble {
                     states::banner(ui, states::Banner::Bad, f.human(), |_| ());
+                    ui.add_space(tk::S3);
+                } else if let Some(said) = &silent {
+                    states::banner(ui, states::Banner::Warn, said, |_| ());
                     ui.add_space(tk::S3);
                 }
                 let mut rows: Vec<(&str, &str)> = vec![(t(Key::ChainMoveNow), from.as_str()), (t(Key::ChainMoveTo), to.as_str())];

@@ -440,11 +440,29 @@ fn a_window_that_reads_writes_once_the_first_is_gone() {
     assert!(matches!(apply(&mut first, Action::Annotate { subject: String::new(), note_md: "written by the first".into() }), Applied::Annotated(_)));
     let _ = first.drain();
     drop(first);
-    let events = |e: Vec<zikaron_ui::egui::Event>, w: app::shell::Shell| {
+    let frames = |e: Vec<zikaron_ui::egui::Event>, w: app::shell::Shell| {
         let ctx = zikaron_ui::egui::Context::default();
         let _ = zikaron_ui::skin::dress(&ctx);
         let steps = std::iter::once((0.1, e)).chain((0..5).map(|_| (0.1, Vec::new()))).collect();
-        app::window::probe_shell_input(&ctx, w, app::nav::Place::View(app::nav::View::Works, 0), steps, 1180.0, 800.0).0
+        let mut w = app::window::probe_shell_input(&ctx, w, app::nav::Place::View(app::nav::View::Works, 0), steps, 1180.0, 800.0).0;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let _ = w.drain();
+        while !w.tasks.flying().is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let _ = w.drain();
+        }
+        w
+    };
+    let started = |w: &app::shell::Shell| app::task::Kind::ALL.into_iter().map(|k| w.tasks.starts(k)).sum::<u64>();
+    let events = |e: Vec<zikaron_ui::egui::Event>, mut w: app::shell::Shell| {
+        for _ in 0..20 {
+            let before = started(&w);
+            w = frames(Vec::new(), w);
+            if started(&w) == before {
+                break;
+            }
+        }
+        frames(e, w)
     };
     let idle = events(Vec::new(), by_focus);
     assert!(!writes(&idle), "never asked for on its own: no timer takes it");

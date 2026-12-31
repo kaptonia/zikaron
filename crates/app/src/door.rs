@@ -176,7 +176,7 @@ pub enum Doing {
     Extract { answer: Sender<Reply>, serial: u64, verified: Box<Reply> },
     Estimate { answer: Sender<Reply>, count: usize, serial: u64 },
     Follow { answer: Sender<Reply>, req: Request, serial: Option<u64>, again: bool },
-    Send { answer: Sender<Reply>, serial: u64 },
+    Send { answer: Sender<Reply>, serial: u64, held: Vec<String> },
     Gate { answer: Sender<Reply>, serial: u64, verb: Option<&'static str>, args: Vec<(String, String)> },
     Walk { answer: Sender<Reply>, serial: u64, walked: crate::action::Walked },
     Clean { answer: Sender<Reply>, serial: u64 },
@@ -534,11 +534,11 @@ impl Shell {
             }
             Turn::Await => {
                 if let (true, Some(serial)) = (self.tasks.in_flight(Kind::Anchor), self.tasks.serial_of(Kind::Anchor)) {
-                    self.door_doing = Some(Doing::Send { answer, serial });
+                    self.door_doing = Some(Doing::Send { answer, serial, held: Vec::new() });
                     return;
                 }
                 match (crate::action::await_out(self), self.tasks.serial_of(Kind::Anchor)) {
-                    (Ok(Spawned::Started), Some(serial)) => self.door_doing = Some(Doing::Send { answer, serial }),
+                    (Ok(Spawned::Started), Some(serial)) => self.door_doing = Some(Doing::Send { answer, serial, held: Vec::new() }),
                     (Ok(_), _) => self.door_send(&answer, refused(&Fault::known(Known::InFlight, Kind::Anchor.as_str().to_string()))),
                     (Err(f), _) => self.door_send(&answer, refused(&f)),
                 }
@@ -562,7 +562,7 @@ impl Shell {
                 }
                 if let (Action::Resume | Action::BumpFee { .. }, true, Some(serial)) = (&act, self.tasks.in_flight(Kind::Anchor), self.tasks.serial_of(Kind::Anchor)) {
                     self.door_doing = Some(match act {
-                        Action::Resume => Doing::Send { answer, serial },
+                        Action::Resume => Doing::Send { answer, serial, held: Vec::new() },
                         then => Doing::Bump { answer, serial, then: Box::new(then) },
                     });
                     return;
@@ -602,7 +602,7 @@ impl Shell {
             Applied::Started(k @ (Kind::CleanList | Kind::Clean)) if serial_of(k).is_some() => self.door_doing = serial_of(k).map(|serial| Doing::Clean { answer, serial }),
             Applied::Started(Kind::Persona) if serial_of(Kind::Persona).is_some() => self.door_doing = serial_of(Kind::Persona).map(|serial| Doing::Persona { answer, serial }),
             Applied::Started(Kind::FaceJoined) if serial_of(Kind::FaceJoined).is_some() => self.door_doing = serial_of(Kind::FaceJoined).map(|serial| Doing::Joined { answer, serial }),
-            Applied::Started(Kind::Anchor) if first && serial_of(Kind::Anchor).is_some() => self.door_doing = serial_of(Kind::Anchor).map(|serial| Doing::Send { answer, serial }),
+            Applied::Started(Kind::Anchor) if first && serial_of(Kind::Anchor).is_some() => self.door_doing = serial_of(Kind::Anchor).map(|serial| Doing::Send { answer, serial, held: Vec::new() }),
             Applied::Started(kind) if first && serial_of(kind).is_some() => self.door_doing = serial_of(kind).map(|serial| Doing::Landing { answer, serial, kind, verb, args }),
             other if first => {
                 let reply = self.local_reply(verb, &args, &other);
@@ -800,7 +800,7 @@ impl Shell {
                 }
                 match self.said.remove(&Kind::Gas) {
                     Some(Applied::Gas { .. }) => match (crate::action::apply(self, Action::SendBatch { count }), self.tasks.serial_of(Kind::Anchor)) {
-                        (Applied::Started(Kind::Anchor), Some(serial)) => return Some(Doing::Send { answer, serial }),
+                        (Applied::Started(Kind::Anchor), Some(serial)) => return Some(Doing::Send { answer, serial, held: Vec::new() }),
                         (other, _) => self.door_answer(answer, other),
                     },
                     Some(other) => self.door_answer(answer, other),
@@ -901,14 +901,20 @@ impl Shell {
                 self.door_send(&answer, reply);
                 None
             }
-            Doing::Send { answer, serial } => {
-                let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial }) };
+            Doing::Send { answer, serial, mut held } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial, held }) };
+                match &o.result {
+                    Ok(Done::Submitted { held: gone, .. }) => held.extend(gone.iter().cloned()),
+                    Err(f) => held.extend(f.gone().iter().cloned()),
+                    _ => {}
+                }
                 if let (Ok(Done::Submitted { .. }), Some(next)) = (&o.result, self.tasks.serial_of(Kind::Anchor)) {
                     if next != serial {
-                        return Some(Doing::Send { answer, serial: next });
+                        return Some(Doing::Send { answer, serial: next, held });
                     }
                 }
                 let reply = sent_reply(&o.result).unwrap_or_else(|| unexpected(Kind::Anchor));
+                let reply = self.with_left(reply, held, o.result.as_ref().err());
                 self.door_send(&answer, reply);
                 None
             }
@@ -931,6 +937,18 @@ impl Shell {
     }
 }
 
+impl Shell {
+    fn with_left(&self, reply: Reply, held: Vec<String>, failed: Option<&Fault>) -> Reply {
+        use crate::queue::Kept as _;
+        let queue = self.home.as_ref().filter(|_| failed.is_some()).and_then(|h| crate::queue::Queue::read(h).ok()).unwrap_or_default();
+        let (held, owed) = zikaron_cli::sealedsend::left_and_owed(held, failed.map(|f| (f.on_chain().map(|_| f.held_by_all()), &queue)));
+        match held.is_empty() && owed.is_empty() {
+            true => reply,
+            false => Reply::Beside { reply: Box::new(reply), held, owed },
+        }
+    }
+}
+
 pub fn sent_reply(result: &Result<Done, Fault>) -> Option<Reply> {
     Some(match result {
         Ok(Done::Submitted { tx, .. }) => Reply::NotYet { tx: tx.clone(), waited: 0 },
@@ -949,14 +967,14 @@ pub fn sent_reply(result: &Result<Done, Fault>) -> Option<Reply> {
 
 pub fn kit_reply(result: &Result<Done, Fault>) -> Option<Reply> {
     Some(match result {
-        Ok(Done::Kit { path, kit_id, entries, files, dropped, originals, left_out, unreadable, withdrawn, companion, .. }) => Reply::Kit {
+        Ok(Done::Kit { path, kit_id, entries, files, dropped, originals, left_out, unreadable, withdrawn, bare, companion, .. }) => Reply::Kit {
             kit_id: kit_id.clone(),
             path: path.clone(),
             entries: *entries as u64,
             files: *files as u64,
             dropped: dropped.clone(),
             originals: originals.clone(),
-            left_out: left_out.iter().cloned().chain(unreadable.iter().map(|(p, _)| p.clone())).chain(withdrawn.iter().cloned()).collect(),
+            left_out: left_out.iter().cloned().chain(unreadable.iter().map(|(p, _)| p.clone())).chain(withdrawn.iter().cloned()).chain(bare.iter().map(|b| b.work.clone())).collect(),
             companion: companion.clone(),
         },
         Ok(_) => return None,

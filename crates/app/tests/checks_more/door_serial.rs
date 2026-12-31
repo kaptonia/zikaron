@@ -14,7 +14,7 @@ fn landed(kind: Kind, serial: u64, result: Result<Done, app::fault::Fault>) -> O
 }
 
 fn submitted(tx: &str) -> Done {
-    Done::Submitted { tx: tx.into(), chain: 31337, url: app::chainx::NodeAddr::new("http://127.0.0.1:1"), ids: Vec::new(), gas: None, queue: Default::default() }
+    Done::Submitted { tx: tx.into(), chain: 31337, url: app::chainx::NodeAddr::new("http://127.0.0.1:1"), ids: Vec::new(), gas: None, queue: Default::default(), held: Vec::new() }
 }
 
 fn replied(rx: &Receiver<Reply>) -> Option<Reply> {
@@ -25,7 +25,7 @@ fn replied(rx: &Receiver<Reply>) -> Option<Reply> {
 fn a_send_is_answered_by_its_own_landing_and_a_broadcast_never_reads_as_lost() {
     let mut s = shell();
     let (tx, rx) = channel();
-    s.door_doing = Some(Doing::Send { answer: tx, serial: 7 });
+    s.door_doing = Some(Doing::Send { answer: tx, serial: 7, held: Vec::new() });
     s.door_turn(&[landed(Kind::Anchor, 6, Ok(submitted("0xother")))]);
     assert!(replied(&rx).is_none() && s.door_doing.is_some(), "another serial's landing does not answer it");
     s.door_turn(&[]);
@@ -40,7 +40,7 @@ fn each_landing_of_a_request_has_its_own_reply() {
     let fault = || app::fault::Fault::known(app::fault::Known::Unreachable, "node".to_string());
     let mut s = shell();
     let (tx, rx) = channel();
-    s.door_doing = Some(Doing::Send { answer: tx, serial: 3 });
+    s.door_doing = Some(Doing::Send { answer: tx, serial: 3, held: Vec::new() });
     s.door_turn(&[landed(Kind::Anchor, 3, Err(fault()))]);
     assert!(matches!(replied(&rx), Some(Reply::Refused { code, network: true, .. }) if code == "UNREACHABLE"));
     let (tx, rx) = channel();

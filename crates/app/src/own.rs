@@ -73,6 +73,63 @@ pub fn owed(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(S
         .collect()
 }
 
+fn names_node(line: &str, name: &str) -> bool {
+    line.match_indices(name).any(|(i, _)| {
+        let mut after = line[i + name.len()..].chars();
+        match after.next() {
+            Some(':' | '.' | '-') => !after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+            Some(c) => !c.is_ascii_alphanumeric(),
+            None => true,
+        }
+    })
+}
+
+fn unread_chain(line: &str) -> Option<u64> {
+    let rest = line.split_once("chainId=")?.1;
+    rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
+}
+
+pub fn silent_among(nodes: &[crate::chainx::Endpoint], unanswered: &[String]) -> Vec<String> {
+    let table: Vec<(u64, String)> = nodes.iter().map(|e| (e.chain, e.url.said())).collect();
+    let host = |name: &str| name.split_once("://").map_or(name, |(_, host)| host).to_string();
+    let mut out: Vec<String> = Vec::new();
+    for line in unanswered {
+        let own: Vec<String> = table.iter().filter(|(_, name)| names_node(line, name)).map(|(_, name)| host(name)).collect();
+        let named = match unread_chain(line).filter(|_| own.is_empty() || line.starts_with("chainId=")) {
+            Some(chain) => {
+                let all: Vec<String> = table.iter().filter(|(c, _)| *c == chain).map(|(_, name)| host(name)).collect();
+                if all.is_empty() { vec![crate::readnets::chain_name(chain, None)] } else { all }
+            }
+            None if own.is_empty() => vec![line.clone()],
+            None => own,
+        };
+        for n in named {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+pub fn silent_in(a: &crate::shell::AuditRead) -> Vec<String> {
+    silent_among(&a.nodes, &a.unanswered)
+}
+
+pub fn silent(shell: &crate::shell::Shell) -> Vec<String> {
+    shell.audit.as_ref().map(silent_in).unwrap_or_default()
+}
+
+pub fn behind(shell: &crate::shell::Shell) -> crate::fault::Fault {
+    use crate::lang::{both_of, fill1, t, Key};
+    let silent = silent(shell);
+    let f = crate::fault::Fault::known(crate::fault::Known::AuditBehind, String::new());
+    if silent.is_empty() {
+        return f;
+    }
+    f.said_as(Some(both_of(|| fill1(Key::AuditSilent, &silent.join(t(Key::ListJoin)))))).worded(None, Some(Key::AuditSilentNext))
+}
+
 pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
     let Some(a) = shell.audit.as_ref().filter(|_| !shell.queue.blocks.is_empty()) else { return Vec::new() };
     let unanchored = crate::auditx::entry_ids(&a.report, zikaron::v2::tokens::Key::Unanchored);
@@ -102,13 +159,14 @@ pub const UPDATE_DEPLOY: &str = "mainnet";
 
 pub const UPDATE_REGISTRY: &str = registry_of(UPDATE_DEPLOY);
 
-pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
+pub const UPDATE_PACKAGES: [crate::update::Package; 8] = [
     update_row(crate::update::Form::Dmg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.dmg"),
     update_row(crate::update::Form::Pkg, "macos", "aarch64", "ZIKARON-{v}-macos-arm64.pkg"),
     update_row(crate::update::Form::Deb, "linux", "x86_64", "zikaron-desk_{v}_amd64.deb"),
     update_row(crate::update::Form::AppImage, "linux", "x86_64", "ZIKARON-{v}-x86_64.AppImage"),
     update_row(crate::update::Form::Zip, "windows", "x86_64", "ZIKARON-{v}-windows-x86_64.zip"),
     update_row(crate::update::Form::Msi, "windows", "x86_64", "ZIKARON-{v}-windows-x86_64.msi"),
+    update_row(crate::update::Form::Apk, "android", "aarch64", "ZIKARON-{v}-android-arm64.apk"),
     update_row(crate::update::Form::Source, "", "", "zikaron-{v}-src.tar.gz"),
 ];
 
@@ -381,27 +439,24 @@ pub fn seed_log_indexes(c: &mut zikaron_seal::ground::Chain) -> bool {
 }
 
 pub fn mark_nodes(c: &mut zikaron_seal::ground::Chain) {
-    for a in zikaron_anchor::deploy::added_to(c.chain_id, &c.registry) {
-        if !c.nodes_seeded.iter().any(|x| x == a.node) {
-            c.nodes_seeded.push(a.node.to_string());
+    let Some(row) = crate::deploy::of_chain(Some(c.chain_id), Some(crate::key::Address(c.registry))) else { return };
+    for u in row.nodes {
+        if !c.nodes_seeded.iter().any(|x| x == u) {
+            c.nodes_seeded.push(u.to_string());
         }
     }
 }
 
-pub fn seed_nodes(c: &mut zikaron_seal::ground::Chain) -> bool {
-    let mut changed = false;
-    for a in zikaron_anchor::deploy::added_to(c.chain_id, &c.registry) {
-        let held = c.nodes.iter().any(|x| zikaron_net::place_key(x).trim_end_matches('/') == zikaron_net::place_key(a.node).trim_end_matches('/'));
-        if c.nodes_seeded.iter().any(|x| x == a.node) || !(held || a.shipped.iter().any(|s| c.nodes == *s)) {
-            continue;
-        }
-        if !held {
-            c.nodes.push(a.node.to_string());
-        }
-        c.nodes_seeded.push(a.node.to_string());
-        changed = true;
+pub fn renew_nodes(c: &mut zikaron_seal::ground::Chain) -> bool {
+    let Some(row) = crate::deploy::of_chain(Some(c.chain_id), Some(crate::key::Address(c.registry))) else { return false };
+    let as_given = zikaron_anchor::deploy::shipped(c.chain_id, &c.registry, &c.nodes) && c.nodes_seeded.iter().all(|u| c.nodes.contains(u));
+    if !as_given {
+        return false;
     }
-    changed
+    c.nodes = row_nodes(row);
+    c.nodes_seeded.clear();
+    mark_nodes(c);
+    true
 }
 
 fn mark_indexes(c: &mut zikaron_seal::ground::Chain, all: bool) {

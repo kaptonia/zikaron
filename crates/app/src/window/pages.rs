@@ -227,19 +227,3 @@ pub(super) fn tab_key(v: View, tab: u8) -> Key {
         (_, _) => v.key(),
     }
 }
-
-pub(super) fn gap_target(g: crate::watchx::Gap) -> Place {
-    use crate::watchx::Say;
-    match g.say {
-        Say::AuditUnavailable => Place::Settings(Section::Network),
-        Say::HoldingNoNow | Say::HoldingExpired | Say::HoldingSoon => Place::Page(Page::Vault),
-        _ => Place::Page(g.go),
-    }
-}
-
-pub(super) fn gap_place(g: crate::watchx::Gap, role: crate::roles::Role) -> Place {
-    match gap_target(g) {
-        Place::Page(p) => crate::nav::home_of(p, role),
-        other => other,
-    }
-}

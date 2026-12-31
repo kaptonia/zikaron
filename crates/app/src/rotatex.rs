@@ -501,7 +501,7 @@ pub enum Amount {
 pub fn sweep_amount<E>(held: u128, fees: zikaron_anchor::send::Fees, opening: (u128, u64), mut limit_at: impl FnMut(u128) -> Result<u64, E>) -> Result<Amount, E> {
     let (mut asked, mut limit) = opening;
     for n in 1..=SWEEP_ASKS {
-        let cost = fees.at_gas(limit);
+        let cost = fees.emptying().at_gas(limit);
         if cost >= held {
             return Ok(Amount::Short { cost });
         }
@@ -869,8 +869,8 @@ mod tests {
             asked.push(v);
             limit(v)
         });
-        let value = held - 306_900 * u128::from(fee) - 7;
-        assert_eq!(got, Ok(Amount::Send { value, limit: 306_900 }), "the gas of something, for something");
+        let value = held - 306_900 * u128::from(fee) - 14;
+        assert_eq!(got, Ok(Amount::Send { value, limit: 306_900 }), "the gas of something, for something, and twice the data charge read; victim: one whose whole balance goes, stranded by the next rise of that charge");
         assert_eq!(asked, vec![value], "the amount sent is the amount asked");
         assert!(opening < held && opening > 0, "the first ask is never everything held");
         let flat = |_: u128| -> Result<u64, ()> { Ok(31_500) };

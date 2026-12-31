@@ -470,3 +470,11 @@ fn a_rest_row_with_no_key_here_is_asked_nothing_and_named_once_in_each_reading()
         assert!(named[0].contains("https://api.etherscan.io") && !named[0].contains("/v2/api") && !named[0].contains("#rest"), "said by its service alone: {}", named[0]);
     }
 }
+
+#[test]
+fn a_send_behind_an_empty_nonce_names_both_nonces_and_how_to_go_on() {
+    let f = app::fault::Fault::from(zikaron_anchor::nonce::Gap { next: 5, nonce: 6 }.trouble());
+    assert_eq!((f.which(), f.tail()), (Some(Known::NonceGap), "nextNonce=5 nonce=6"));
+    assert!(f.human().contains('5') && f.human().contains('6') && !f.human().contains('{'), "victim: one told only that it was refused: {}", f.human());
+    assert_eq!(f.next(), app::lang::t(app::lang::Key::FaultNextNonceGap));
+}

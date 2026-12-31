@@ -106,6 +106,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
     let replies: Vec<(&str, Vec<&str>, Reply, i32, &str)> = vec![
         ("annotate", vec!["--subject", "s", "--note", "n"], Reply::Wrote { entry_id: "0xe".into(), ledger: "/l".into(), seq: 7 }, 0, r#"{"entryId":"0xe","ledger":"/l","ok":true,"seq":7,"written":true}"#),
         ("anchor", vec![], Reply::Anchored { tx: "0xt".into(), block: 9 }, 0, r#"{"blockNumber":9,"ok":true,"tx":"0xt"}"#),
+        ("anchor", vec![], Reply::Beside { reply: Box::new(Reply::Anchored { tx: "0xt".into(), block: 9 }), held: vec!["0xa".into()], owed: Vec::new() }, 0, r#"{"blockNumber":9,"held":["0xa"],"ok":true,"tx":"0xt"}"#),
         ("anchor", vec![], Reply::Reverted { tx: "0xt".into(), status: 0 }, 1, r#"{"ok":false,"reason":"E_TX_STATUS","state":0,"tx":"0xt"}"#),
         ("anchor", vec![], Reply::NotYet { tx: "0xt".into(), waited: 60 }, 4, r#"{"count":60,"ok":false,"reason":"E_TX_NOT_YET","tx":"0xt"}"#),
         ("anchor", vec![], Reply::Unheard { tx: "0xt".into(), detail: "d".into() }, 4, r#"{"detail":"d","ok":false,"reason":"E_UNREACHABLE","tx":"0xt"}"#),
@@ -261,6 +262,8 @@ fn misuse_is_judged_before_the_desktop_is_asked() {
         (vec!["kit-export", "--home", &home], "E_ARGS --out", "this flag is missing"),
         (vec!["kit-export", "--home", &home, "--out", "/o", "--entry", "zz"], "E_ARGS #7 (2 bytes)", "not 64 lowercase hex digits"),
         (vec!["kit-export", "--home", &home, "--out", "/o", "--originals", "all"], "E_ARGS --originals", "--originals takes none"),
+        (vec!["kit-export", "--home", &home, "--out", "/o", "--file", "a.txt=/a.txt"], "E_ARGS --file", "through the desktop, add other files under Attachments on its export page"),
+        (vec!["kit-export", "--home", &home, "--out", "/o", "--root", "0x1"], "E_ARGS --root", "not taken together with --home (the desktop uses its own identity and ledger)"),
         (vec!["kit-export", "--ledger", &plain, "--out", "/o", "--originals", "none"], "E_ARGS --originals", "--originals applies only to a home the desktop keeps; give a plain ledger folder's originals one by one with --file"),
         (vec!["grant", "--home", &home, "--window-from", "9007199254740992"], "E_ARGS --window-from", "past the whole-number ceiling 9007199254740991"),
         (vec!["keygen", "--home", &home], "E_ARGS --home", "not among this verb's flags"),

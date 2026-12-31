@@ -266,7 +266,7 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     let zig = said.lines().find_map(|l| l.trim().strip_prefix("ZIG_SHA256: ")).unwrap_or("");
     assert!(zig.len() == 64 && zig.bytes().all(|b| b.is_ascii_hexdigit()) && said.contains("sha256sum -c -"), "zig is checked against its digest: {zig}");
     let jobs = jobs(&w);
-    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "macos", "windows", "source"]);
+    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "macos", "windows", "android", "source"]);
     for (name, body) in &jobs[1..] {
         assert!(body.contains("    needs: version\n"), "{name} waits for the version to be the one asked for");
     }
@@ -279,5 +279,6 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     assert!(!said.contains("packaging/linux/build.sh"), "built for glibc 2.31, not for the runner's own");
     assert!(said.contains(&format!("  windows:\n    needs: version\n    uses: {ours}\n")), "the Windows package is made as it is by hand");
     assert!(said.contains("run: packaging/macos/build.sh --app-only\n") && !said.contains("codesign") && !said.contains("security ") && !said.contains("--identity"), "the app leaves unsigned, and no certificate is asked for; victim: whoever holds the certificate the shipped apps are signed with");
+    assert!(said.contains("if \"$tools/apksigner\" verify \"$apk\"") && !said.contains("apksigner\" sign"), "the phone package leaves unsigned: its release key is held by one person, on no runner");
     assert!(windows.contains("\non:\n  workflow_dispatch:\n  workflow_call:\n"), "the Windows workflow is started by hand or called by another");
 }

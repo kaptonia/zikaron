@@ -590,10 +590,19 @@ fn strokes(p: &egui::Painter, paths: &[Vec<(f32, f32)>], rect: egui::Rect, colou
 
 pub fn glyph_drawn(p: &egui::Painter, k: Glyph, center: egui::Pos2, size: f32, colour: egui::Color32, part: f32) {
     let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
-    let paths: Vec<Vec<egui::Pos2>> = glyph_path(k).iter().map(|sp| sp.iter().map(|(x, y)| egui::pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height())).collect()).collect();
+    let paths = glyph_path(k).iter().map(|sp| sp.iter().map(|(x, y)| egui::pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height())).collect()).collect();
+    part_drawn(p, paths, pen(size, colour), part);
+}
+
+pub(crate) fn part_drawn(p: &egui::Painter, paths: Vec<Vec<egui::Pos2>>, stroke: egui::Stroke, part: f32) {
+    if part >= 1.0 {
+        for pts in paths {
+            p.add(egui::Shape::line(pts, stroke));
+        }
+        return;
+    }
     let total: f32 = paths.iter().map(|pts| pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()).sum();
     let mut left = total * part.clamp(0.0, 1.0);
-    let stroke = pen(size, colour);
     for pts in paths {
         if left <= 0.0 {
             break;

@@ -169,6 +169,39 @@ pub fn probe_frames(ctx: &egui::Context, shell: Shell, place: Place, wizard: Opt
     (win.shell, outs)
 }
 
+pub fn probe_turned(ctx: &egui::Context, shell: Shell, place: Place, frames: usize, turns: &[&dyn Fn(&mut Shell)], width: f32, height: f32) -> (Shell, Vec<Vec<egui::FullOutput>>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut at = 0.0;
+    let mut run = |win: &mut Win| -> Vec<egui::FullOutput> {
+        (0..frames)
+            .map(|_| {
+                at += 0.1;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(at), ..Default::default() };
+                ctx.run_ui(input, |ui| win.draw(ui))
+            })
+            .collect()
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while (win.shell.followed_at < crate::shell::FOLLOW_EVERY || !win.shell.rows_current() || !win.shell.tasks.flying().is_empty()) && std::time::Instant::now() < until {
+        run(&mut win);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let seen = turns
+        .iter()
+        .map(|turn| {
+            turn(&mut win.shell);
+            run(&mut win)
+        })
+        .collect();
+    (win.shell, seen)
+}
+
 pub fn probe_ledger_set_up(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, bool, String) {
     let (shell, drawn, step, _) = probe_ledger_set_up_read(ctx, shell, width, height);
     (shell, drawn, step)
@@ -744,7 +777,7 @@ pub fn probe_upgrade_walk(ctx: &egui::Context, shell: Shell, seconds: f64) -> (S
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let offered = win.shell.upgrade_cost.is_some();
-    win.ux.upgrade_auto = true;
+    win.beat.upgrade_auto = true;
     win.shell.failed.remove(&crate::task::Kind::Anchor);
     let mut seen: Vec<String> = Vec::new();
     while began.elapsed().as_secs_f64() < seconds {
@@ -753,7 +786,7 @@ pub fn probe_upgrade_walk(ctx: &egui::Context, shell: Shell, seconds: f64) -> (S
         if seen.last() != Some(&stage) {
             seen.push(stage.clone());
         }
-        if stage == "done" || !win.ux.upgrade_auto {
+        if stage == "done" || !win.beat.upgrade_auto {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -839,7 +872,7 @@ pub fn probe_upgrade_step(shell: Shell) -> (Shell, bool) {
     ux.wizard_asked = true;
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
-    win.ux.upgrade_auto = true;
+    win.beat.upgrade_auto = true;
     win.upgrade_walk(1.0);
     let up = win.ux.u3.confirm.is_some();
     (win.shell, up)
@@ -890,7 +923,7 @@ pub fn probe_network_reading(ctx: &egui::Context, shell: Shell, width: f32, heig
         let _ = wait.recv();
         Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
     });
-    win.ux.asked.push(super::Asked { kind: read, word: super::own::action_word(&Action::ReadChains).unwrap_or(super::own::task_key(read)), rail: true });
+    win.ux.asked.push(super::Asked { kind: read, word: super::action_word(&Action::ReadChains).unwrap_or(super::task_key(read)), rail: true });
     let out = settle(&mut win);
     let during = under(&out);
     let said = fill1(Key::NavDoing, t(win.word_of(read)));
@@ -1632,9 +1665,9 @@ pub fn probe_two_laws(ctx: &egui::Context, shell: Shell) -> (Shell, TwoLaws) {
     let held = win.other_held();
     let (others, opened, head) = match held.as_ref().as_ref() {
         Some(v) => {
-            let order = super::others::newest_first(&v.timeline);
+            let order = crate::shown::verify::newest_first(&v.timeline);
             let opened = order.iter().map(|r| (r.id.clone(), win.other_face(&r.id).as_ref().as_ref().map(|(x, _, _, _)| x.id.clone()))).collect();
-            (order.into_iter().map(|r| r.id).collect(), opened, super::others::others_head(&v.timeline))
+            (order.into_iter().map(|r| r.id).collect(), opened, crate::shown::verify::others_head(&v.timeline))
         }
         None => (Vec::new(), Vec::new(), None),
     };
@@ -3588,7 +3621,7 @@ pub fn probe_upgrade_press(ctx: &egui::Context, shell: Shell, frames: usize, wid
             out = frame(&mut win, Vec::new());
         }
     }
-    let pressed = win.ux.upgrade_auto;
+    let pressed = win.beat.upgrade_auto;
     let after: Vec<String> = texts_of(&out).into_iter().map(|d| d.text).collect();
     (win.shell, UpgradePress { before, pressed, started, after })
 }
@@ -3830,7 +3863,7 @@ pub fn probe_task_words(ctx: &egui::Context, shell: Shell, acts: &[(Action, crat
     let mut clock = 0.0;
     let mut said = Vec::new();
     for (a, k) in acts {
-        let word = super::own::action_word(a);
+        let word = super::action_word(a);
         let (hold, wait) = std::sync::mpsc::channel::<()>();
         let _ = win.shell.tasks.spawn_turnless(*k, move || {
             let _ = wait.recv();
@@ -3845,7 +3878,7 @@ pub fn probe_task_words(ctx: &egui::Context, shell: Shell, acts: &[(Action, crat
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
             out = ctx.run_ui(input, |ui| win.draw(ui));
         }
-        let shown = fill1(Key::NavDoing, t(word.unwrap_or_else(|| super::own::task_key(*k))));
+        let shown = fill1(Key::NavDoing, t(word.unwrap_or_else(|| super::task_key(*k))));
         let rail = texts_of(&out).into_iter().map(|d| d.text).find(|x| *x == shown).unwrap_or_default();
         let refused = fill1(Key::SaidInFlight, t(win.word_of(*k)));
         drop(hold);
@@ -3877,10 +3910,10 @@ pub fn probe_gate_goes_on(ctx: &egui::Context, shell: Shell, first: Action, betw
         hold
     };
     let gate = held(&mut win, crate::task::Kind::Gate);
-    win.ux.acting = super::own::action_word(&first);
+    win.ux.acting = super::action_word(&first);
     let _ = win.told(Applied::Started(crate::task::Kind::Gate), None, 0.0);
     let vault = held(&mut win, crate::task::Kind::Vault);
-    win.ux.acting = super::own::action_word(&between);
+    win.ux.acting = super::action_word(&between);
     let _ = win.told(Applied::Started(crate::task::Kind::Vault), None, 0.0);
     win.ux.acting = None;
     drop(gate);
@@ -3938,7 +3971,7 @@ pub fn probe_upgrade_open_while(ctx: &egui::Context, shell: Shell, busy: crate::
 }
 
 pub fn probe_task_long(k: crate::task::Kind) -> bool {
-    super::own::task_long(k)
+    super::task_long(k)
 }
 
 #[derive(Clone, Debug)]

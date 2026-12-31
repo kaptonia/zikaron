@@ -47,7 +47,7 @@ const EN: [(&str, &str); 1] = [("LANG", "en_US.UTF-8")];
 
 #[test]
 fn the_registry_refusals_are_told_apart_on_the_second_line() {
-    let w = scratch("d1");
+    let w = scratch("registry-refusals");
     let hash = format!("0x{}", "11".repeat(32));
     let base = ["anchor", "--endpoint", "31337=http://127.0.0.1:1", "--key", KEY, "--hash", hash.as_str(), "--wait-secs", "1"];
     let mut missing = base.to_vec();
@@ -63,7 +63,7 @@ fn the_registry_refusals_are_told_apart_on_the_second_line() {
 
 #[test]
 fn the_language_is_the_first_variable_set_and_not_empty() {
-    let w = scratch("d4");
+    let w = scratch("language");
     let args = ["scan", "--fixture", "rec.json", "--basis", "b.json"];
     for (env, second) in [
         (vec![("LANG", "en_US.UTF-8"), ("LANGUAGE", "zh_CN:en")], "a run over recordings does not take this flag"),
@@ -89,7 +89,7 @@ fn key_file(dir: &Path, name: &str, bytes: &[u8], open: bool) -> String {
 
 #[test]
 fn a_key_file_that_is_not_a_key_is_said_without_its_contents() {
-    let w = scratch("s1-hex");
+    let w = scratch("bad-key-file");
     let bom = format!("\u{feff}{KEY}").into_bytes();
     for (form, bytes, telltale) in [
         ("notHex", b"0xzzqq".to_vec(), b"zzqq".to_vec()),
@@ -112,7 +112,7 @@ fn a_key_file_that_is_not_a_key_is_said_without_its_contents() {
 
 #[test]
 fn a_key_file_others_can_read_is_said_by_its_path_for_init_and_annotate() {
-    let w = scratch("s1-open");
+    let w = scratch("open-key-file");
     let open = key_file(&w, "open.key", KEY.as_bytes(), true);
     for (verb, args) in [
         ("init", vec!["init", "--ledger", "x", "--key-file", open.as_str(), "--statement", "s"]),
@@ -128,7 +128,7 @@ fn a_key_file_others_can_read_is_said_by_its_path_for_init_and_annotate() {
 
 #[test]
 fn audit_out_into_an_unwritable_folder_says_the_systems_words() {
-    let w = scratch("p5-audit");
+    let w = scratch("unwritable-out");
     assert_eq!(run(&w, &["init", "--ledger", "b", "--key", KEY, "--statement", "s"], &[]).code, 0);
     let locked = w.join("locked");
     std::fs::create_dir_all(&locked).expect("a folder");

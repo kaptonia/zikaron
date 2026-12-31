@@ -39,14 +39,22 @@ const BARRED: [&str; 36] = [
     "recordsx::read(",
 ];
 
-const FRAME_ROAD: [(&str, &str); 26] = [
+const FRAME_ROAD: [(&str, &str); 34] = [
     ("app/src/door.rs", "pub fn door_turn("),
     ("app/src/door.rs", "pub fn door_sync("),
     ("app/src/door.rs", "pub fn door_why("),
     ("app/src/door.rs", "fn door_open("),
     ("app/src/window/mod.rs", "fn turn(&mut self"),
     ("app/src/window/landing.rs", "pub(super) fn land("),
-    ("app/src/window/watch.rs", "pub(super) fn tick("),
+    ("app/src/turn.rs", "pub fn landed("),
+    ("app/src/turn.rs", "pub fn send_asked("),
+    ("app/src/turn.rs", "pub fn upgrade_step("),
+    ("app/src/turn.rs", "pub fn rotation_again("),
+    ("app/src/turn.rs", "pub fn resume("),
+    ("app/src/turn.rs", "pub fn pen("),
+    ("app/src/turn.rs", "pub fn update_due("),
+    ("app/src/turn.rs", "pub fn tick("),
+    ("app/src/turn.rs", "pub fn turn("),
     ("app/src/shell.rs", "pub fn drain_at("),
     ("app/src/shell.rs", "pub fn credential_tick("),
     ("app/src/shell.rs", "pub fn turn_sync("),
@@ -107,7 +115,7 @@ const ONCE: [(&str, &str); 1] = [("zikaron-ui/src/fonts.rs", "fonts are found an
 
 fn drawing_files(crates: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for root in [crates.join("app/src/window"), crates.join("zikaron-ui/src")] {
+    for root in [crates.join("app/src/window"), crates.join("app/src/shown"), crates.join("zikaron-ui/src")] {
         let mut stack = vec![root];
         while let Some(d) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -120,6 +128,10 @@ fn drawing_files(crates: &Path) -> Vec<PathBuf> {
                 }
             }
         }
+    }
+    let turn = crates.join("app/src/turn.rs");
+    if turn.is_file() {
+        out.push(turn);
     }
     out.sort();
     out

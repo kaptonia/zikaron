@@ -81,7 +81,7 @@ pub fn estimate(eps: &[Endpoint], from: &[u8; 20], call: &Call) -> Result<(u64, 
     });
     let (eps, left) = crate::batch::serving_eps(eps, call.chain)?;
     let eps = &eps;
-    let gas = zikaron_anchor::send::estimate_plain_gas(
+    let gas = zikaron_anchor::send::estimate_gas(
         || node::head_block(eps, call.chain).map(|(h, _)| h).map_err(|t| (t, false)),
         |params| node::ask_call(eps, "eth_estimateGas", params).map(|r| r.value),
         asked,
@@ -92,10 +92,10 @@ pub fn estimate(eps: &[Endpoint], from: &[u8; 20], call: &Call) -> Result<(u64, 
         NoGas::Refused((t, _)) => Trouble::new(Code::GasRefused, t.why),
         NoGas::NotText(v) => Trouble::new(Code::ChainShape, Why::GasNotText(format!("{v:?}"))),
         NoGas::Unreadable(h) => Trouble::new(Code::ChainShape, Why::GasNotQty(h)),
-        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::PLAIN_GAS_MAX)),
+        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", zikaron_anchor::send::GAS_MAX)),
     })?;
     let (fees, _) = node::fees(eps, call.chain);
-    let fees = fees.with_plain_estimate(gas);
+    let fees = fees.with_estimate(gas);
     let data = crate::batch::data_fee(eps, &fees.draft(call.chain, call.to, call.value, &call.data))?;
     Ok((gas, fees.with_data(data)))
 }
@@ -148,7 +148,7 @@ pub fn send_noted<E>(through: Through, machine: &std::path::Path, urls: &[NodeAd
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, noted: &mut dyn FnMut(&[u8; 32]) -> bool) -> Result<Fell, Trouble> {
+fn sending(through: Through, machine: &std::path::Path, urls: &[NodeAddr], call: &Call, signer: &dyn PlainSigner, fees: Fees, wait: std::time::Duration, noted: &mut dyn FnMut(&[u8; 32]) -> bool) -> Result<Fell, Trouble> {
     let unnoted = |hash: &[u8; 32]| Trouble::text(Code::NotIncluded, zikaron::hexfmt::encode(hash));
     let from = signer.from().ok_or_else(|| Trouble::new(Code::KeyMalformed, Why::NoAddress))?;
     let (urls, _) = crate::batch::serving_urls(urls, call.chain)?;
@@ -162,28 +162,45 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
         match earlier(&urls, call.chain, &from, &before)? {
             zikaron_anchor::send::Earlier::Included { tx, status, block_number } if status != 1 || call.same_once_included() => return reverted_void(&dir, &seal, Ok(fell(&urls, &tx, status, block_number))),
             zikaron_anchor::send::Earlier::Included { .. } => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
-            zikaron_anchor::send::Earlier::Held { tx } => {
-                if !noted(&tx) {
-                    return Err(unnoted(&tx));
+            zikaron_anchor::send::Earlier::Held { tx } => match stranded(&eps, &dir, &seal, call, &from, fees.data, &before, &tx)? {
+                Some(nonce) => at_nonce = Some(nonce),
+                None => {
+                    if !noted(&tx) {
+                        return Err(unnoted(&tx));
+                    }
+                    return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait));
                 }
-                return reverted_void(&dir, &seal, confirmed(&urls, &tx, wait));
-            }
+            },
             zikaron_anchor::send::Earlier::Unread { tx, said } => return Err(Trouble::text(Code::Unreachable, format!("{} {said}", zikaron::hexfmt::encode(&tx)))),
             zikaron_anchor::send::Earlier::Unused { nonce } => at_nonce = Some(nonce),
             zikaron_anchor::send::Earlier::Void => crate::sent::void(&dir, &seal, &before).map_err(unread)?,
         }
     }
+    let own = || {
+        let mut own = crate::sent::own(machine, call.chain, &from, &|d| signer.seal_at(d));
+        if let Through::Gate(pass) = through {
+            own.extend(pass.out().iter().cloned());
+        }
+        own
+    };
+    if let Some(gap) = at_nonce.and_then(|n| zikaron_anchor::nonce::gap(&eps, call.chain, &from, &own(), n)) {
+        return Err(gap.trouble());
+    }
     let held = match at_nonce {
         Some(n) => crate::sent::raw_at(&dir, &seal, n).map_err(unread)?.and_then(|raw| Some((zikaron_anchor::send::Fees::of_raw(&raw)?, raw))),
+        None => None,
+    };
+    let top = match at_nonce {
+        Some(n) => crate::sent::highest_at(&dir, &seal, n).map_err(unread)?,
         None => None,
     };
     let as_given = fees.cap_wei().saturating_add(call.value);
     let (again, value, same) = match held {
         Some((old, raw)) => match zikaron_anchor::send::value_of_raw(&raw).filter(|sent| call.same_amount(*sent, old, fees.data)) {
-            None => (Fees { gas_limit: fees.gas_limit, ..Fees::replacing(old, fees) }, call.value, None),
+            None => (Fees { gas_limit: fees.gas_limit, ..Fees::replacing(top.unwrap_or(old), fees) }, call.value, None),
             Some(sent) => match zikaron_anchor::send::again(old, node::fee_reading(&eps, call.chain).base, Some(zikaron_anchor::send::estimate_within(fees.gas_limit)), fees) {
                 zikaron_anchor::send::Again::Same(old) => (old, sent, Some(raw)),
-                zikaron_anchor::send::Again::Anew(raised) => (raised, call.value, None),
+                zikaron_anchor::send::Again::Anew(raised) => (Fees { gas_limit: raised.gas_limit, ..Fees::replacing(top.unwrap_or(old), fees) }, call.value, None),
             },
         },
         None => (fees, call.value, None),
@@ -191,7 +208,12 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
     let need = again.cap_wei().saturating_add(value);
     let (have, _) = node::balance(&eps, call.chain, &from)?;
     let have = node::caught_up(&eps, call.chain, &from, have, need);
-    let (fees, need, same) = if need > have && as_given <= have { (fees, as_given, None) } else { (again, need, same) };
+    let whole = top.filter(|_| need > have && call.again == Again::Rest).and_then(|top| emptied(have, top, fees, call.value));
+    let (fees, value, need, same) = match whole {
+        Some((raised, less)) => (raised, less, raised.cap_wei().saturating_add(less), None),
+        None if need > have && as_given <= have => (fees, call.value, as_given, None),
+        None => (again, call.value, need, same),
+    };
     crate::batch::funds_check(need, have)?;
     if let Some(raw) = same {
         let hash = zikaron::cryptox::keccak256(&raw);
@@ -206,18 +228,38 @@ fn sending(_through: Through, machine: &std::path::Path, urls: &[NodeAddr], call
     }
     let nonce = match at_nonce {
         Some(n) => n,
-        None => {
-            let r = node::ask(&eps, "eth_getTransactionCount", &zikaron_anchor::send::nonce_params(&from))?;
-            r.value.as_str().and_then(node::wei).and_then(|n| u64::try_from(n).ok()).ok_or_else(|| Trouble::new(Code::Unreachable, Why::NonceUnread { node: urls.first().map(NodeAddr::said).unwrap_or_default() }))?
-        }
+        None => zikaron_anchor::nonce::next(&eps, call.chain, &from, &own())?,
     };
-    let (raw, hash) = signer.sign_plain(call.chain, call.to, call.value, &call.data, fees, nonce).map_err(|t| node::said_trouble(urls.first().map(NodeAddr::for_transport).unwrap_or_default(), &t))?;
+    let (raw, hash) = signer.sign_plain(call.chain, call.to, value, &call.data, fees, nonce).map_err(|t| node::said_trouble(urls.first().map(NodeAddr::for_transport).unwrap_or_default(), &t))?;
     crate::sent::land(&dir, &seal, nonce, &hash, Some(&raw)).map_err(unread)?;
     if !noted(&hash) {
         return Err(unnoted(&hash));
     }
-    handed(&urls, call.chain, &raw, &hash)?;
+    let in_the_way = before.iter().rev().find(|(n, _)| Some(*n) == at_nonce).map(|(_, tx)| zikaron::hexfmt::encode(tx));
+    handed(&urls, call.chain, &raw, &hash).map_err(|t| match in_the_way {
+        Some(tx) if t.code == Code::Underpriced => Trouble { why: Why::InTheWay { tx, why: Box::new(t.why) }, ..t },
+        _ => t,
+    })?;
     reverted_void(&dir, &seal, confirmed(&urls, &hash, wait))
+}
+
+fn emptied(have: u128, top: Fees, now: Fees, asked: u128) -> Option<(Fees, u128)> {
+    let raised = Fees { gas_limit: now.gas_limit, ..Fees::replacing(top, now) };
+    let left = have.checked_sub(raised.emptying().cap_wei())?.min(asked);
+    (left > 0).then_some((raised, left))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stranded(eps: &[Endpoint], dir: &std::path::Path, seal: &crate::sent::Seal, call: &Call, from: &[u8; 20], data: u128, before: &[(u64, [u8; 32])], tx: &[u8; 32]) -> Result<Option<u64>, Trouble> {
+    if call.again != Again::Rest {
+        return Ok(None);
+    }
+    let raw = crate::sent::raw_of(dir, seal, &zikaron::hexfmt::encode(tx)).map_err(|said| Trouble::new(Code::Unreachable, Why::Text(said)))?;
+    let sent = raw.as_deref().and_then(|r| Some((Fees::of_raw(r)?, zikaron_anchor::send::value_of_raw(r)?)));
+    let Some((fees, value)) = sent else { return Ok(None) };
+    let (have, _) = node::balance(eps, call.chain, from)?;
+    let owed = fees.with_data(data).cap_wei().saturating_add(value);
+    Ok(before.iter().find(|(_, h)| h == tx).map(|(n, _)| *n).filter(|_| have >= value && owed > have))
 }
 
 fn handed(urls: &[NodeAddr], chain: u64, raw: &[u8], hash: &[u8; 32]) -> Result<(), Trouble> {
@@ -495,8 +537,138 @@ mod tests {
         assert_eq!(go(4_990_000, 20_000), (Err(Code::InsufficientFunds), 2, Some(5), Some((31_500, 4_990_000))), "victim: one moving the rest of an old key on a chain that charges for data, refused as short for as long as that charge stays above what it was");
         assert_eq!(go(4_980_000, 15_000), (Err(Code::InsufficientFunds), 3, Some(5), Some((31_500, 4_990_000))), "the fee moved it: the same bytes, told at the amount in them; victim: one told an amount the chain does not show");
         *holds.lock().unwrap() += 10 * cap;
-        assert_eq!(go(4_980_000 + 10 * cap, 20_000), (Err(Code::InsufficientFunds), 4, Some(5), Some((31_500, 4_980_000 + 10 * cap))), "victim: one who funded the old key between, told all of it moved while the earlier amount went");
+        let raised = cap * 11 / 10;
+        assert_eq!(go(4_980_000 + 10 * cap, 20_000), (Err(Code::InsufficientFunds), 4, Some(5), Some((31_500, 5_010_000 + 11 * cap - raised - 40_000))), "all that is held now, less a price that replaces the one before and room for the data charge; victim: one who funded the old key between, told all of it moved while the earlier amount went");
         let _ = std::fs::remove_dir_all(&machine);
+    }
+
+    struct Pool {
+        balance: u128,
+        data: u128,
+        shows: bool,
+        held: Option<(Fees, u128, String)>,
+        came: Vec<(Fees, u128)>,
+    }
+
+    impl Pool {
+        fn paid(&self, fees: Fees, value: u128) -> bool {
+            fees.with_data(self.data).cap_wei() + value <= self.balance
+        }
+
+        fn take(&mut self, raw: &[u8]) -> String {
+            let (fees, value) = (Fees::of_raw(raw).expect("fees"), zikaron_anchor::send::value_of_raw(raw).expect("a value"));
+            self.came.push((fees, value));
+            let refused = |m: &str| format!(r#""error":{{"code":-32000,"message":"{m}"}}"#);
+            let tenth_more = |new: u64, old: u64| u128::from(new) * 10 >= u128::from(old) * 11;
+            match &self.held {
+                Some((old, _, _)) if !tenth_more(fees.max_fee, old.max_fee) || !tenth_more(fees.priority, old.priority) => refused("replacement transaction underpriced"),
+                _ if !self.paid(fees, value) => refused("insufficient funds for gas * price + value"),
+                _ => {
+                    let hash = zikaron::hexfmt::encode(&zikaron::cryptox::keccak256(raw));
+                    self.held = Some((fees, value, hash.clone()));
+                    format!("\"result\":\"{hash}\"")
+                }
+            }
+        }
+    }
+
+    type Shared = std::sync::Arc<std::sync::Mutex<Pool>>;
+
+    fn sequencer(pool: Shared) -> NodeAddr {
+        node(move |method, body| {
+            let mut p = pool.lock().unwrap();
+            match method {
+                "eth_blockNumber" => r#""result":"0x40""#.into(),
+                "eth_getBlockByNumber" => r#""result":{"baseFeePerGas":"0x3b9aca00","number":"0x40","timestamp":"0x64"}"#.into(),
+                "eth_getBalance" => format!("\"result\":\"0x{:x}\"", p.balance),
+                "eth_getTransactionCount" => r#""result":"0x5""#.into(),
+                "eth_getTransactionByHash" if p.shows && p.held.as_ref().is_some_and(|(_, _, h)| body.contains(h.as_str())) => format!(r#""result":{{"blockHash":null,"blockNumber":null,"hash":"{}","input":"0x"}}"#, p.held.as_ref().map(|(_, _, h)| h.clone()).unwrap_or_default()),
+                "eth_sendRawTransaction" => {
+                    let raw = body.split("\"params\":[\"").nth(1).and_then(|r| r.split('"').next()).and_then(zikaron::hexfmt::decode).unwrap_or_default();
+                    p.take(&raw)
+                }
+                _ => r#""result":null"#.into(),
+            }
+        })
+    }
+
+    const HELD: u128 = 1_000_000_000_000_000;
+
+    fn emptying(tag: &str, shows: bool, steps: impl FnOnce(&Shared, &dyn Fn(u64, u128) -> Result<Fell, Trouble>)) {
+        crate::node::forget_serving();
+        let pool: Shared = std::sync::Arc::new(std::sync::Mutex::new(Pool { balance: HELD, data: 1_000_000, shows, held: None, came: Vec::new() }));
+        let url = sequencer(pool.clone());
+        let machine = std::env::temp_dir().join(format!("zk-one-empty-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&machine);
+        std::fs::create_dir_all(&machine).expect("a machine folder");
+        let go = |max_fee: u64, data: u128| {
+            let fees = Fees { max_fee, priority: 100_000_000, gas_limit: 31_500, from_chain: true, data };
+            let call = Call::rest(31337, [0x22; 20], HELD - fees.cap_wei());
+            send(Through::Folder, &machine, std::slice::from_ref(&url), &call, &Key([7; 32]), fees, std::time::Duration::ZERO)
+        };
+        steps(&pool, &go);
+        let _ = std::fs::remove_dir_all(&machine);
+    }
+
+    #[test]
+    fn a_balance_moved_whole_that_the_risen_data_charge_strands_is_replaced_by_the_next_run() {
+        for shows in [false, true] {
+            emptying(if shows { "shown" } else { "unshown" }, shows, |pool, go| {
+                assert_eq!(go(2_100_000_000, 1_000_000).err().map(|t| t.code), Some(Code::NotIncluded), "taken, and in no block");
+                pool.lock().unwrap().data = 2_100_000;
+                assert_eq!(go(2_100_000_000, 2_100_000).err().map(|t| t.code), Some(Code::NotIncluded), "shown {shows}; victim: one who emptied a balance on Base and whose transaction hangs: every run after it is refused as underpriced");
+                let p = pool.lock().unwrap();
+                let ((first, whole), (now, less)) = (p.came[0], p.came[1]);
+                assert_eq!(p.came.len(), 2, "one more, and the pool took it");
+                assert!(now.max_fee * 10 >= first.max_fee * 11 && now.priority * 10 >= first.priority * 11 && less < whole, "{now:?} {less}");
+                assert!(p.paid(now, less) && whole - less < whole / 100, "all but the fee still goes");
+            });
+        }
+    }
+
+    #[test]
+    fn a_node_that_still_holds_a_balance_moved_whole_it_can_be_paid_is_waited_on() {
+        emptying("waits", true, |pool, go| {
+            assert!(go(2_100_000_000, 1_000_000).is_err());
+            assert_eq!(go(2_100_000_000, 900_000).err().map(|t| t.code), Some(Code::NotIncluded));
+            assert_eq!(pool.lock().unwrap().came.len(), 1, "only slow: nothing else is signed");
+        });
+    }
+
+    #[test]
+    fn a_price_too_low_to_replace_says_which_one_is_in_the_way() {
+        emptying("in-the-way", false, |pool, go| {
+            assert!(go(2_100_000_000, 1_000_000).is_err());
+            let first = pool.lock().unwrap().held.clone().expect("taken");
+            pool.lock().unwrap().held = Some((Fees { max_fee: 100_000_000_000, ..first.0 }, first.1, first.2.clone()));
+            pool.lock().unwrap().data = 2_100_000;
+            let t = go(2_100_000_000, 2_100_000).expect_err("another program's higher one holds the place");
+            assert!(t.code == Code::Underpriced && matches!(&t.why, Why::InTheWay { tx, .. } if *tx == first.2), "victim: one told only the node's words, who tries the same thing again and again: {t:?}");
+            assert_eq!(go(2_100_000_000, 2_100_000).err().map(|t| t.code), Some(Code::Underpriced));
+            {
+                let mut p = pool.lock().unwrap();
+                assert!(p.came.len() == 3 && p.came[1] == p.came[2], "the run after it hands the same again and raises nothing: the words promise no higher price; victim: one who keeps trying for it");
+                p.held = None;
+            }
+            assert_eq!(go(2_100_000_000, 2_100_000).err().map(|t| t.code), Some(Code::NotIncluded), "the one in the way dropped: the same is taken, as the words say");
+            let p = pool.lock().unwrap();
+            assert!(p.came.len() == 4 && p.came[3] == p.came[1]);
+        });
+    }
+
+    #[test]
+    fn runs_already_refused_as_underpriced_do_not_hide_the_one_in_the_way() {
+        emptying("refused", false, |pool, go| {
+            assert!(go(3_000_000_000, 1_000_000).is_err());
+            pool.lock().unwrap().data = 2_100_000;
+            let dir = std::env::temp_dir().join(format!("zk-one-empty-refused-{}", std::process::id()));
+            let at = crate::sent::place(&dir, 31337, &Key([7; 32]).from().expect("an address"), &[0x22; 20], &[]);
+            let lower = Fees { max_fee: 2_100_000_000, priority: 100_000_000, gas_limit: 31_500, from_chain: true, data: 0 };
+            let (raw, hash) = Key([7; 32]).sign_plain(31337, [0x22; 20], 5, &[], lower, 5).expect("signed");
+            crate::sent::land(&at, &Key([7; 32]).seal_at(&at).expect("a seal"), 5, &hash, Some(&raw)).expect("on record, refused");
+            assert_eq!(go(2_100_000_000, 2_100_000).err().map(|t| t.code), Some(Code::NotIncluded), "victim: one already stuck, whose refused runs are on record after the one that hangs");
+            assert_eq!(pool.lock().unwrap().came.len(), 2);
+        });
     }
 
     #[test]

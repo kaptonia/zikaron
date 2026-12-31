@@ -307,6 +307,7 @@ pub enum Said {
     PastIntCeiling,
     KeyFileOpen,
     NotWithHome,
+    FileOnDesktop,
     DesktopLocked,
     DoorAlone,
     DesktopClosed,
@@ -408,8 +409,12 @@ pub enum Said {
     NotRepo,
 }
 
+pub(crate) fn file_on_desktop(verb: &str, flag: &str) -> bool {
+    verb == "kit-export" && flag == "file"
+}
+
 impl Said {
-    pub const ALL: [Said; 140] = [
+    pub const ALL: [Said; 141] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -451,6 +456,7 @@ impl Said {
         Said::PastIntCeiling,
         Said::KeyFileOpen,
         Said::NotWithHome,
+        Said::FileOnDesktop,
         Said::DesktopLocked,
         Said::DoorAlone,
         Said::DesktopClosed,
@@ -594,6 +600,7 @@ impl Said {
             Said::RestRowBase => ("REST 行的 Base URL 只认 https://，不带查询与片段", "a REST row's Base URL is https:// with no query or fragment"),
             Said::PastIntCeiling => ("过了整数上界 9007199254740991", "past the whole-number ceiling 9007199254740991"),
             Said::KeyFileOpen => ("该密钥文件可被其他账户读取(只允许本人可读)", "other accounts can read this key file (it must be readable by its owner only)"),
+            Said::FileOnDesktop => ("经桌面导出时,其他附件在桌面导出页的「附件」中添加", "through the desktop, add other files under Attachments on its export page"),
             Said::NotWithHome => ("与 --home 同用时不接受此选项(桌面使用它自己的身份与账本)", "not taken together with --home (the desktop uses its own identity and ledger)"),
             Said::DesktopLocked => ("桌面已锁定、未运行,或打开的不是此数据目录(处于另一个角色或身份);请在桌面上切换到它所属的身份与角色,或把 --home 改为设置 › 本机数据中的数据目录", "The desktop is locked, not running, or has another data folder open (another role or identity); switch to this folder's identity and role on the desktop, or give --home the data folder in Settings › Local data"),
             Said::DoorAlone => ("纯命令行写入已开启,桌面不接受 --home;请去掉 --home 直接写入", "Writing alone is on, so the desktop takes no --home; write without --home"),

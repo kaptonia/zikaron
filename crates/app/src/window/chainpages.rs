@@ -19,26 +19,15 @@ pub(super) struct CellsOut {
     pub tab: Option<usize>,
 }
 
-pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
-    match unit {
-        Some(unit) => format!("{amount} {unit}"),
-        None => amount.to_string(),
-    }
-}
-
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
         let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
-        let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
-        let (title, tint) = match (online.chains, online.read, online.all()) {
-            (0, _, _) => (t(Key::SetNetworkNone).to_string(), card::Tint::Warn),
-            (1, 0, _) => (format!("{} \u{b7} {}", t(Key::ChainOne), t(Key::SetNotRead)), card::Tint::Blue),
-            (n, 0, _) => (format!("{} \u{b7} {}", fill1(Key::ChainsCount, &n.to_string()), t(Key::SetNotRead)), card::Tint::Blue),
-            (1, _, true) => (t(Key::ChainOneUp).to_string(), card::Tint::Ok),
-            (1, _, false) => (t(Key::ChainOneDown).to_string(), card::Tint::Warn),
-            (n, _, true) => (fill1(Key::ChainsOnlineAll, &n.to_string()), card::Tint::Ok),
-            (n, _, false) => (fill2(Key::ChainsOnlineSome, &n.to_string(), &online.up.to_string()), card::Tint::Warn),
+        let (title, m) = self.seen().network_head(|c| self.own_chain_online(c).map(|o| o.2), &chains);
+        let tint = match m {
+            Mark::Ok => card::Tint::Ok,
+            Mark::Todo => card::Tint::Blue,
+            _ => card::Tint::Warn,
         };
         let task = self.own_net_task();
         let phase = self.phase_of(task);
@@ -62,46 +51,16 @@ impl Win {
         }
     }
 
-    pub(super) fn write_gas_words(&self, amount: &str) -> String {
-        self.gas_words(self.shell.settings.chain_id(), amount)
-    }
-
     pub(super) fn gas_words(&self, chain: Option<u64>, amount: &str) -> String {
-        with_unit(amount, self.own_gas_unit(chain))
+        self.seen().gas_words(chain, amount)
     }
 
     pub(super) fn fee_words(&self, chain: Option<u64>, wei: u128) -> String {
-        self.gas_words(chain, &eth_cap(wei))
-    }
-
-    pub(super) fn basis_fee_words(&self, wei: u128) -> String {
-        self.basis_gas_words(&eth_cap(wei))
-    }
-
-    pub(super) fn basis_gas_words(&self, amount: &str) -> String {
-        let units: Vec<Option<&str>> = self.shell.settings.ground().chains().into_iter().map(|c| self.own_gas_unit(Some(c))).collect();
-        let unit = match units.split_first() {
-            None => self.own_gas_unit(None),
-            Some((first, rest)) if rest.iter().all(|u| u == first) => *first,
-            Some(_) => None,
-        };
-        with_unit(amount, unit)
+        self.seen().fee_words(chain, wei)
     }
 
     fn chain_gas_said(&self, chain: u64, payer: &crate::key::Address) -> (Mark, zikaron_ui::layer::Amount) {
-        let held = |w: u128| (if w > 0 { Mark::Ok } else { Mark::Warn }, held_amount(w, |x| self.gas_words(Some(chain), x)));
-        if Some(chain) == self.shell.settings.chain_id() {
-            return match self.chain_read() {
-                Err(f) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, f.human()))),
-                Ok(Some(Done::Chain { gas_wei: Some(w), .. })) => held(*w),
-                _ => (Mark::Todo, no_amount(t(Key::SetNotRead))),
-            };
-        }
-        match self.shell.chain_gas.of(chain, payer) {
-            Some(crate::chainpages::Gas::Held(w)) => held(*w),
-            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why.spoken()))),
-            None => (Mark::Todo, no_amount(t(Key::SetNotRead))),
-        }
+        self.seen().chain_gas_said(chain, payer)
     }
 
     fn chain_group(&mut self, ui: &mut egui::Ui, chain: u64, name: &str, sub: &str, now: f64) {
@@ -456,7 +415,8 @@ impl Win {
                     };
                     let failed = matches!(m, Some(Mark::Bad));
                     let look = fields::Look { mono: true, bad: bad(i) || failed, read_only: locked, ..Default::default() };
-                    changed |= fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m).changed();
+                    let ctx = ui.ctx().clone();
+                    changed |= mark::item(&ctx, ("chain-contract", &*chain_cell, k), || fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m)).changed();
                 }
             });
         });

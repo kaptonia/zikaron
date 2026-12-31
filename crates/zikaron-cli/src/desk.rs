@@ -177,6 +177,7 @@ fn reply_answer(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::Unheard { tx, detail } => verbs::tx_unheard(&tx, &detail),
         Reply::Voided { tx } => verbs::tx_void(&tx),
         Reply::OnChain { names, tx, block } => verbs::on_chain(&names, &tx, block),
+        Reply::Beside { reply, held, owed } => crate::sealedsend::beside(answer_of(*reply, verb, home), &held, &owed),
         Reply::Kit { kit_id, path, entries, files, dropped, originals, left_out, companion } => {
             let a = verbs::kit_written(&dropped, entries, files, &kit_id, &path).with(vec![
                 (Key::Originals, zikaron::json::Value::Arr(originals.iter().map(|x| s(x)).collect())),

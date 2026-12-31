@@ -34,6 +34,29 @@ pub struct Landed {
     pub files: usize,
     pub kit_id: String,
     pub dropped: Vec<String>,
+    pub bare: Vec<Bare>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bare {
+    pub id: String,
+    pub work: String,
+}
+
+pub fn without_original(bare: &[Bare], aside: &[String], named: &[String]) -> Vec<Bare> {
+    let among = |ids: &[String], id: &str| ids.iter().any(|x| x.eq_ignore_ascii_case(id));
+    let mut told: std::collections::BTreeSet<&str> = bare.iter().filter(|b| among(named, &b.id)).map(|b| b.work.as_str()).collect();
+    bare.iter().filter(|b| !among(aside, &b.id) && told.insert(b.work.as_str())).cloned().collect()
+}
+
+fn bare_in(entries: &[Vec<u8>], manifest: &[u8]) -> Vec<Bare> {
+    let held: std::collections::BTreeSet<String> = crate::recordcheck::contents_of(manifest).into_iter().map(|(c, _)| c).collect();
+    entries
+        .iter()
+        .filter_map(|x| crate::book::check(x).ok())
+        .filter_map(|e| crate::recordcheck::work_of(e.kind, &e.body).map(|w| Bare { id: e.id_hex(), work: w.to_ascii_lowercase() }))
+        .filter(|b| !held.contains(&b.work))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,7 +414,10 @@ pub fn enumerate(mut b: Bundle) -> Result<(Vec<(String, Vec<u8>)>, Landed), Trou
     let dropped = prepare(&mut b)?;
     let pairs = enumeration(&b);
     match verify_pairs(&pairs) {
-        Ok((entries, files, kit_id)) => Ok((pairs, Landed { entries, files, kit_id, dropped })),
+        Ok((entries, files, kit_id)) => {
+            let bare = pairs.iter().find(|(p, _)| p == MANIFEST).map(|(_, m)| bare_in(&b.entries, m)).unwrap_or_default();
+            Ok((pairs, Landed { entries, files, kit_id, dropped, bare }))
+        }
         Err(t) => Err(t),
     }
 }
@@ -407,7 +433,7 @@ pub fn export(out: &Path, mut b: Bundle) -> Result<Landed, Trouble> {
     let _ = std::fs::remove_dir_all(&staging);
     let landed = lay_and_verify(&staging, &b);
     match landed {
-        Ok((entries, files, kit_id)) => {
+        Ok(((entries, files, kit_id), bare)) => {
             if let Err(t) = landing::land_tree(out, &staging) {
                 let _ = std::fs::remove_dir_all(&staging);
                 return Err(Trouble::from(t));
@@ -417,6 +443,7 @@ pub fn export(out: &Path, mut b: Bundle) -> Result<Landed, Trouble> {
                 files,
                 kit_id,
                 dropped,
+                bare,
             })
         }
         Err(t) => {
@@ -479,13 +506,17 @@ fn duplicates(b: &Bundle) -> Result<(), Trouble> {
     Ok(())
 }
 
-fn lay_and_verify(staging: &Path, b: &Bundle) -> Result<(usize, usize, String), Trouble> {
+fn lay_and_verify(staging: &Path, b: &Bundle) -> Result<((usize, usize, String), Vec<Bare>), Trouble> {
     mkdir(staging)?;
+    let mut bare = Vec::new();
     for (rel, bytes) in enumeration(b) {
+        if rel == MANIFEST {
+            bare = bare_in(&b.entries, &bytes);
+        }
         put_under(staging, &rel, bytes.as_slice())?;
     }
     match kit2::walk(staging) {
-        Ok(en) => verdict_of(kit2::verify_kit(&en)),
+        Ok(en) => verdict_of(kit2::verify_kit(&en)).map(|v| (v, bare)),
         Err(subject) => Err(Trouble::Refused(zikaron_kit::v2::tokens::KitToken::Unreadable.as_str().to_string(), Some(subject))),
     }
 }

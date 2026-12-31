@@ -38,6 +38,22 @@ impl Need {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Takes {
+    Text,
+    Path,
+    Whole,
+    Moment { by_clock: bool },
+    OnOff,
+    Words(&'static [&'static str]),
+    Address,
+    Hash,
+}
+
+pub fn asked(verb: &str) -> &'static [Need] {
+    crate::verbs_own::ASKED.iter().find(|(name, _)| *name == verb).map(|(_, need)| *need).unwrap_or(&[])
+}
+
 pub fn required(verb: &str, homed: bool) -> &'static [Need] {
     if homed && (HOME.iter().any(|(name, _)| *name == verb) || BY_HAND.contains(&verb)) {
         return &[];
@@ -605,7 +621,6 @@ pub(crate) fn anchor(a: &Args) -> Answer {
             }
         }
     };
-    let ep: &mut dyn zikaron_anchor::rpc::Endpoint = node.as_mut();
     let by_hashes = folder.as_ref().is_some_and(|f| f.carried.is_some());
     let (key, form, registry, hashes, calldata) = match folder {
         Some(f) => (f.key, send::Form::Registry, Some(f.registry), f.hashes, f.carried.as_deref().map(send::carried_calldata)),
@@ -644,6 +659,11 @@ pub(crate) fn anchor(a: &Args) -> Answer {
     };
     let dir = sent::place(&machine, chain_id, &from, &to, &data);
     let seal = sent::Seal::of(&key, &dir);
+    let own = sent::own(&machine, chain_id, &from, &|d| Some(sent::Seal::of(&key, d)));
+    if let Some(eps) = &table {
+        node = Box::new(zikaron_send::node::Table::new(eps.clone(), chain_id).owning(own.clone()));
+    }
+    let ep: &mut dyn zikaron_anchor::rpc::Endpoint = node.as_mut();
     if let Some(reg) = registry {
         zikaron_anchor::action::keep_in(std::sync::Arc::new(sent::logs_at(&machine, chain_id, &from, &reg, &key)));
     }
@@ -674,6 +694,10 @@ pub(crate) fn anchor(a: &Args) -> Answer {
             }
             send::Earlier::Unread { tx, said } => return tx_unheard(&hexfmt::encode(&tx), &said),
             send::Earlier::Unused { nonce: n } => {
+                let eps: Vec<zikaron_send::node::Endpoint> = table.clone().unwrap_or_else(|| specs.iter().map(|(c, u)| zikaron_send::node::Endpoint::at(*c, u.as_str())).collect());
+                if let Some(gap) = zikaron_anchor::nonce::gap(&eps, chain_id, &from, &own, n) {
+                    return nonce_gap(&crate::sealedsend::said(&gap.trouble().why));
+                }
                 nonce = Some(n);
                 held_raw = match sent::raw_at(&dir, &seal, n) {
                     Ok(raw) => raw,
@@ -761,7 +785,7 @@ pub(crate) fn anchor(a: &Args) -> Answer {
                 };
                 out::denied(Reason::GasRefused, vec![(Key::Detail, s(&format!("{t:?}{why}")))])
             }
-            send::NoGas::OverCap(n) => out::denied(Reason::GasRefused, vec![(Key::Detail, s(&format!("{n} > {}", send::GAS_LIMIT)))]),
+            send::NoGas::OverCap(n) => out::denied(Reason::GasRefused, vec![(Key::Detail, s(&format!("{n} > {}", send::GAS_MAX)))]),
             send::NoGas::Network(t) => {
                 let said = match zikaron_anchor::said::refusal(&t) {
                     Some(r) => format!("{r:?}"),
@@ -928,6 +952,13 @@ pub(crate) fn too_early(detail: &str) -> Answer {
     out::unanswered(Reason::TooEarly, vec![(Key::Detail, s(detail))]).telling(out::pick(
         "链头时间尚未超过此密钥上一次上链的区块时间,本次未发送;请等下一个区块后重新发送".to_string(),
         "The chain has not yet passed the block time of this key's last anchor; nothing was sent. Send again after the next block".to_string(),
+    ))
+}
+
+pub(crate) fn nonce_gap(detail: &str) -> Answer {
+    out::denied(Reason::NonceGap, vec![(Key::Detail, s(detail))]).telling(out::pick(
+        "此账户在这条链上更早的一个交易序号还空着,这一笔暂时上不了链,本次未发送;请先用此账户在这条链上发送任意一笔交易,再重发这一笔".to_string(),
+        "An earlier transaction nonce of this account on this chain is still empty, so this one cannot go on chain yet; nothing was sent. Send any transaction from this account on this chain first, then send this one again".to_string(),
     ))
 }
 
@@ -1668,10 +1699,13 @@ pub(crate) fn kit_export(a: &Args) -> Answer {
         Ok(l) => {
             let written = kit_written(&l.dropped, l.entries as u64, l.files as u64, &l.kit_id, &out_dir);
             let written = match taken {
-                Some((originals, left_out)) => written.with(vec![
-                    (Key::Originals, Value::Arr(originals.iter().map(|x| s(x)).collect())),
-                    (Key::LeftOut, Value::Arr(left_out.iter().map(|x| s(x)).collect())),
-                ]),
+                Some(FromHome { originals, left_out, named }) => {
+                    let bare = if with_originals { zikaron_glue::pack::without_original(&l.bare, &withdrawn, &named) } else { Vec::new() };
+                    written.with(vec![
+                        (Key::Originals, Value::Arr(originals.iter().map(|x| s(x)).collect())),
+                        (Key::LeftOut, Value::Arr(left_out.iter().chain(bare.iter().map(|b| &b.work)).map(|x| s(x)).collect())),
+                    ])
+                }
                 None => written,
             };
             indexed_plain(written, home.as_ref(), sealed, out_path, &l.kit_id, &root)
@@ -1900,7 +1934,13 @@ pub(crate) fn addressed_refused(why: zikaron_seal::addressed::Why, evidence: &st
     a.telling(out::say(zh, en).to_string())
 }
 
-fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, with_originals: bool, withdrawn: &[String]) -> Result<(Vec<String>, Vec<String>), Answer> {
+struct FromHome {
+    originals: Vec<String>,
+    left_out: Vec<String>,
+    named: Vec<String>,
+}
+
+fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, with_originals: bool, withdrawn: &[String]) -> Result<FromHome, Answer> {
     let rows = r.records().map_err(|t| crate::sealed::refused(&t))?;
     let chosen: Vec<String> = b
         .entries
@@ -1917,7 +1957,8 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
             left_out.push(row.path.clone());
         }
     }
-    let mut found: Vec<(String, Vec<u8>, String, String)> = Vec::new();
+    let mut named: Vec<String> = Vec::new();
+    let mut found: Vec<(String, Vec<u8>, String, zikaron_seal::records::Row)> = Vec::new();
     for row in zikaron_seal::records::originals_for(&rows, root, &chosen, &b.entries) {
         let content = row.content.to_ascii_lowercase();
         if contents.contains(&content) {
@@ -1927,23 +1968,27 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
             Ok(x) if hexfmt::encode(&zikaron_glue::recording::content_of(&x)).eq_ignore_ascii_case(&content) => x,
             _ => {
                 left_out.push(row.path.clone());
+                named.push(row.id.clone());
                 continue;
             }
         };
         let name = std::path::Path::new(&row.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         contents.push(content.clone());
-        found.push((name, bytes, content, row.path.clone()));
+        found.push((name, bytes, content, row));
     }
     let grants: Vec<String> = b.entries.iter().filter_map(|x| book::check(x).ok()).filter(|e| e.kind == EntryType::Grant).map(|e| e.id_hex()).collect();
     let wanted: Vec<(String, String)> = found.iter().map(|(name, _, content, _)| (name.clone(), content.clone())).collect();
     let names = zikaron_glue::kitnames::landed(&wanted, !grants.is_empty(), &b.contents);
-    for ((_, bytes, _, path), (name, again)) in found.into_iter().zip(names) {
+    for ((_, bytes, _, row), (name, again)) in found.into_iter().zip(names) {
         if again {
             continue;
         }
         match zikaron_glue::kitnames::put_original(&name, bytes, b) {
             Ok(inside) => taken.push(inside),
-            Err(_) => left_out.push(path),
+            Err(_) => {
+                left_out.push(row.path);
+                named.push(row.id);
+            }
         }
     }
     for g in grants {
@@ -1957,7 +2002,7 @@ fn from_home(r: &crate::sealed::Reading, root: &str, b: &mut kitout::Bundle, wit
     if let (Some(chain_id), Some(registry)) = (ground.chain_id(), ground.registry()) {
         b.anchored_on = Some(zikaron_glue::anchoredon::AnchoredOn { chain_id, from_block: ground.from_block(), registry: hexfmt::encode(&registry) });
     }
-    Ok((taken, left_out))
+    Ok(FromHome { originals: taken, left_out, named })
 }
 
 pub(crate) fn kit_written(dropped: &[String], entries: u64, files: u64, kit_id: &str, path: &str) -> Answer {

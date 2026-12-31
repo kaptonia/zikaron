@@ -386,6 +386,7 @@ pub struct Made {
     pub pulled: Vec<String>,
     pub dropped: Vec<String>,
     pub originals: Vec<String>,
+    pub bare: Vec<zikaron_glue::pack::Bare>,
     pub facts: crate::kitsindex::RowFacts,
     pub companion: Option<String>,
 }
@@ -471,6 +472,7 @@ pub fn export_to(
             pulled: chosen.pulled,
             dropped: landed.dropped,
             originals: attached,
+            bare: landed.bare,
             facts,
             companion,
         });
@@ -495,6 +497,7 @@ pub fn export_to(
         pulled,
         dropped: landed.dropped,
         originals: attached,
+        bare: landed.bare,
         facts,
         companion,
     })

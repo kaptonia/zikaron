@@ -1,4 +1,4 @@
-use super::a8_send::{first_param, hash_of, node, Node, Reply};
+use super::send_gates::{first_param, hash_of, node, Node, Reply};
 use super::vault_open;
 use app::action::{apply, Action, Applied};
 use app::fault::{Fault, Known};

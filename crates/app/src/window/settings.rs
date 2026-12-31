@@ -1,4 +1,5 @@
 use super::*;
+use crate::shown::settings::Point;
 
 impl Win {
     pub(super) fn settings_home(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -38,9 +39,8 @@ impl Win {
         let zone_now = zones.iter().position(|z| *z == crate::when::zone()).unwrap_or(0);
         let lang_cells: Vec<seg::Cell> = langs.iter().map(|l| seg::Cell::from(l.label())).collect();
         let zone_cells: Vec<seg::Cell> = zones.iter().map(|z| seg::Cell::from(zone_label(*z))).collect();
-        let example = fill1(Key::ZoneExample, &crate::when::when(wall_secs()));
         let (mut pick_lang, mut pick_zone) = (None, None);
-        let zone_say = if crate::when::zone() == crate::when::Zone::System && !crate::when::system_read() { t(Key::ZoneSystemUnread).to_string() } else { example };
+        let zone_say = self.seen().zone_said();
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
                 f.row_with(ui, None, t(Key::Language), "", card::Value::None, |ui| pick_lang = seg::seg(ui, "set-lang", &lang_cells, cur));
@@ -414,7 +414,7 @@ impl Win {
         let mut pick = None;
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
-                f.row_with(ui, None, t(Key::SetAppearance), "", card::Value::None, |ui| pick = seg::seg(ui, "set-appearance", &cells, cur));
+                f.row_with(ui, None, t(Key::SetTheme), "", card::Value::None, |ui| pick = seg::seg(ui, "set-appearance", &cells, cur));
             });
         });
         if let Some(i) = pick {
@@ -601,7 +601,7 @@ impl Win {
 
     fn set_fetch(&mut self, ui: &mut egui::Ui, now: f64) {
         let Some(s) = self.shell.unfetched.as_ref() else { return };
-        let title = super::watch::mark_title(s);
+        let title = crate::shown::alerts::mark_title(s);
         let busy = self.shell.tasks.in_flight(crate::task::Kind::Fetch);
         let mut go = false;
         card::card(ui, |ui| {
@@ -624,7 +624,7 @@ impl Win {
         if self.shell.aside.is_empty() {
             return;
         }
-        let rows: Vec<(String, String, std::path::PathBuf)> = self.shell.aside.iter().map(|a| (crate::when::day(a.at), fill2(Key::OldDataRow, &a.entries.to_string(), &a.queued.to_string()), a.path.clone())).collect();
+        let rows = self.seen().old_data();
         let mut open: Option<std::path::PathBuf> = None;
         card::section(ui, t(Key::OldDataTitle), "", |ui| {
             card::form(ui, |ui, f| {
@@ -644,44 +644,18 @@ impl Win {
         self.set_fetch(ui, now);
         self.set_old_data(ui, now);
         self.measure_if_due(now);
-        let archive = self.shell.archive_now().cloned();
-        let content = self.data_content();
-        let strays = archive.as_ref().filter(|a| a.skipped > 0).map(|a| fill2(Key::SetStraysSay, &a.items.to_string(), &a.skipped.to_string()));
-        let usage = archive.as_ref().map(|a| fill2(Key::SetUsageHuman, &size_say(a.bytes), &size_say(self.shell.settings.cap_bytes))).unwrap_or_else(|| t(Key::SetNotRead).to_string());
-        let over = archive.as_ref().is_some_and(|a| a.bytes > self.shell.settings.cap_bytes);
+        let d = self.seen().data();
         let seat_ok = !self.shell.seat_unseated();
-        let held = self.shell.unfetched.is_some() || !self.shell.pen_here();
-        let pen = if self.shell.unfetched.is_some() {
-            t(Key::SetPenHeld)
-        } else if !self.shell.pen_here() {
-            t(Key::SetPenReadOnly)
-        } else {
-            t(Key::SetPenOpen)
-        };
-        let head = format!("{} \u{b7} {pen}", t(Key::DataProtectOn));
-        let entries = archive.as_ref().map(|a| a.items.to_string()).unwrap_or_else(|| t(Key::SetNotRead).to_string());
-        let reconciled = self.shell.reconciled.as_ref().map(|(label, _, n)| {
-            let at = self.shell.reconciled_at.map(|at| format!("{} \u{b7} ", crate::when::clock_or_day(at, crate::when::wall_secs()))).unwrap_or_default();
-            format!("{at}{} \u{b7} {}", label_human(label), fill1(Key::U3EntriesCount, &n.to_string()))
-        });
-        let last = self.shell.machine.backup.clone();
-        let behind = self.backup_behind();
-        let backup_say = match (&last, behind) {
-            (Some(b), Some(n)) if n > 0 => format!("{} \u{b7} {}", crate::when::when(b.at), fill1(Key::U3EntriesCount, &n.to_string())),
-            (Some(b), _) => crate::when::when(b.at),
-            (None, _) => t(Key::DataBackupNever).to_string(),
-        };
-        let backup_fact = if last.is_some() && !behind.is_some_and(|n| n > 0) { card::Fact::Text(&backup_say) } else { card::Fact::Warn(&backup_say) };
-        let reconciled_fact = reconciled.as_deref().map(card::Fact::Text).unwrap_or(card::Fact::Quiet(t(Key::NotRun)));
-        let entries_fact = if archive.is_some() { card::Fact::Text(&entries) } else { card::Fact::Quiet(&entries) };
-        let on_chain = self.shell.unfetched.is_some() && self.shell.chain_set();
-        let checks = if on_chain { crate::task::Kind::Fetch } else { crate::task::Kind::Reconcile };
+        let backup_fact = if d.backup.0 { card::Fact::Text(&d.backup.1) } else { card::Fact::Warn(&d.backup.1) };
+        let reconciled_fact = d.reconciled.as_deref().map(card::Fact::Text).unwrap_or(card::Fact::Quiet(t(Key::NotRun)));
+        let entries_fact = d.entries.as_deref().map(card::Fact::Text).unwrap_or(card::Fact::Quiet(t(Key::SetNotRead)));
+        let checks = if d.on_chain { crate::task::Kind::Fetch } else { crate::task::Kind::Reconcile };
         let reconcile_phase = self.phase_of(checks);
         let mut reconcile = false;
         stagger(ui, 0, |ui| {
             card::form(ui, |ui, f| {
-                let tint = if held { card::Tint::Warn } else { card::Tint::Ok };
-                reconcile = f.summary(ui, Glyph::Lock, tint, &head, None, "", |ui| key::show(ui, key::Key::new(t(Key::DoReconcile), Role::Secondary).phase(reconcile_phase)).clicked());
+                let tint = if d.held { card::Tint::Warn } else { card::Tint::Ok };
+                reconcile = f.summary(ui, Glyph::Lock, tint, &d.head, None, "", |ui| key::show(ui, key::Key::new(t(Key::DoReconcile), Role::Secondary).phase(reconcile_phase)).clicked());
                 f.facts(ui, &[(t(Key::DataEntries), entries_fact), (t(Key::LastAudit), reconciled_fact), (t(Key::DataBackupLast), backup_fact)]);
             });
             self.stage_line(ui, checks);
@@ -691,26 +665,25 @@ impl Win {
         }
         let author = self.shell.settings.role == crate::roles::Role::Author;
         self.backup_group(ui, now);
-        let root = self.shell.home.as_ref().map(|h| h.root().display().to_string());
         let measure_phase = self.phase_of(crate::task::Kind::Archive);
         let (mut open, mut measure, mut flip, mut clean) = (None, false, false, false);
-        let hide = self.shell.settings.hide_local_deletions;
+        let hide = self.seen().hides_local();
         stagger(ui, 2, |ui| {
             card::form(ui, |ui, f| {
-                let path = root.clone().unwrap_or_else(|| t(Key::HomeNotOpen).to_string());
+                let path = d.root.clone().unwrap_or_else(|| t(Key::HomeNotOpen).to_string());
                 if f.act_path(ui, t(Key::SetHomeOfSeat), &path, key::Key::new(t(Key::SetChangeHome), Role::Secondary).enabled(seat_ok)).clicked() {
                     open = Some(DirSheet::Home);
                 }
-                let sub = strays.as_deref().unwrap_or("");
-                measure = f.act_value(ui, t(Key::SetUsage), sub, &usage, key::Key::new(t(Key::DoMeasure), Role::Secondary).enabled(seat_ok).phase(measure_phase)).clicked();
+                let sub = d.strays.as_deref().unwrap_or("");
+                measure = f.act_value(ui, t(Key::SetUsage), sub, &d.usage, key::Key::new(t(Key::DoMeasure), Role::Secondary).enabled(seat_ok).phase(measure_phase)).clicked();
                 if author {
                     flip = f.switch(ui, t(Key::SetHideLocalDeletions), "", hide, seat_ok);
                 }
                 clean = f.go(ui, t(Key::CleanTitle), "", self.shell.unlocked(), "").clicked();
             });
             self.stage_line(ui, crate::task::Kind::Archive);
-            if over {
-                states::okline(ui, Mark::Bad, &usage);
+            if d.over {
+                states::okline(ui, Mark::Bad, &d.usage);
             }
         });
         if clean {
@@ -744,30 +717,9 @@ impl Win {
                 });
             });
         });
-        let lock = match self.shell.lock.as_ref() {
-            None => t(Key::HomeNoLock).to_string(),
-            Some(l) => format!("{} \u{b7} {}", l.mode().as_str(), l.holder()),
-        };
-        let miss = self.shell.home.as_ref().map(|h| h.missing()).unwrap_or_default();
-        let none = || Val::text(t(Key::SetNone));
-        stagger(ui, 4, |ui| {
-            details_card(
-                ui,
-                "data-details",
-                &[
-                    (t(Key::SetHomeOfSeat), root.clone().map(Val::mono).unwrap_or_else(|| Val::text(t(Key::HomeNotOpen)))),
-                    (t(Key::DataContent), Val::text(content.clone())),
-                    (t(Key::DataEncrypt), Val::figure(t(Key::DataEncryptHow).to_string())),
-                    (t(Key::DataBackupFile), last.as_ref().map(|b| Val::mono(b.path.clone())).unwrap_or_else(none)),
-                    (t(Key::DataBackupHow), Val::figure(t(Key::DataBackupHowSay).to_string())),
-                    (t(Key::HomeWhere), Val::text(t(Key::HomeWhereNote))),
-                    (t(Key::HomeInstance), Val::mono(lock.clone())),
-                    (t(Key::HomeMissingRooms), if miss.is_empty() { Val::text(t(Key::Nothing)) } else { Val::mono(miss.join(" ")) }),
-                ],
-            )
-        });
-        if let Some(d) = open {
-            self.dir_open(d);
+        stagger(ui, 4, |ui| details_card(ui, "data-details", &d.details));
+        if let Some(sheet) = open {
+            self.dir_open(sheet);
         }
         if flip {
             self.act(Action::SetHideLocalDeletions { on: !hide }, now);
@@ -776,7 +728,7 @@ impl Win {
             self.act(Action::Measure, now);
         }
         if reconcile {
-            self.act(if on_chain { Action::CheckTail { every: false } } else { Action::Reconcile }, now);
+            self.act(if d.on_chain { Action::CheckTail { every: false } } else { Action::Reconcile }, now);
         }
         if let Some(n) = set_cap.and_then(|x| x.parse::<u64>().ok()) {
             if !matches!(self.act(Action::SetCap { bytes: n }, now), Applied::Trouble(_)) {
@@ -921,21 +873,6 @@ impl Win {
         }
     }
 
-    pub(super) fn backup_behind(&self) -> Option<u64> {
-        crate::machine::backup_behind(self.shell.machine.backup.as_ref(), self.shell.items_now)
-    }
-
-    pub(super) fn backup_point(&self) -> (Mark, String) {
-        let last = self.shell.machine.backup.as_ref();
-        match (crate::firstrun::backup_point(last, self.shell.items_now, self.shell.machine.backup_failed), last) {
-            (crate::firstrun::Shade::Red, _) => (Mark::Bad, t(Key::GapBackupFailed).to_string()),
-            (crate::firstrun::Shade::Amber, _) => (Mark::Warn, fill1(Key::GapBackupBehind, &self.backup_behind().unwrap_or(0).to_string())),
-            (crate::firstrun::Shade::Green, Some(b)) => (Mark::Ok, crate::when::when(b.at)),
-            (crate::firstrun::Shade::Grey, Some(b)) => (Mark::Todo, crate::when::when(b.at)),
-            _ => (Mark::Todo, t(Key::GapBackupNever).to_string()),
-        }
-    }
-
     fn set_about(&mut self, ui: &mut egui::Ui, now: f64) {
         let unseated = self.shell.seat_unseated();
         let last = self.shell.last.as_ref().map(|x| x.outcome());
@@ -945,29 +882,8 @@ impl Win {
             card::form(ui, |ui, f| f.summary(ui, Glyph::Info, card::Tint::Blue, &title, None, build_kind(), |_| ()));
         });
         self.update_card(ui, now);
-        let points = self.checklist();
-        let goes: Vec<Point> = match self.shell.settings.role {
-            crate::roles::Role::Author => Author::ALL
-                .iter()
-                .map(|a| match a {
-                    Author::AnchorKey => Point::Step(crate::nav::Step::Key),
-                    Author::Pin => Point::Step(crate::nav::Step::Pin),
-                    Author::GasFloat => Point::Step(crate::nav::Step::Gas),
-                    Author::Genesis => Point::Step(crate::nav::Step::Genesis),
-                    Author::Backup => Point::Backup,
-                })
-                .collect(),
-            crate::roles::Role::Grantee => Grantee::ALL
-                .iter()
-                .map(|g| match g {
-                    Grantee::AnchorKey => Point::Step(crate::nav::Step::Key),
-                    Grantee::Pin => Point::Step(crate::nav::Step::Pin),
-                    Grantee::Endpoints => Point::Network,
-                    Grantee::Ready => Point::Step(crate::nav::Step::Gas),
-                    Grantee::Backup => Point::Backup,
-                })
-                .collect(),
-        };
+        let points = self.seen().checklist();
+        let goes = self.seen().checks_go();
         let marked = self.marked_title();
         if self.shell.settings.role == crate::roles::Role::Author && !self.shell.rooted && marked.is_none() {
             self.genesis_offered();
@@ -1021,32 +937,7 @@ impl Win {
             Some(Point::Fetch) => self.go(Place::Settings(Section::Data), now),
             None => {}
         }
-        let fonts: Vec<String> = zikaron_ui::fonts::Role::ALL
-            .iter()
-            .map(|role| match self.shell.fonts.face(*role) {
-                Some(f) => {
-                    let place = t(if f.place == zikaron_ui::fonts::Place::Embedded { Key::FontEmbedded } else { Key::FontFromSystem });
-                    match f.licence() {
-                        Some(l) => format!("{} {} \u{b7} {} \u{b7} {place} \u{b7} {l}", role.as_str(), f.file, f.index),
-                        None => format!("{} {} \u{b7} {} \u{b7} {place}", role.as_str(), f.file, f.index),
-                    }
-                }
-                None => format!("{} {}", role.as_str(), t(Key::Missing)),
-            })
-            .collect();
-        let sink = match trace::sink() {
-            Sink::Memory => t(Key::TraceMemory).to_string(),
-            Sink::File(p) => width::file_name(&p.display().to_string()),
-        };
-        let flying = self.shell.tasks.flying();
-        let rows = [
-            (t(Key::SetCores), Val::mono(crate::sign::domains().join(" \u{b7} "))),
-            (t(Key::BuildKind), Val::figure(build_kind().to_string())),
-            (t(Key::FontGroup), Val::figure(fonts.join("\n"))),
-            (t(Key::TraceSink), Val::mono(sink)),
-            (t(Key::TaskInFlight), if flying.is_empty() { Val::text(t(Key::Nothing)) } else { Val::figure(flying.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" ")) }),
-        ];
-        stagger(ui, 2, |ui| details_card(ui, "about-details", &rows));
+        stagger(ui, 2, |ui| details_card(ui, "about-details", &self.seen().about_details()));
         stagger(ui, 3, |ui| {
             card::form(ui, |ui, f| {
                 let _ = f.fold(ui, "about-licence", t(Key::SetOwnLicence), crate::about::OWN_LICENCE_FILES, |ui, f| {
@@ -1079,54 +970,6 @@ impl Win {
             self.act(Action::SelfCheck, now);
         }
     }
-
-    pub(super) fn checklist(&self) -> Vec<(Mark, &'static str, String)> {
-        let key_mark = if self.shell.anchor.is_some() { Mark::Ok } else { Mark::Bad };
-        let pin_mark = if self.shell.vault.absent() { Mark::Bad } else { Mark::Ok };
-        let gas = self.gas_mark();
-        let (backup, backup_say) = self.backup_point();
-        match self.shell.settings.role {
-            crate::roles::Role::Author => Author::ALL
-                .iter()
-                .map(|a| match a {
-                    Author::AnchorKey => (key_mark, t(Key::PointAnchorKey), t(Key::GuideMakeKey).to_string()),
-                    Author::Pin => (pin_mark, t(Key::IdPin), t(Key::GuideSetPin).to_string()),
-                    Author::GasFloat => (gas.0, t(Key::PointGasFloat), gas.1.to_string()),
-                    Author::Genesis => (if self.shell.rooted { Mark::Ok } else { Mark::Bad }, t(Key::WizGenesisTitle), t(Key::GuideGenesis).to_string()),
-                    Author::Backup => (backup, t(Key::WizBackupTitle), backup_say.clone()),
-                })
-                .collect(),
-            crate::roles::Role::Grantee => Grantee::ALL
-                .iter()
-                .map(|g| match g {
-                    Grantee::AnchorKey => (key_mark, t(Key::PointAnchorKey), t(Key::GuideMakeKey).to_string()),
-                    Grantee::Pin => (pin_mark, t(Key::IdPin), t(Key::GuideSetPin).to_string()),
-                    Grantee::Endpoints => (if self.shell.endpoints.is_empty() { Mark::Bad } else { Mark::Ok }, t(Key::PointEndpoints), t(Key::GuideEndpoints).to_string()),
-                    Grantee::Ready => (gas.0, t(Key::PointReady), gas.1.to_string()),
-                    Grantee::Backup => (backup, t(Key::WizBackupTitle), backup_say.clone()),
-                })
-                .collect(),
-        }
-    }
-
-    pub(super) fn gas_mark(&self) -> (Mark, &'static str) {
-        if self.shell.endpoints.is_empty() {
-            return (Mark::Todo, t(Key::NoEndpointYet));
-        }
-        match self.chain_read() {
-            Ok(Some(Done::Chain { gas_wei: Some(w), .. })) if *w > 0 => (Mark::Ok, t(Key::Done)),
-            Ok(Some(Done::Chain { gas_wei: Some(_), .. })) => (Mark::Bad, t(Key::GuideGas)),
-            _ => (Mark::Todo, t(Key::GuideGas)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Point {
-    Step(crate::nav::Step),
-    Backup,
-    Network,
-    Fetch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1177,13 +1020,6 @@ fn cli_span_said(span: Span, now: u64, zone: crate::when::Zone) -> (String, bool
         Span::Zero => (t(Key::CliLastsZero).to_string(), true),
         Span::PastYear => (t(Key::CliLastsPastYear).to_string(), true),
         Span::Lasts(Lasts::Secs(s)) => (cli_expiry_said(Some(now + s), zone), false),
-    }
-}
-
-pub(super) fn cli_expiry_said(expires: Option<u64>, zone: crate::when::Zone) -> String {
-    match expires {
-        Some(at) => fill1(Key::CliAloneUntil, &crate::when::when_in(zone, at)),
-        None => t(Key::CliLastsNever).to_string(),
     }
 }
 
