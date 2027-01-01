@@ -149,7 +149,7 @@ fn receipt(block: u64, status: u64) -> Say {
 
 fn waiting(says: Vec<Vec<Say>>, wait: u64) -> Both {
     let w = World::new(1, says.len(), move |a| match a.method {
-        "eth_chainId" => (3 * (a.node as u64 + 1), quoted("0x1")),
+        "eth_chainId" => (20 * (a.node as u64 + 1), quoted("0x1")),
         _ => (25 * (a.node as u64 + 1), says[a.node].get(a.nth).or(says[a.node].last()).unwrap().clone()),
     });
     both(&w, &[Question::Receipt { tx: [0xab; 32], wait: Duration::from_millis(wait), beats: vec![Duration::from_millis(200)] }])
@@ -184,7 +184,7 @@ fn a_receipt_counts_from_two_or_from_one_no_other_gainsays() {
 fn after_a_broadcast_the_head_is_watched_until_it_passes() {
     let echo = quoted(&encode(&hash()));
     let w = World::new(1, 2, move |a| match a.method {
-        "eth_chainId" => (3 * (a.node as u64 + 1), quoted("0x1")),
+        "eth_chainId" => (20 * (a.node as u64 + 1), quoted("0x1")),
         "eth_sendRawTransaction" => (10, echo.clone()),
         "eth_blockNumber" => (25 * (a.node as u64 + 1), quoted(if a.nth < 3 { "0x40" } else { "0x41" })),
         _ => (25 * (a.node as u64 + 1), if a.nth == 0 { ok("null") } else { receipt(0x41, 1) }),
@@ -198,7 +198,7 @@ fn after_a_broadcast_the_head_is_watched_until_it_passes() {
 #[test]
 fn a_read_after_a_receipt_waits_for_a_head_that_reached_it() {
     let w = |after: usize| World::new(1, 2, move |a| match a.method {
-        "eth_chainId" => (3 * (a.node as u64 + 1), quoted("0x1")),
+        "eth_chainId" => (20 * (a.node as u64 + 1), quoted("0x1")),
         "eth_blockNumber" => (25 * (a.node as u64 + 1), quoted(if a.nth < after { "0x10" } else { "0x11" })),
         _ => (25 * (a.node as u64 + 1), receipt(0x11, 1)),
     });

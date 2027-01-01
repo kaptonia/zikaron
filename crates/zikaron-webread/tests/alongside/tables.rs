@@ -42,7 +42,7 @@ fn one(seed: u64, limits: bool) {
     let w = World::new(1, nodes, move |a| match a.method {
         "eth_chainId" => {
             let (delay, say) = chain_id(a, 1);
-            (if limits { delay * 4 } else { delay / 2 }, say)
+            (delay * if limits { 4 } else { 2 }, say)
         }
         "eth_blockNumber" => (10, quoted(head)),
         _ => (if limits { 180 } else { 45 } * order[a.node], script[a.node].get(a.nth).or(script[a.node].last()).unwrap().clone()),

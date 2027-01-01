@@ -74,7 +74,7 @@ pub struct World {
 
 /// Their side runs on real threads and a real clock. A slow machine can put two answers meant a few
 /// milliseconds apart the other way round, so each further attempt runs that whole clock slower.
-const STRETCHES: [u32; 3] = [1, 4, 12];
+const STRETCHES: [u32; 4] = [1, 4, 12, 40];
 
 static WORLDS: Mutex<BTreeMap<String, World>> = Mutex::new(BTreeMap::new());
 
@@ -511,7 +511,7 @@ pub fn both_kept(world: &World, questions: &[Question], kept: bool) -> Both {
             Err(why) => last = why,
         }
     }
-    panic!("three times over, {last}");
+    panic!("at every pace, {last}");
 }
 
 pub fn both(world: &World, questions: &[Question]) -> Both {
