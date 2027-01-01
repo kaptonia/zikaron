@@ -67,7 +67,7 @@ fn comment_ranges(b: &[u8]) -> Result<Vec<(usize, usize)>, String> {
 }
 
 pub const NEEDED: [(&str, &[&str]); 3] = [
-    ("zikaron", &["libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0"]),
+    ("zikaron", &["ld-linux-aarch64.so.1", "ld-linux-x86-64.so.2", "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0"]),
     ("app", &["ld-linux-aarch64.so.1", "ld-linux-x86-64.so.2", "libc.so.6", "libdl.so.2", "libgcc_s.so.1", "libm.so.6", "libpthread.so.0"]),
     ("libzikaron_mobile.so", &["libc.so", "libdl.so", "libm.so"]),
 ];
@@ -232,8 +232,8 @@ mod tests {
         assert_eq!(beyond("zikaron", &linked(&native)), Ok(Vec::new()), "built on Linux itself with its own linker, the unwinder's library too");
         assert_eq!(beyond("app", &linked(&[&native[..], &["ld-linux-x86-64.so.2"]].concat())), Ok(Vec::new()), "the desktop program built the same way");
         let with_loader = ["libc.so.6", "ld-linux-x86-64.so.2"];
-        assert_eq!(beyond("zikaron", &linked(&with_loader)), Ok(vec!["ld-linux-x86-64.so.2".to_string()]), "the command line carries no loader");
-        assert_eq!(beyond("app", &linked(&with_loader)), Ok(Vec::new()), "the desktop program does");
+        assert_eq!(beyond("zikaron", &linked(&with_loader)), Ok(Vec::new()), "the system's loader, which a thread's own variables are found through");
+        assert_eq!(beyond("app", &linked(&with_loader)), Ok(Vec::new()), "the desktop program likewise");
         let windowed = ["libc.so.6", "libwayland-client.so.0", "libX11.so.6"];
         assert_eq!(beyond("zikaron", &linked(&windowed)), Ok(vec!["libX11.so.6".to_string(), "libwayland-client.so.0".into()]), "a window library is one too many");
         assert_eq!(beyond("app", &linked(&windowed)), Ok(vec!["libX11.so.6".to_string(), "libwayland-client.so.0".into()]));
