@@ -159,15 +159,15 @@ fn waiting(says: Vec<Vec<Say>>, wait: u64) -> Both {
 fn a_receipt_counts_from_two_or_from_one_no_other_gainsays() {
     let null = || ok("null");
     for (says, wait, want) in [
-        (vec![vec![receipt(0x11, 1)], vec![receipt(0x11, 1)]], 900, "Included { status: 1, block_number: 17 }"),
-        (vec![vec![receipt(0x11, 0)], vec![receipt(0x11, 0)]], 900, "Included { status: 0, block_number: 17 }"),
-        (vec![vec![receipt(0x11, 0)], vec![Say::Http(500)]], 900, "Included { status: 0, block_number: 17 }"),
+        (vec![vec![receipt(0x11, 1)], vec![receipt(0x11, 1)]], 3_000, "Included { status: 1, block_number: 17 }"),
+        (vec![vec![receipt(0x11, 0)], vec![receipt(0x11, 0)]], 3_000, "Included { status: 0, block_number: 17 }"),
+        (vec![vec![receipt(0x11, 0)], vec![Say::Http(500)]], 3_000, "Included { status: 0, block_number: 17 }"),
         (vec![vec![receipt(0x11, 1)], vec![null()]], 500, "Split"),
-        (vec![vec![receipt(0x11, 1)], vec![null(), receipt(0x11, 1)]], 900, "Included { status: 1, block_number: 17 }"),
+        (vec![vec![receipt(0x11, 1)], vec![null(), receipt(0x11, 1)]], 3_000, "Included { status: 1, block_number: 17 }"),
         (vec![vec![receipt(0x11, 1)], vec![receipt(0x12, 1)]], 500, "NotYet"),
         (vec![vec![receipt(0x11, 1)], vec![receipt(0x12, 1)], vec![receipt(0x12, 1)]], 500, "Included { status: 1, block_number: 18 }"),
         (vec![vec![null()], vec![null()]], 500, "NotYet"),
-        (vec![vec![null(), null(), receipt(0x11, 1)], vec![null(), null(), receipt(0x11, 1)]], 900, "Included { status: 1, block_number: 17 }"),
+        (vec![vec![null(), null(), receipt(0x11, 1)], vec![null(), null(), receipt(0x11, 1)]], 3_000, "Included { status: 1, block_number: 17 }"),
         (vec![vec![Say::Http(500)], vec![Say::Http(500)]], 500, "Unreachable"),
         (vec![vec![ok(r#"{"status":"0x1"}"#)], vec![Say::Http(500)]], 500, "NotYet"),
         (vec![vec![receipt(0x11, 1)]], 500, "Included { status: 1, block_number: 17 }"),

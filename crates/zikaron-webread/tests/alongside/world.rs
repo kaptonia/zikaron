@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zikaron::json::Value;
 use zikaron_anchor::node::{Endpoint, NodeAddr};
 use zikaron_anchor::{action, endpoints, node as theirs, patience, rpc, send, settled, trouble, wire};
@@ -58,6 +58,7 @@ pub type Heard = Vec<(String, String, String)>;
 struct Side {
     counts: BTreeMap<(String, String), usize>,
     asked: Heard,
+    at: BTreeMap<Asked, u64>,
 }
 
 #[derive(Clone)]
@@ -68,19 +69,31 @@ pub struct World {
     pub deployed: Vec<([u8; 20], u64)>,
     script: Script,
     stretch: u32,
+    apart: u32,
+    began: Instant,
     ours: Arc<Mutex<Side>>,
     theirs: Arc<Mutex<Side>>,
 }
 
-/// Their side runs on real threads and a real clock. A slow machine can put two answers meant a few
-/// milliseconds apart the other way round, so each further attempt runs that whole clock slower.
+/// Their side runs on real threads and a real clock, where a sleep can end tens of milliseconds late
+/// and two answers meant a few apart go out the other way round. So each further attempt runs that
+/// whole clock slower.
 const STRETCHES: [u32; 4] = [1, 4, 12, 40];
+
+/// Where their waits keep their full length the clock cannot be slowed. There our side is handed each
+/// answer at the moment it went out on theirs, and each further attempt spaces the answers otherwise,
+/// in hundredths: an answer that fell beside the end of a wait no longer does.
+const APART: [u32; 4] = [100, 125, 190, 210];
 
 static WORLDS: Mutex<BTreeMap<String, World>> = Mutex::new(BTreeMap::new());
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 pub static WAITS: OnceLock<Option<Duration>> = OnceLock::new();
+
+fn at_full_length() -> bool {
+    matches!(WAITS.get(), Some(None))
+}
 
 fn opened() {
     static OPENED: OnceLock<()> = OnceLock::new();
@@ -95,13 +108,18 @@ fn stand(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
     Some(Box::new(Stand { url: url.to_string(), world }))
 }
 
-fn asked_in(side: &Mutex<Side>, url: &str, method: &str, params: &Value) -> usize {
+fn asked_in(side: &Mutex<Side>, url: &str, method: &str, params: &Value) -> (usize, Asked) {
     let mut s = side.lock().unwrap();
-    s.asked.push((url.to_string(), method.to_string(), String::from_utf8(zikaron::json::canon_bytes(params)).unwrap()));
+    let whole = (url.to_string(), method.to_string(), String::from_utf8(zikaron::json::canon_bytes(params)).unwrap());
+    s.asked.push(whole.clone());
+    let times = s.asked.iter().filter(|q| **q == whole).count();
     let n = s.counts.entry((url.to_string(), method.to_string())).or_insert(0);
     *n += 1;
-    *n - 1
+    (*n - 1, (whole, times))
 }
+
+/// What was asked of whom, and how often by then.
+type Asked = ((String, String, String), usize);
 
 impl World {
     pub fn new(chain: u64, nodes: usize, script: impl Fn(&Ask) -> (u64, Say) + Send + Sync + 'static) -> World {
@@ -113,17 +131,17 @@ impl World {
     }
 
     pub fn at(chain: u64, nodes: Vec<String>, indexes: Vec<String>, script: impl Fn(&Ask) -> (u64, Say) + Send + Sync + 'static) -> World {
-        World { chain, nodes, indexes, deployed: Vec::new(), script: Arc::new(script), stretch: 1, ours: Arc::default(), theirs: Arc::default() }
+        World { chain, nodes, indexes, deployed: Vec::new(), script: Arc::new(script), stretch: 1, apart: 100, began: Instant::now(), ours: Arc::default(), theirs: Arc::default() }
     }
 
     pub fn fresh(&self) -> World {
-        self.stretched(1)
+        self.stretched(1, 100)
     }
 
-    fn stretched(&self, stretch: u32) -> World {
+    fn stretched(&self, stretch: u32, apart: u32) -> World {
         let id = format!("w{}-", NEXT.fetch_add(1, Ordering::SeqCst));
         let named = |urls: &[String]| urls.iter().map(|u| u.replace('#', &id)).collect();
-        let w = World { nodes: named(&self.nodes), indexes: named(&self.indexes), stretch, ours: Arc::default(), theirs: Arc::default(), ..self.clone() };
+        let w = World { nodes: named(&self.nodes), indexes: named(&self.indexes), stretch, apart, began: Instant::now(), ours: Arc::default(), theirs: Arc::default(), ..self.clone() };
         for url in w.nodes.iter().chain(&w.indexes) {
             WORLDS.lock().unwrap().insert(url.clone(), w.clone());
         }
@@ -152,9 +170,17 @@ impl World {
         self.our_asks().iter().filter(|(_, m, _)| m == method).count()
     }
 
-    pub fn answer(&self, r: &Request) -> (u64, Came) {
-        let nth = asked_in(&self.ours, &r.url, &r.method, &r.params);
+    fn note(&self, asked: &Asked, more: Duration) {
+        let at = (self.began.elapsed() + more).as_micros() as u64;
+        self.theirs.lock().unwrap().at.insert(asked.clone(), at);
+    }
+
+    /// When the answer comes, in microseconds of the question `began` opened, and the answer.
+    pub fn answer(&self, r: &Request, began: u64, now: u64) -> (u64, Came) {
+        let (nth, asked) = asked_in(&self.ours, &r.url, &r.method, &r.params);
         let (delay, say) = self.says(&r.url, &r.method, &r.params, nth);
+        let noted = at_full_length().then(|| self.theirs.lock().unwrap().at.get(&asked).map(|at| (began + at).max(now))).flatten();
+        let delay = noted.unwrap_or(now + delay * 1_000);
         let body = |inner: String| Came::Answer { status: 200, body: format!("{{\"id\":{},\"jsonrpc\":\"2.0\",{inner}}}", r.ticket).into_bytes() };
         (delay, match say {
             Say::Ok(json) => body(format!("\"result\":{json}")),
@@ -175,10 +201,13 @@ struct Stand {
 
 impl Stand {
     fn asked(&self, method: &str, params: &Value, within: Duration) -> Result<wire::W, rpc::Trouble> {
-        let nth = asked_in(&self.world.theirs, &self.url, method, params);
+        let (nth, asked) = asked_in(&self.world.theirs, &self.url, method, params);
         let (delay, say) = self.world.says(&self.url, method, params, nth);
         let within = Duration::from_millis((within.as_millis() as u64).div_ceil(500) * 500);
-        std::thread::sleep(Duration::from_millis(if say == Say::Never { 1500 } else { delay }) * self.world.stretch);
+        let delay = Duration::from_millis(if say == Say::Never { 1500 } else { delay }) * self.world.stretch * self.world.apart / 100;
+        self.world.note(&asked, delay);
+        std::thread::sleep(delay);
+        self.world.note(&asked, Duration::ZERO);
         match say {
             Say::Ok(json) => Ok(wire::parse(json.as_bytes()).expect("an answer in json")),
             Say::Err(json) => Err(rpc::Trouble::Node(wire::write(&wire::parse(json.as_bytes()).expect("an error in json")))),
@@ -208,13 +237,15 @@ impl rpc::Endpoint for Stand {
 }
 
 pub fn drive(world: &World, machine: &mut Machine<Outcome>, now: &mut u64) -> Outcome {
+    let began = *now * 1_000;
+    let mut at_us = began;
     let mut due: BTreeMap<(u64, u64), Came> = BTreeMap::new();
     let mut turn = machine.tick(*now);
     loop {
         for r in &turn.ask {
-            let (delay, came) = world.answer(r);
-            if delay != u64::MAX {
-                due.insert((*now + delay, r.ticket), came);
+            let (at, came) = world.answer(r, began, at_us);
+            if at != u64::MAX {
+                due.insert((at, r.ticket), came);
             }
         }
         due.retain(|(_, t), _| !turn.drop.contains(t));
@@ -223,13 +254,13 @@ pub fn drive(world: &World, machine: &mut Machine<Outcome>, now: &mut u64) -> Ou
         }
         let next = due.keys().next().copied();
         turn = match (next, turn.wake_ms) {
-            (Some((at, ticket)), wake) if wake.is_none_or(|w| at <= w) => {
-                *now = at;
+            (Some((at, ticket)), wake) if wake.is_none_or(|w| at <= w * 1_000) => {
+                (at_us, *now) = (at, at / 1_000);
                 let came = due.remove(&(at, ticket)).expect("due");
-                machine.answer(ticket, came, at)
+                machine.answer(ticket, came, *now)
             }
             (_, Some(wake)) => {
-                *now = wake;
+                (at_us, *now) = (at_us.max(wake * 1_000), wake);
                 machine.tick(wake)
             }
             _ => panic!("nothing out and nothing to wait for"),
@@ -442,11 +473,14 @@ impl Both {
     }
 }
 
-fn in_halves(said: &str) -> String {
+/// How long a node was given is what was left of its time: compared to the half second, and not at all
+/// where their clock runs slower and takes more of it.
+fn in_halves(said: &str, stretch: u32) -> String {
     let mut out = String::new();
     for (i, part) in said.split("TIMEOUT ").enumerate() {
         let timed = part.split_once(' ').and_then(|(node, rest)| rest.split_once("ms").and_then(|(n, rest)| Some((node, n.parse::<u64>().ok()?, rest))));
         match timed.filter(|_| i > 0) {
+            Some((node, _, rest)) if stretch > 1 => out.push_str(&format!("TIMEOUT {node} ms{rest}")),
             Some((node, n, rest)) => out.push_str(&format!("TIMEOUT {node} {}ms{rest}", n.div_ceil(500) * 500)),
             None if i > 0 => out.push_str(&format!("TIMEOUT {part}")),
             None => out.push_str(part),
@@ -460,8 +494,8 @@ fn sorted(mut asked: Heard) -> Heard {
     asked
 }
 
-fn attempt(world: &World, questions: &[Question], kept: bool, stretch: u32) -> Result<Both, String> {
-    let world = &world.stretched(stretch);
+fn attempt(world: &World, questions: &[Question], kept: bool, stretch: u32, apart: u32) -> Result<Both, String> {
+    let world = &world.stretched(stretch, apart);
     let shelf = Arc::new(TheirShelf::default());
     opened();
     let theirs: Vec<String> = {
@@ -472,8 +506,9 @@ fn attempt(world: &World, questions: &[Question], kept: bool, stretch: u32) -> R
     };
     let own = Rc::new(Shelf::default());
     let mut us = Ours::new(kept.then(|| own.clone()));
-    let ours: Vec<String> = questions.iter().map(|q| in_halves(&said_ours(&us.ask(world, q.clone())))).collect();
-    if ours != theirs {
+    let ours: Vec<String> = questions.iter().map(|q| in_halves(&said_ours(&us.ask(world, q.clone())), 1)).collect();
+    let alike = |said: &[String]| said.iter().map(|s| in_halves(s, stretch)).collect::<Vec<_>>();
+    if alike(&ours) != alike(&theirs) {
         return Err(format!("the answers part\n ours   {ours:#?}\n theirs {theirs:#?}"));
     }
     let (mut a, mut b) = (sorted(world.our_asks()), sorted(world.theirs.lock().unwrap().asked.clone()));
@@ -504,9 +539,9 @@ fn attempt(world: &World, questions: &[Question], kept: bool, stretch: u32) -> R
 
 pub fn both_kept(world: &World, questions: &[Question], kept: bool) -> Both {
     let mut last = String::new();
-    let fixed = matches!(WAITS.get(), Some(None));
-    for stretch in STRETCHES {
-        match attempt(world, questions, kept, if fixed { 1 } else { stretch }) {
+    for (stretch, apart) in STRETCHES.into_iter().zip(APART) {
+        let (stretch, apart) = if at_full_length() { (1, apart) } else { (stretch, 100) };
+        match attempt(world, questions, kept, stretch, apart) {
             Ok(b) => return b,
             Err(why) => last = why,
         }

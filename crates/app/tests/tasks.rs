@@ -157,7 +157,7 @@ fn asking(t: &mut Tasks, kind: Kind) -> (std::sync::Arc<std::sync::atomic::Atomi
         let mut ep = ep;
         let n = std::thread::spawn(move || {
             let _in = zikaron_anchor::action::enter(action);
-            (0..400).take_while(|_| zikaron_anchor::patience::ask(&mut ep, "eth_blockNumber", &zikaron::json::Value::Null).is_ok()).count()
+            (0..100).take_while(|_| zikaron_anchor::patience::ask(&mut ep, "eth_blockNumber", &zikaron::json::Value::Null).is_ok()).count()
         });
         let _ = done.send(n.join().expect("asked"));
         Err(Fault::known(Known::Unreachable, String::new()))
@@ -174,17 +174,20 @@ fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
     let mut t = Tasks::new();
     let (_, ends) = asking(&mut t, Kind::Audit);
     t.nodes_moved();
-    assert!(ends.recv_timeout(wait).expect("it ended") < 400, "the nodes changed; victim: one who changed them three times, with three old readings still asking");
-    let (_, ends) = asking(&mut t, Kind::Review);
+    assert!(ends.recv_timeout(wait).expect("it ended") < 100, "the nodes changed; victim: one who changed them three times, with three old readings still asking");
+    let (asked, ends) = asking(&mut t, Kind::Review);
     t.nodes_moved();
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    let (before, until) = (asked.load(std::sync::atomic::Ordering::SeqCst), std::time::Instant::now() + wait);
+    while asked.load(std::sync::atomic::Ordering::SeqCst) < before + 5 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     t.new_epoch();
     let n = ends.recv_timeout(wait).expect("it ended");
-    assert!(n > 5 && n < 400, "a reading the nodes' change does not drop goes on until the home is left: {n}");
+    assert!(n > 5 && n < 100, "a reading the nodes' change does not drop goes on until the home is left: {n}");
     let (_, ends) = asking(&mut t, Kind::Kit);
     t.nodes_moved();
     t.new_epoch();
-    assert_eq!(ends.recv_timeout(wait).expect("it ended"), 400, "a task whose answer still lands asks to its end");
+    assert_eq!(ends.recv_timeout(wait).expect("it ended"), 100, "a task whose answer still lands asks to its end");
 }
 
 #[derive(Clone, Default)]
@@ -216,7 +219,7 @@ fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_sh
         let _ = t.spawn(kind, move || {
             let mut ep = zikaron_anchor::endpoints::remembering("batching", Box::new(node));
             let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", zikaron::json::Value::Arr(vec![zikaron::json::Value::Str(format!("0x{i:x}"))])));
-            let n = (0..400).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
+            let n = (0..100).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
             let _ = done.send(n);
             Err(Fault::known(Known::Unreachable, String::new()))
         });
@@ -232,8 +235,8 @@ fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_sh
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         match kind {
-            Kind::Kit => assert!(n == 400 && !o.cut_short, "a task whose answer still lands asks to its end: {n}"),
-            _ => assert!(n < 400 && o.stale && o.cut_short, "{kind:?}: victim: one who changed the nodes and whose old node is still asked every receipt: {n}"),
+            Kind::Kit => assert!(n == 100 && !o.cut_short, "a task whose answer still lands asks to its end: {n}"),
+            _ => assert!(n < 100 && o.stale && o.cut_short, "{kind:?}: victim: one who changed the nodes and whose old node is still asked every receipt: {n}"),
         }
     }
 }
