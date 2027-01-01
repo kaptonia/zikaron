@@ -13,6 +13,10 @@ macro_rules! answers {
     }};
 }
 
+#[path = "support/without_test_items.rs"]
+mod left_out;
+use left_out::without_test_items;
+
 fn output_of(cmd: &mut Command) -> std::io::Result<std::process::Output> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     zikaron_os::spawn(cmd)?.wait_with_output()
@@ -572,13 +576,16 @@ fn settings_hold_no_key_material_and_words_stay_with_identity() {
     for w in ["cryptx::", "family::", "identity::", "phrase_of(", ".words()", "Secret::take("] {
         assert!(!code.contains(w), "设置那一档里出现了 {w}:设置不碰派生与种子");
     }
-    for (name, t) in shipped() {
+    for (path, t) in shipped_crate_files() {
         let c = code_only(&t);
-        if name != "cryptx.rs" {
+        if !path.ends_with(Path::new("zikaron-vault").join("src").join("words.rs")) {
             for w in ["bip39", "BIP39"] {
-                assert!(!c.contains(w), "{name} 里出现了 {w}:词表件只许住 cryptx");
+                assert!(!c.contains(w), "{} 里出现了 {w}:词表件只许住密钥库的 words.rs", path.display());
             }
         }
+    }
+    for (name, t) in shipped() {
+        let c = code_only(&t);
         if c.contains("phrase_of(") {
             assert!(["cryptx.rs", "identity.rs"].contains(&name.as_str()), "{name} 把熵读成了词:只许身份那一层");
         }
@@ -854,7 +861,7 @@ fn every_legal_action_names_a_verb() {
 
 #[test]
 fn the_way_out_of_an_empty_locked_box_and_the_key_that_offers_it_ask_one_question() {
-    let keybox = read_crate_file("zikaron-seal", "keybox.rs").expect("读不出封存层 keybox.rs");
+    let keybox = read_crate_file("zikaron-vault", "keybox.rs").expect("读不出密钥库 keybox.rs");
     let kcode = code_only(&keybox);
     assert!(
         kcode.contains("pub fn reset_empty(v: &Vault)") && kcode.contains("if recoverable(v)?"),
@@ -862,7 +869,7 @@ fn the_way_out_of_an_empty_locked_box_and_the_key_that_offers_it_ask_one_questio
     );
     let body = kcode.split("pub fn reset_empty(v: &Vault)").nth(1).unwrap_or("");
     let asked = body.find("recoverable(v)");
-    let removed = body.find("remove_file");
+    let removed = body.find("disk.remove(");
     assert!(asked.is_some() && removed.is_some() && asked < removed, "`reset_empty` 要先问再删");
     let win = code_only(&face_src());
     assert_eq!(
@@ -943,6 +950,12 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     out
 }
 
+#[test]
+fn a_test_item_is_left_out_whole_and_what_stands_after_it_is_read() {
+    let src = "fn a() {}\n#[cfg(test)]\nmod t {\n    fn b() {\n    }\n}\nfn c() {}\n#[cfg(test)]\nmod more;\nfn d() {}\nimpl X {\n    #[cfg(test)]\n    #[inline]\n    fn e() {\n        g();\n    }\n    fn f() {}\n}\n#[cfg(test)]\nconst H: u8 = 1;\nfn i() {}";
+    assert_eq!(without_test_items(src), "fn a() {}\nfn c() {}\nfn d() {}\nimpl X {\n    fn f() {}\n}\nfn i() {}", "victim: a fee reckoned by hand below a file's tests, which no pin reads");
+}
+
 fn gas_times_fee(line: &str) -> bool {
     let mut bare = String::new();
     let mut quoted = false;
@@ -981,21 +994,22 @@ fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
     assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
     assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
     const TEST_TOOLING: &str = "zikaron-campaign";
-    let formula = Path::new("zikaron-anchor").join("src").join("send.rs");
+    let formula = |of: &str| Path::new(of).join("src").join("send.rs");
     let mut found = Vec::new();
     for (path, text) in shipped_crate_files() {
         if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
             continue;
         }
-        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
-        for line in code_only(shipped).lines() {
+        for line in code_only(&without_test_items(&text)).lines() {
             if gas_times_fee(line) {
                 found.push((path.clone(), line.trim().to_string()));
             }
         }
     }
-    assert_eq!(found.len(), 1, "gas times fee is multiplied in one place only, `Fees::at_gas`: {found:?}");
-    assert!(found[0].0.ends_with(&formula) && found[0].1.contains("self.max_fee as u128 * gas as u128") && found[0].1.contains("self.data"), "{found:?}");
+    found.sort();
+    let [desktop, page] = found.as_slice() else { panic!("gas times fee is multiplied in `Fees::at_gas` only, the desktop's and the web page's copy of it: {found:?}") };
+    assert!(desktop.0.ends_with(formula("zikaron-anchor")) && desktop.1.contains("self.max_fee as u128 * gas as u128") && desktop.1.contains("self.data"), "{found:?}");
+    assert!(page.0.ends_with(formula("zikaron-webread")) && page.1 == desktop.1, "victim: one told another highest cost in a page than in the app: {found:?}");
 }
 
 #[test]
@@ -1042,7 +1056,7 @@ fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_vari
         }
     }
     assert_eq!(app::places::key_account(), app::places::ACCOUNT);
-    let keybox = read_crate_file("zikaron-seal", "keybox.rs").expect("读不出封存层 keybox.rs");
+    let keybox = read_crate_file("zikaron-vault", "keybox.rs").expect("读不出密钥库 keybox.rs");
     let code = code_only(&keybox);
     assert!(code.contains("book.kdf = Some(params())"), "建库那一趟该把这一趟的取式档写进库档");
     assert!(code.contains("crate::kdf::in_range(n, r, pp)"), "库档读回来那一节要现验界");
@@ -2641,8 +2655,8 @@ fn every_small_file_this_desk_lands_is_owner_only() {
     for own in ["std::fs::rename", "File::create"] {
         assert!(!keybox.contains(own), "keybox.rs 里又自己落档了:{own}");
     }
-    assert!(keybox.contains("crate::land::put_at(&v.dir, name, &bytes)"), "库档(与摆在旁边的新库)该经落档那一处");
-    assert!(keybox.contains("zikaron_os::rename_over(&from, &to)"), "新库生效那一下改名也经平台件那一处");
+    assert!(keybox.contains("crate::land::put_at(dir, name, bytes)"), "库档(与摆在旁边的新库)该经落档那一处");
+    assert!(keybox.contains("zikaron_os::rename_over(from, to)"), "新库生效那一下改名也经平台件那一处");
 }
 
 #[test]
@@ -2821,13 +2835,14 @@ fn the_exported_key_file_is_for_its_owner_only_and_the_rest_are_not() {
 
 #[test]
 fn the_key_store_is_written_only_with_its_lock_in_hand() {
-    let code = code_only(&read_crate_file("zikaron-seal", "keybox.rs").expect("读不出封存层 keybox.rs"));
+    let code = code_only(&read_crate_file("zikaron-vault", "keybox.rs").expect("读不出密钥库 keybox.rs"));
     assert!(code.contains("fn write_book(v: &Vault, _held: &Held, b: &Book)"), "写库那一处该收手里那一把锁");
     assert_eq!(code.matches("fn lock_book(v: &Vault)").count(), 1, "取库锁那一句只许一处");
-    assert!(code.contains("zikaron_os::lock_wait("), "库档那一把要等得起(拿不到即等着)");
+    let folder = code_only(&read_crate_file("zikaron-seal", "keybox.rs").expect("读不出封存层 keybox.rs"));
+    assert!(code.contains("v.disk.hold(&v.lock_path())") && folder.contains("zikaron_os::lock_wait("), "库档那一把要等得起(拿不到即等着)");
     let writes = code.matches("write_book(v, &held").count() + code.matches("write_book(v, held,").count();
     assert_eq!(code.matches("write_book(").count(), writes + 1, "有一处写库没有把手里那一把递进去(+1 是定义那一处)");
-    assert_eq!(code.matches("lock_book(v)?").count(), 15, "要改库的那几口各拿一次锁");
+    assert_eq!(code.matches("lock_book(v)?").count(), 17, "要改库的那几口各拿一次锁");
     let wiring = code_only(&read_src_file("keybox.rs").expect("读不出 keybox.rs"));
     assert!(wiring.contains("crate::places::keybox_lock_file()"), "锁座那一份档的名由 places 一处给");
     let places = code_only(&read_src_file("places.rs").expect("读不出 places.rs"));
@@ -2855,7 +2870,7 @@ fn the_queue_remembers_what_it_anchored() {
     assert!(!r.anchored_here(&b), "撤回离队不记「锚成过」");
     assert_eq!(q.push(&a, 4), Pushed::Anchored, "锚成过的一枚再也排不进来");
     assert_eq!(q.len(), 1, "另一枚照旧在队里");
-    let code = code_only(&read_crate_file("zikaron-seal", "queue.rs").expect("读不出 queue.rs"));
+    let code = code_only(&read_crate_file("zikaron-vault", "queue.rs").expect("读不出 queue.rs"));
     assert_eq!(code.matches("pub fn push_on(").count(), 1, "入队只此一处");
     assert_eq!(code.matches("pub fn drop_ids(").count(), 1, "只出队的那一口只此一处");
     assert_eq!(code.matches("pub fn anchored_out(").count(), 1, "出队并记事实的那一口只此一处");
@@ -2968,7 +2983,7 @@ fn which_identity_is_current_is_asked_in_two_named_places() {
 
 #[test]
 fn only_the_receipt_path_records_that_an_entry_was_anchored() {
-    let queue = code_only(&read_crate_file("zikaron-seal", "queue.rs").expect("读不出 queue.rs"));
+    let queue = code_only(&read_crate_file("zikaron-vault", "queue.rs").expect("读不出 queue.rs"));
     assert_eq!(queue.matches("self.anchored.push(").count(), 1, "写「锚成过」那一句只许一处");
     let at = queue.find("pub fn anchored_out_on(").expect("收据那一路自己的口");
     let body = &queue[at..queue[at..].find("\n    }\n").map(|e| at + e).unwrap_or(queue.len())];
@@ -3388,7 +3403,7 @@ fn each_landing_failure_says_its_own_sentence() {
 #[test]
 fn kit_names_are_judged_by_the_kit_law_in_one_place() {
     let kitx = code_only(&read_src_file("kitx.rs").expect("读不出 kitx.rs"));
-    let names = code_only(&read_crate_file("zikaron-glue", "kitnames.rs").expect("读不出 kitnames.rs"));
+    let names = code_only(&read_crate_file("zikaron-ledger", "kitnames.rs").expect("读不出 kitnames.rs"));
     assert!(body_of(&names, "pub fn kit_segment(").contains("kitdir::is_kit_path"));
     assert!(body_of(&names, "pub fn put_original(").contains("kit_rel("), "原件逐件走转写那一处");
     assert!(body_of(&kitx, "pub fn attach(").contains("attach_all(") && body_of(&kitx, "pub fn attach_all(").contains("put_original("), "附件逐件走转写那一处");
@@ -3472,7 +3487,7 @@ fn every_grey_light_says_what_is_missing() {
     assert!(says.iter().all(|(_, k)| !t(*k).is_empty()));
     let window = code_only(&face_src());
     assert!(window.contains("crate::checkx::gap(&x,"), "脸上的缺口由 checkx 出,不在渲染层重算");
-    let checkx = code_only(&read_crate_file("zikaron-glue", "book.rs").expect("读不出 book.rs"));
+    let checkx = code_only(&read_crate_file("zikaron-ledger", "book.rs").expect("读不出 book.rs"));
     assert!(checkx.contains("if state != State::Unknown.as_str()"), "只对未定那一态答");
 }
 
@@ -3520,11 +3535,12 @@ fn a_grant_file_is_one_enumeration_judged_by_the_same_function() {
     let grantfilex = code_only(&read_src_file("grantfilex.rs").expect("读不出 grantfilex.rs"));
     assert_eq!(grantfilex.matches("zikaron_glue::grantfile::open(").count(), 1, "应用只经那一处读法");
     assert_eq!(grantfilex.matches("verify_enumeration(").count(), 0, "应用不另起包验");
-    let reading = code_only(&std::fs::read_to_string(src().join("../../zikaron-glue/src/grantfile.rs")).expect("读不出 grantfile.rs"));
+    let reading = code_only(&std::fs::read_to_string(src().join("../../zikaron-ledger/src/grantfile.rs")).expect("读不出 grantfile.rs"));
     assert_eq!(reading.matches("verify_enumeration(").count(), 1, "包验只此一处");
     assert!(!reading.contains("sha256") && !reading.contains("doc_id"), "容器不自己比哈希");
-    let pack = std::fs::read_to_string(src().join("../../zikaron-glue/src/pack.rs")).expect("读不出 pack.rs");
+    let pack = std::fs::read_to_string(src().join("../../zikaron-ledger/src/pack.rs")).expect("读不出 pack.rs");
     assert_eq!(code_only(&pack).matches("fn enumeration(").count(), 1, "包内路怎么拼只住一处");
+    let pack = std::fs::read_to_string(src().join("../../zikaron-glue/src/pack.rs")).expect("读不出 pack.rs");
     assert!(code_only(&pack).contains("for (rel, bytes) in enumeration(b)"), "铺盘照同一份枚举");
 }
 
@@ -4841,6 +4857,7 @@ fn a_file_where_a_folder_should_be_is_refused_by_name() {
     let read = at.display().to_string();
     let f = app::fault::classify(&e, &read);
     assert_eq!(f.which(), Some(app::fault::Known::NotAFolder));
+    use zikaron_seal::OfDisk;
     assert_eq!(zikaron_seal::Trouble::io(&e, &read).code, zikaron_seal::Code::NotAFolder);
     assert_eq!(app::fault::Fault::from(zikaron_seal::Trouble::io(&e, &read)).which(), Some(app::fault::Known::NotAFolder));
     let _ = std::fs::remove_dir_all(&base);

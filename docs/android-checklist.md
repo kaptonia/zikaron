@@ -1,6 +1,6 @@
 # Android: real-device checklist
 
-The Android app (`android/app`, the phone library `android/rust/zikaron-mobile`) is built on a Mac or Linux host for one
+The Android app (`android/app`, the phone library `mobile/zikaron-mobile`) is built on a Mac or Linux host for one
 ABI (`arm64-v8a`) and checked on the emulator. Neither the host tests nor the emulator run a real phone's installer, its
 vendor's battery and storage rules, a low-memory device, a real camera or a real fingerprint sensor. This list is for a
 person with an arm64 phone on Android 11 or later: each item says what to do and what must be seen. An item that does not

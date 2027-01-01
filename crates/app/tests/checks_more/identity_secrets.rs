@@ -254,7 +254,7 @@ fn a_restored_backup_brings_no_failed_mark_back() {
 
 #[test]
 fn every_share_of_the_backup_package_is_transcribed_in_one_place() {
-    let text = super::read_src_file("backup.rs").expect("backup.rs");
+    let text = super::read_crate_file("zikaron-vault", "backup.rs").expect("backup.rs");
     let code = super::code_only(&text);
     let start = code.find("fn package_bytes(").expect("the package's assembly");
     let body = &code[start..start + code[start..].find("\n}\n").expect("its end")];

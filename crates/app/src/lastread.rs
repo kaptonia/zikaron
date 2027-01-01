@@ -86,9 +86,7 @@ pub fn load_anchored(home: &Home) -> Result<Option<Anchored>, Fault> {
     Ok(Some(Anchored { rows: a.rows, at: a.at, whole: a.whole }))
 }
 
-pub fn is_cache(name: &str) -> bool {
-    name.ends_with(VERDICT_SUFFIX)
-}
+pub use zikaron_vault::rooms::is_cache;
 
 pub fn verdict_path(home: &Home, id: &str) -> Result<std::path::PathBuf, Fault> {
     Ok(home.dir(Slot::GrantsHeld).join(format!("{}{VERDICT_SUFFIX}", crate::vaultx::held_stem(id)?)))

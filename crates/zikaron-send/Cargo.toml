@@ -11,6 +11,7 @@ zikaron-glue = { path = "../zikaron-glue" }
 zikaron-os = { path = "../zikaron-os" }
 zikaron-anchor = { path = "../zikaron-anchor" }
 zikaron-seal = { path = "../zikaron-seal" }
+zikaron-vault = { path = "../zikaron-vault" }
 
 [dev-dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

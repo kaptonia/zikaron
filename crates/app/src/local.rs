@@ -88,7 +88,7 @@ pub struct Label {
 
 impl Label {
     pub fn new(whose: Option<(String, crate::roles::Role)>) -> Result<Label, Fault> {
-        let l = env::Label::new(None)?;
+        let l = env::new_label(None)?;
         Ok(Label { number: l.number, whose })
     }
 
@@ -359,14 +359,7 @@ pub fn ledger_of(home: &Home) -> Result<Ledger, Fault> {
     Ledger::open_or_create(home.dir(crate::home::Slot::Ledger))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Whose {
-    Machine,
-    Seat { id: String, seat: crate::roles::Role },
-    Loose,
-    Kept { n: usize },
-    Left { id: String, seat: crate::roles::Role },
-}
+pub use zikaron_vault::backup::Whose;
 
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -404,29 +397,7 @@ pub fn machine_doc(rel: &str) -> Option<Doc> {
     None
 }
 
-pub const FIRST_WINDOW_FILE: &str = "first-window.json";
-
-pub fn home_doc(rel: &str) -> Option<Doc> {
-    use crate::home::Slot;
-    let parts: Vec<&str> = rel.split('/').collect();
-    let settings = Slot::Settings.as_str();
-    match parts.as_slice() {
-        [s, f] if *s == settings && *f == crate::settings::FILE => Some(Doc::Settings),
-        [s, f] if *s == settings && *f == crate::queue::FILE => Some(Doc::Queue),
-        [s, f] if *s == settings && *f == FIRST_WINDOW_FILE => Some(Doc::FirstWindow),
-        [s, f] if *s == settings && *f == crate::lastread::ANCHORED_FILE => Some(Doc::LastAudit),
-        [s, f] if *s == settings && *f == crate::restorex::FILE => Some(Doc::Unfetched),
-        [s, f] if *s == settings && *f == crate::restorex::READ_ON => Some(Doc::Unfetched),
-        [s, f] if *s == settings && *f == LABEL_FILE => Some(Doc::HomeLabel),
-        [s, f] if *s == settings && *f == crate::bridge::FILE => Some(Doc::Flows),
-        [l, f] if *l == Slot::Ledger.as_str() && zikaron_store::layout::parse_entry_file(f).is_some() => Some(Doc::Entry),
-        [g, f] if *g == Slot::GrantsHeld.as_str() && crate::lastread::is_cache(f) => Some(Doc::Verdict),
-        [g, rest @ ..] if *g == Slot::GrantsHeld.as_str() => crate::vaultx::held_doc(&rest.join("/")),
-        [k, t, f] if *k == Slot::Kits.as_str() && *t == crate::termsx::ROOM && f.starts_with("grant-") && f.ends_with(".json") => Some(Doc::TermsRecord),
-        [k, t, d, _] if *k == Slot::Kits.as_str() && *t == crate::termsx::ROOM && d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) => Some(Doc::TermsDoc),
-        _ => None,
-    }
-}
+pub use zikaron_vault::rooms::{home_doc, FIRST_WINDOW_FILE};
 
 pub(crate) fn walk(root: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
     let at = if rel.is_empty() { root.to_path_buf() } else { root.join(rel) };

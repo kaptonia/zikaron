@@ -1,4 +1,4 @@
-use crate::trouble::Trouble;
+use crate::trouble::{OfDisk, Trouble};
 use std::path::Path;
 
 pub fn tmp_name() -> Result<String, Trouble> {

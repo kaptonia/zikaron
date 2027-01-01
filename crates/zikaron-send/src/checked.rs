@@ -623,7 +623,7 @@ mod tests {
                 None
             }
             fn put(&self, file: &str, _plain: &[u8]) -> Result<(), zikaron_seal::Trouble> {
-                Err(zikaron_seal::Trouble::io(&std::io::Error::from(std::io::ErrorKind::PermissionDenied), file))
+                Err(<zikaron_seal::Trouble as zikaron_seal::OfDisk>::io(&std::io::Error::from(std::io::ErrorKind::PermissionDenied), file))
             }
         }
         let said = zikaron_anchor::settled::Keep::save(&Logs(ReadOnly), "notes", b"x").expect_err("not written");

@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
+zikaron-layout = { path = "../zikaron-layout" }
 zikaron-os = { path = "../zikaron-os" }
 
 [[bin]]

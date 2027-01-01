@@ -43,15 +43,23 @@ fn the_sealed_layers_closure_holds_no_window() {
 }
 
 #[test]
-fn the_sealed_layers_third_party_crates_are_the_closed_eight() {
-    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).expect("the manifest");
-    let deps = manifest.split("[dependencies]").nth(1).expect("dependencies");
-    let third: BTreeSet<&str> = deps
-        .lines()
-        .map(str::trim)
-        .take_while(|l| !l.starts_with('['))
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.contains("path ="))
-        .filter_map(|l| l.split(" =").next())
-        .collect();
-    assert_eq!(third, BTreeSet::from(["aes", "chacha20poly1305", "ctr", "hkdf", "hmac", "k256", "scrypt", "sha2"]));
+fn the_sealed_layers_third_party_crates_are_the_closed_eleven() {
+    let mut third: BTreeSet<String> = BTreeSet::new();
+    for manifest in [concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"), concat!(env!("CARGO_MANIFEST_DIR"), "/../zikaron-vault/Cargo.toml")] {
+        let manifest = std::fs::read_to_string(manifest).expect("the manifest");
+        let deps = manifest.split("[dependencies]").nth(1).expect("dependencies");
+        third.extend(
+            deps.lines()
+                .map(str::trim)
+                .take_while(|l| !l.starts_with('['))
+                .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.contains("path ="))
+                .filter_map(|l| l.split(" =").next())
+                .map(str::to_string),
+        );
+    }
+    let sealing = ["aes", "chacha20poly1305", "ctr", "hkdf", "hmac", "k256", "scrypt", "sha2"];
+    let words_from_the_app = ["bip39", "pbkdf2"];
+    let wiping_where_no_platform_is = ["zeroize"];
+    let want: BTreeSet<String> = sealing.iter().chain(&words_from_the_app).chain(&wiping_where_no_platform_is).map(|x| x.to_string()).collect();
+    assert_eq!(third, want);
 }

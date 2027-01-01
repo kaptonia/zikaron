@@ -72,6 +72,9 @@ fn sources(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+#[path = "../../app/tests/support/without_test_items.rs"]
+mod left_out;
+
 #[test]
 fn no_program_says_its_manifests_three_numbers_for_its_version() {
     let mut files = Vec::new();
@@ -86,7 +89,7 @@ fn no_program_says_its_manifests_three_numbers_for_its_version() {
     let mut asked = 0;
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap_or_default();
-        let shipped = text.split("#[cfg(test)]").next().unwrap_or_default();
+        let shipped = left_out::without_test_items(&text);
         asked += shipped.matches("CARGO_PKG_VERSION").count();
         assert_eq!(shipped.matches("CARGO_PKG_VERSION").count(), shipped.matches("version::of(env!(\"CARGO_PKG_VERSION\"))").count(), "{}: the small number is left out", f.display());
     }
@@ -214,12 +217,15 @@ fn the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise() {
     let jobs = jobs(&w);
     let job = |n: &str| jobs.iter().find(|(k, _)| k == n).map(|(_, b)| b.as_str()).unwrap_or_else(|| panic!("no job {n}"));
     assert!(w.contains("  workflow_dispatch:\n") && w.contains("options: [macos, linux, windows]"), "started by hand with a cell of three");
-    for n in ["test", "nix"] {
+    for n in ["test", "web", "nix"] {
         assert!(job(n).contains("if: github.event_name != 'workflow_dispatch'"), "{n} runs on push and pull request, not by hand");
     }
     let one = job("one");
     assert!(one.contains("if: github.event_name == 'workflow_dispatch'"), "one runs only by hand");
-    assert_eq!(jobs.len(), 3, "three jobs: test, nix, one");
+    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["test", "web", "nix", "one"]);
+    let web = job("web");
+    assert!(web.contains("working-directory: web\n") && web.contains("run: cargo test --workspace --locked --no-fail-fast --release\n"), "victim: a visitor whose web client broke while every public check was green");
+    assert!(web.contains("run: rustup target add wasm32-unknown-unknown\n") && !web.contains("continue-on-error"), "and it builds it for a browser");
     let cells: Vec<(&str, &str)> = job("test").lines().filter_map(|l| l.trim().strip_prefix("- name: ")).zip(job("test").lines().filter_map(|l| l.trim().strip_prefix("os: "))).collect();
     assert_eq!(cells.len(), 3, "three cells");
     let runs_on = one.lines().find_map(|l| l.trim().strip_prefix("runs-on: ")).expect("one names its image");
@@ -266,7 +272,7 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     let zig = said.lines().find_map(|l| l.trim().strip_prefix("ZIG_SHA256: ")).unwrap_or("");
     assert!(zig.len() == 64 && zig.bytes().all(|b| b.is_ascii_hexdigit()) && said.contains("sha256sum -c -"), "zig is checked against its digest: {zig}");
     let jobs = jobs(&w);
-    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "macos", "windows", "android", "source"]);
+    assert_eq!(jobs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["version", "linux", "macos", "windows", "source"]);
     for (name, body) in &jobs[1..] {
         assert!(body.contains("    needs: version\n"), "{name} waits for the version to be the one asked for");
     }
@@ -279,6 +285,23 @@ fn the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_
     assert!(!said.contains("packaging/linux/build.sh"), "built for glibc 2.31, not for the runner's own");
     assert!(said.contains(&format!("  windows:\n    needs: version\n    uses: {ours}\n")), "the Windows package is made as it is by hand");
     assert!(said.contains("run: packaging/macos/build.sh --app-only\n") && !said.contains("codesign") && !said.contains("security ") && !said.contains("--identity"), "the app leaves unsigned, and no certificate is asked for; victim: whoever holds the certificate the shipped apps are signed with");
-    assert!(said.contains("if \"$tools/apksigner\" verify \"$apk\"") && !said.contains("apksigner\" sign"), "the phone package leaves unsigned: its release key is held by one person, on no runner");
     assert!(windows.contains("\non:\n  workflow_dispatch:\n  workflow_call:\n"), "the Windows workflow is started by hand or called by another");
+}
+
+#[test]
+fn the_phone_is_built_by_hand_alone_and_app_without_its_desktop_feature_on_every_push() {
+    let (android, test, preview) = (read(".github/workflows/android.yml"), read(".github/workflows/test.yml"), read(".github/workflows/package-preview.yml"));
+    let starts = |w: &str| w.split("\non:\n").nth(1).and_then(|r| r.split("\n\n").next()).unwrap_or_default().to_string();
+    assert_eq!(starts(&android), "  workflow_dispatch:", "victim: whoever reads the public tests, red on every push while the phone's screens stand behind the core");
+    assert!(!android.contains("apksigner sign") && !android.contains("secrets."), "the phone package leaves unsigned: its release key is held by one person, on no runner");
+    let at = |what: &str| android.find(what).unwrap_or_else(|| panic!("the phone's workflow says {what}"));
+    let made = at("./gradlew --no-daemon assembleRelease");
+    let sent = at("uses: actions/upload-artifact@");
+    for checked in ["grep -q \"versionName='$VERSION'\"", "if \"$tools/apksigner\" verify \"$apk\" > /dev/null 2>&1; then echo \"::error::it is signed\"; exit 1; fi", "xargs -0 \"target/release/$PACK\" no-paths"] {
+        assert!(made < at(checked) && at(checked) < sent, "victim: whoever signs by hand a package of another version, one already signed, or one that names the machine it was built on: {checked}");
+    }
+    assert!(android.contains("          path: dist/\n          if-no-files-found: error\n"), "and the package is handed over");
+    assert!(!preview.contains("android") && !preview.contains("gradlew"), "no desktop package waits for the phone's");
+    let bare = "run: cargo check --release --locked -p app --no-default-features --lib";
+    assert!(starts(&test).starts_with("  push:\n    branches: [main, stable]\n  pull_request:") && test.contains(bare) && !android.contains(bare), "the library the phone takes is built on every push");
 }

@@ -27,16 +27,14 @@ zikaron-net = { path = "../zikaron-net" }
 zikaron-glue = { path = "../zikaron-glue" }
 zikaron-os = { path = "../zikaron-os" }
 zikaron-seal = { path = "../zikaron-seal" }
+zikaron-vault = { path = "../zikaron-vault" }
 zikaron-send = { path = "../zikaron-send" }
 zikaron-cli = { path = "../zikaron-cli" }
 zikaron-ethbridge = { path = "../zikaron-ethbridge" }
 eframe = { version = "0.34", default-features = false, features = ["glow"], optional = true }
 raw-window-handle = { version = "0.6", optional = true }
-bip39 = { version = "2", default-features = false, features = ["alloc"] }
-hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
-k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"], optional = true }

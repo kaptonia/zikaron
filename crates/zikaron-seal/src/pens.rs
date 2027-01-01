@@ -1,5 +1,5 @@
 use crate::handover::{Pen, Pens};
-use crate::trouble::{Code, Trouble};
+use crate::trouble::{Code, OfDisk, Trouble};
 use std::path::Path;
 
 pub const FILE: &str = "handed-pens";

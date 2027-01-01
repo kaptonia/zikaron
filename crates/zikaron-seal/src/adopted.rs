@@ -1,4 +1,4 @@
-use crate::trouble::{Code, Trouble};
+use crate::trouble::{Code, OfDisk, Trouble};
 use std::path::Path;
 
 pub const SALT_FILE: &str = "adopted-salt";

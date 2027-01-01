@@ -418,7 +418,7 @@ fn on_a_desktop_a_recorded_file_is_named_by_its_own_path_and_no_original_is_kept
     let machine = app::home::machine_dir().expect("the machine");
     let rows = app::recordsx::read(&machine).expect("the index");
     let row = rows.iter().find(|r| r.content == zikaron::hexfmt::encode(&zikaron::cryptox::sha256(b"work"))).expect("the record");
-    let whole = std::fs::canonicalize(&file).expect("there").display().to_string();
+    let whole = zikaron_os::plain_path(std::fs::canonicalize(&file).expect("there")).display().to_string();
     assert_eq!((row.name.as_str(), row.path.as_str()), ("work.txt", whole.as_str()));
     assert!(!machine.join(app::originals::rel()).exists(), "victim: a desktop backup an older version refuses for a file it does not know");
     let _ = std::fs::remove_dir_all(&at);

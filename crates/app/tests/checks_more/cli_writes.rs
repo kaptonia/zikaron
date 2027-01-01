@@ -195,8 +195,7 @@ fn the_credential_record_holds_no_program_key_and_the_key_is_read_in_one_place()
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_else(|_| panic!("{p}"));
     let code_of = |t: &str| t.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-    let src = code_of(&read("crates/zikaron-seal/src/credential.rs"));
-    let src = src.split("#[cfg(test)]").next().unwrap_or_default().to_string();
+    let src = code_of(&super::without_test_items(&read("crates/zikaron-seal/src/credential.rs")));
     let body = |head: &str| {
         let at = src.find(head).unwrap_or_else(|| panic!("{head}"));
         let rest = &src[at..];
@@ -221,8 +220,7 @@ fn the_credential_record_holds_no_program_key_and_the_key_is_read_in_one_place()
                 if p.is_dir() {
                     stack.push(p);
                 } else if p.extension().is_some_and(|x| x == "rs") {
-                    let t = code_of(&std::fs::read_to_string(&p).expect("src"));
-                    let t = t.split("#[cfg(test)]").next().unwrap_or_default();
+                    let t = code_of(&super::without_test_items(&std::fs::read_to_string(&p).expect("src")));
                     if t.contains("PASS_ENV") && (t.contains("env::var") || t.contains("var_os")) {
                         readers.push(p.strip_prefix(&root).unwrap_or(&p).to_path_buf());
                     }

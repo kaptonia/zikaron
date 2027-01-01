@@ -87,8 +87,7 @@ fn quitting_returns_only_after_a_write_in_flight_has_landed() {
 
 #[test]
 fn a_qr_code_is_handed_out_only_once_it_reads_back() {
-    let qr = code_only(&read_src_file("qr.rs").expect("qr.rs"));
-    let qr = qr.split("#[cfg(test)]").next().unwrap_or("").to_string();
+    let qr = code_only(&super::without_test_items(&read_src_file("qr.rs").expect("qr.rs")));
     const READ_BACK: &str = "Ok(back) if back == bytes => Ok(code),";
     const REFUSED: &str = "_ => Err(NotMade::SelfCheck),";
     let mut makers = Vec::new();

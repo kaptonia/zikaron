@@ -1,0 +1,11 @@
+[package]
+name = "zikaron-ledger"
+version = "0.2.6"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+zikaron = { path = "../zikaron" }
+zikaron-kit = { path = "../zikaron-kit" }
+zikaron-face = { path = "../zikaron-face" }
+unicode-normalization = "0.1.25"

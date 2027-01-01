@@ -6,7 +6,7 @@ use zikaron_glue::names::Field;
 pub const FORM: &str = "zikaron.kits-index/1";
 pub const DIR: &str = zikaron_seal::exports::DIR;
 pub const FILE: &str = zikaron_seal::exports::INDEX;
-pub const OVERRIDES: &str = "links.json";
+pub use zikaron_vault::rooms::LINKS_FILE as OVERRIDES;
 const ONE_TIME: &str = "oneTimeKey";
 
 fn contents_key() -> &'static str {

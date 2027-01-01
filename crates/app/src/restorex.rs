@@ -49,7 +49,7 @@ pub fn clear(home: &Home) -> Result<(), Fault> {
     }
 }
 
-pub const READ_ON: &str = "unfetched-read-on.json";
+pub use zikaron_vault::rooms::READ_ON_FILE as READ_ON;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct On {

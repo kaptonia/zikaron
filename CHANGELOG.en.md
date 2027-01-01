@@ -2,6 +2,60 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.2.6.1
+
+A preview release on top of 0.2.6: **it has no on-chain record; only its checksum is checked after download**. It is marked as a pre-release on the release page; 0.2.6's update check does not offer it unless "Receive preview releases" is on under "Settings › About".
+
+This version is the first to come with a web client: make an identity, record files, link accounts and addresses, and verify in a browser, with nothing to install. The desktop app can deposit ETH from Ethereum mainnet to Base.
+
+### Known issues
+
+- **Do not write with one identity in two places.** Writing in the web client and in the desktop app leaves two entries at the same position, and one is stopped when it is sent. If you already use the desktop app, keep using it; there is no need to import into the web client.
+- The web client's "About" page gives its version as 0.2.6.
+
+### Upgrading from 0.2.6
+
+- **Install over it; existing data is used as it is**, with no step by hand. The formats of ledgers, record kits and whole-machine backups have not changed.
+- 0.2.6 still reads data this version has written; do not have both versions open on one data folder at once. If you go back to 0.2.6 while ETH is on its way to Base, that version does not know the route and does not show the arrival; the ETH arrives all the same.
+- If you write scripts: without `--to-chain`, `chain-bridge` takes the first chain in the data folder that has a route, and the order is now OP Mainnet, Base, Arbitrum One. A data folder that has Base and Arbitrum One but not OP Mainnet used to deposit to Arbitrum One and now deposits to Base; give `--to-chain`.
+
+### The web client
+
+- **Your key stays in the browser**, encrypted with your passcode, and never passes through the site's servers. Signing, verifying and comparing what the nodes answer are done in the browser too.
+- **Making an identity**: set a passcode, write down 12 words, create the ledger. You can also import with the 12 words or an encrypted backup; after an import the ledger is checked against the chain, and writing opens once it matches. One browser holds one identity.
+- **The encrypted backup has the format of the desktop app's whole-machine backup, and each can import the other's.** You download one before anything goes on chain. Clearing the browser's data deletes the identity, and the backup brings it back; the 12 words alone bring back the identity but not the ledger.
+- **Face or fingerprint unlock** can be turned on where the browser and the device support it, so that you need not type the passcode each time. The passcode still works; this setting is not part of a backup.
+- **Linking accounts and addresses on chain**: you check each item before it is sent. The identity's own address pays. Each transaction and the most it can cost are shown before sending; when the price rises above that, sending stops for a new estimate. After sending, the fee is not raised automatically: if the price on chain goes above the limit, the transaction waits until it comes back down. A submitted transaction still goes on chain if you close the page, and the wait for its receipt resumes when you return.
+- **Recording**: choose a file, and its fingerprint is recorded and put on chain; then export a record kit. The web client does not keep the original, so keep it yourself.
+- **Independent verification** of record kits and grants needs no identity.
+- A file may have up to 512 MB, and an original that goes into a record kit up to 256 MB. The web client does not open encrypted record kits; use the desktop app for those.
+- Issuing and revoking grants, changing keys, writing notes and the like are still done in the desktop app.
+
+### Putting the web client on your own site
+
+- The web client is a package of static files. Unpack it on an https host name of its own; no server program is needed.
+- **A site is configured by one data file, `site.json`.** Replace it and the logo pictures it names with your own, and leave the other files as they are. It holds the site's name and home page, the addresses a visitor may be sent back to, the languages, the colours, and the chain and nodes to use. The one in the package is a sample whose addresses do not work: until you replace it, the chain cannot be read.
+- The chain is Ethereum mainnet or Sepolia. Give three or more nodes run by different people, and make sure they allow web pages of other origins to read them.
+- If your site sends a `Content-Security-Policy`, allow `'wasm-unsafe-eval'` and every node in `site.json`. Send `frame-ancestors 'none'` as well: the page does not work inside another page.
+- **`MANIFEST.txt` lists the SHA-256 of every file in the package**, `site.json` alone excepted. "About" shows the digest of that list, to compare with the `MANIFEST.txt` of the package on the release page. A preview is not put on chain, so the last step of "How to check this version" on that page does not find the digest.
+- The source files of the screens are all in the web client's package, neither bundled nor minified; this version's source archive does not contain `webui/`.
+
+### Depositing ETH to Base
+
+- **Under "Settings › Network", the Ethereum mainnet group now has "Deposit ETH to Base"**, through Base's official bridge, usually within 30 minutes; in test mode it goes from Sepolia to Base Sepolia. On the command line, use `chain-bridge --to-chain 8453`.
+
+### Interface and manual
+
+- When "Next" is refused in "Add network", or on the first-start page where you enter your own network, the page scrolls to the field at fault or to the message that gives the reason.
+- A log index node that is not in use says why: this chain has no nodes set up, or its nodes are all on this machine or a private network.
+- The manual says that, for handing a ledger over to another device, the desktop side uses `hand-over` and `take-over` on the command line.
+
+### Not verified yet
+
+- **The web client has been walked through only in Chrome without a window and in an Android emulator.** It has not been tried on a real phone, in an ordinary browser window, or with a real face or fingerprint, nor in Safari or Firefox.
+- No ETH has actually been deposited to Base on mainnet.
+- Upgrading to this version has not been tried out separately.
+
 ## 0.2.6
 
 This version is the first to come with an Android app. The desktop app sends, reads and reports better: a new transaction no longer skips an empty nonce, the rest of a batch goes out when one entry in it is already on chain, ledgers are read much faster, and a reading that is not complete says so.

@@ -963,6 +963,7 @@ struct Ux {
     chain_asked: bool,
     chain_trouble: Option<crate::fault::Fault>,
     chain_empty: Vec<usize>,
+    chain_seek: bool,
     chain_index_edited: bool,
     chain_index_cleared: bool,
     chain_move: Option<(u64, Option<usize>)>,

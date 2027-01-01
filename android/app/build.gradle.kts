@@ -10,7 +10,7 @@ plugins {
 layout.buildDirectory.set(rootProject.layout.projectDirectory.dir("target/gradle/app"))
 
 val product: File = rootDir.parentFile
-val rustDir: File = File(rootDir, "rust")
+val rustDir: File = File(product, "mobile")
 val cargoToml: String = File(product, "crates/app/Cargo.toml").readText()
 val productVersion: String = Regex("""(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"""").find(cargoToml)!!.groupValues[1]
 val smallVersion: Int = File(product, "crates/zikaron-os/small-version").readText().trim().toInt()
@@ -61,7 +61,7 @@ fun remaps(): List<String> {
     pairs += product.canonicalPath to "/zikaron"
     pairs += stableRoot.path to "/zikaron"
     pairs += cargoTargetDir().canonicalPath to "/target"
-    if (env("CARGO_TARGET_DIR") == null) pairs += File(stableRoot, "android/rust/target").path to "/target"
+    if (env("CARGO_TARGET_DIR") == null) pairs += File(stableRoot, "mobile/target").path to "/target"
     return pairs.map { (from, to) -> "--remap-path-prefix=$from=$to" }
 }
 
@@ -121,7 +121,7 @@ val cargoAndroid = tasks.register<Exec>("cargoAndroid") {
     dependsOn(gradleNotices)
     workingDir = rustDir
     executable = env("CARGO") ?: "cargo"
-    args("build", "--release", "--locked", "--manifest-path", File(stableRoot, "android/rust/Cargo.toml").path, "--target", androidTarget, "-p", "zikaron-mobile", "--lib", "--config", "target.$androidTarget.rustflags=${tomlList(remaps())}")
+    args("build", "--release", "--locked", "--manifest-path", File(stableRoot, "mobile/Cargo.toml").path, "--target", androidTarget, "-p", "zikaron-mobile", "--lib", "--config", "target.$androidTarget.rustflags=${tomlList(remaps())}")
     doFirst {
         val link = stableRoot.toPath()
         Files.deleteIfExists(link)

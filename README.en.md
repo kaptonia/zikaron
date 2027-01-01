@@ -4,6 +4,8 @@
 
 Version 0.2.6
 
+Latest preview: [0.2.6.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.6.1) (not anchored)
+
 Decentralized Infrastructure of Right: <https://kaptonia.github.io/>
 
 The `main` branch is in development; the stable version is on the [`stable`](https://github.com/kaptonia/zikaron/tree/stable) branch and the
@@ -48,7 +50,7 @@ Check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/zikaron
 - Windows 10 and 11 on x86_64 (an `.msi` installer and a zip package)
 - Phones with Android 11 or later on 64-bit ARM (an APK; 32-bit ARM and x86_64 Android devices cannot install it). So far it has been walked through on an Android 15 emulator (arm64-v8a) only, not on a real phone
 
-Every push to `main` or `stable` and every pull request builds and runs `cargo test --workspace` on macOS, Linux and Windows (`.github/workflows/test.yml`); until it has been run on a Windows machine, the Windows cell is not yet required to pass. The Android app is compiled, unit-tested and packed as a debug build by `.github/workflows/android.yml`.
+Every push to `main` or `stable` and every pull request builds and runs `cargo test --workspace` on macOS, Linux and Windows (`.github/workflows/test.yml`); until it has been run on a Windows machine, the Windows cell is not yet required to pass. The Android app is compiled, packed as an unsigned release package and unit-tested by `.github/workflows/android.yml`, started by hand when a phone package is to be made.
 
 ## Networks
 
@@ -118,7 +120,7 @@ should be installed.
 
 **Windows.** On Windows 10 or 11 (x86_64) use the installer `ZIKARON-0.2.6-windows-x86_64.msi` or `ZIKARON-0.2.6-windows-x86_64.zip`, checking the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The zip: unpack it into any folder and double-click `zikaron-desk.exe`; the command line is `zikaron.exe` in the same folder (run it in a terminal; double-clicked, it flashes and closes). Nothing is installed and no runtime is needed. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn it off first in Windows Security › App & browser control › Smart App Control settings. Machine data lives in `%LOCALAPPDATA%\ZIKARON\` by default; deleting the unpacked folder does not delete it. To type `zikaron` in any terminal, turn on "Enable the zikaron command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH`. The installer: double-click it and install for all users or for yourself; it adds "Zikaron" to the Start menu and, by default, its folder to `PATH` ("Enable the zikaron command" then shows "Provided by the installed package"; left unchosen, it says the command is not on PATH and that running the installer again adds it). It is unsigned too, with the same prompts, and Smart App Control blocks it. To upgrade, install the new version (with the window open, the installer asks you to close it); uninstall it in Settings › Apps, which keeps the machine data.
 
-**Android.** The app comes as an APK only, not from an app store. Check the SHA-256 with `sha256sum <file>` first, then check with `apksigner verify --print-certs <file>` from the Android SDK that the signing certificate's SHA-256 is the one the release page gives. Open the APK from a browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers whose identity it has not verified: on a managed device the first install needs developer mode, a day's wait, and a biometric or screen-lock confirmation, once only. A debug-signed package and a release-signed one do not install over each other, so uninstall before changing between them; uninstalling deletes everything the app holds, so first export a full backup and the kept originals under "Settings › Local data". Chapter 13 of the manual covers what differs from the desktop app.
+**Android.** The app comes as an APK only, not from an app store. Check the SHA-256 with `sha256sum <file>` first, then check with `apksigner verify --print-certs <file>` from the Android SDK that the signing certificate's SHA-256 is the one the release page gives. Open the APK from a browser or a file manager to install it; the system asks you to allow installs from that source. Google has tightened installs of apps from developers whose identity it has not verified: on a managed device the first install needs developer mode, a day's wait, and a biometric or screen-lock confirmation, once only. A debug-signed package and a release-signed one do not install over each other, so uninstall before changing between them; uninstalling deletes everything the app holds, so first export a whole-machine backup and the kept originals under "Settings › Local data". Chapter 13 of the manual covers what differs from the desktop app.
 
 The user manual is in [`docs/manual/`](docs/manual/) ([English](docs/manual/MANUAL-en.md),
 [中文](docs/manual/MANUAL-zh.md)).
@@ -161,7 +163,7 @@ You need JDK 17, the Android SDK (platform 35, build-tools 35.0.1), NDK r27c and
     cd android
     ./gradlew --no-daemon assembleRelease
 
-This makes the unsigned `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`; `assembleDebug` makes one signed with this machine's debug key. The phone library is in `android/rust/` (its own workspace and lock file), the Kotlin host in `android/app/`.
+This makes the unsigned `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`; `assembleDebug` makes one signed with this machine's debug key. The phone library is in `mobile/` (its own workspace and lock file), the Kotlin host in `android/app/`.
 
 ## Test
 
@@ -192,6 +194,7 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` and makes `dist/ZIKARON-<ver
 | `crates/zikaron-store` | Ledger storage on disk (standard library only) |
 | `crates/zikaron-net` | Transport: one HTTP or HTTPS exchange with a node, a REST API or a remote file (TLS set up in one place), through a proxy when one is set, and the system's proxy configuration script |
 | `crates/zikaron-anchor` | Chain access: one question put to several nodes at once and their answers compared, heads and block times, logs, proofs, scanning anchors; JSON-RPC and REST APIs (Etherscan, Blockscout) read as the same questions; sending anchoring transactions |
+| `crates/zikaron-webread` | Chain reading for a web page: it judges as `zikaron-anchor` does and itself opens no connection, reads no clock and touches no file; the page hands it what each node answered, and it compares, asks again and gives the answer. The page gives the log indexes along with its nodes: where none of the nodes is a public one, it must not give a preset index, a rule the page keeps itself |
 | `crates/zikaron-cli` | The verbs, answers and MCP of the `zikaron` command line (a library; `crates/app` builds the program) |
 | `crates/zikaron-glue` | Reading and writing disclosure kits and grant files, ledger mirrors, and conventions the app and the command line share |
 | `crates/zikaron-seal` | The sealed layer the app and the command line share: the envelope every local file is sealed in, the key vault, a data folder's sealed ledger, the command line's credential |
@@ -201,7 +204,8 @@ the folder `dist/ZIKARON-<version>-windows-x86_64/` and makes `dist/ZIKARON-<ver
 | `crates/zikaron-pack` | Packaging pieces: the third-party notices generator, the steps that keep the building machine out of a package, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |
 | `crates/zikaron-ui` | The widget library and skin |
 | `crates/app` | The desktop app, and the `zikaron` command line program |
-| `android/` | The Android app: the phone library in `android/rust/` and the Kotlin host in `android/app/` |
+| `mobile/` | The phone library: the layer the Android app calls, with its own workspace and lock file |
+| `android/` | The Android app's Kotlin host in `android/app/`, and its packaging |
 | `base/` | The law texts, their reference implementations, conformance corpora and the registry contract |
 | `contracts/` | Registry variants used by tests of the anchoring path |
 | `packaging/` | Packaging scripts for macOS and Linux, and the icons |

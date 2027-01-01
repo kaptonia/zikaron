@@ -363,3 +363,52 @@ fn installing_a_package_changed_since_it_was_checked_says_so_deletes_it_and_open
         assert_eq!(s.update.phase, app::update::Phase::Unknown, "{form}: the row asks for a check again");
     }
 }
+
+#[test]
+fn a_press_on_next_brings_the_first_cell_left_empty_into_sight_on_the_sheet_and_in_the_wizard() {
+    if super::alone_in(module_path!(), "a_press_on_next_brings_the_first_cell_left_empty_into_sight_on_the_sheet_and_in_the_wizard") {
+        return;
+    }
+    use app::lang::{t, Key};
+    use app::window::Walk;
+    let (mut s, _) = author("seek");
+    let press = |k: Key| Walk::Press(t(k).to_string());
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let net = app::nav::Place::Settings(app::nav::Section::Network);
+    for (at, wizard, steps) in [
+        (net, None, [press(Key::ChainAddNetwork), press(Key::U3Custom), Walk::Wheel(-4000.0), press(Key::WizardNext)]),
+        (app::nav::Place::Home, Some(app::nav::Step::Network), [press(Key::U3Custom), press(Key::WizardNext), Walk::Wheel(-4000.0), press(Key::WizardNext)]),
+    ] {
+        let (back, said) = app::window::probe_walk_sight(&ctx, s, at, wizard, &steps, 1100.0, 460.0);
+        s = back;
+        let first = |i: usize| said[i].iter().any(|x| x == t(Key::BasisChain));
+        assert!(first(1) && !first(2), "{wizard:?}: scrolled past the first row: {:?} THEN {:?}", said[1], said[2]);
+        assert!(first(3), "{wizard:?}: victim: one who presses Next at the foot of the page and sees nothing happen, the empty cell being above: {:?}", said[3]);
+    }
+}
+
+#[test]
+fn a_log_index_not_in_use_says_whether_the_chain_has_no_node_or_only_nodes_at_home() {
+    if super::alone_in(module_path!(), "a_log_index_not_in_use_says_whether_the_chain_has_no_node_or_only_nodes_at_home") {
+        return;
+    }
+    use app::lang::{t, Key};
+    use zikaron_seal::ground::{Chain, Standing};
+    let (mut s, _) = author("idle-index");
+    let ctx = zikaron_ui::egui::Context::default();
+    let _ = zikaron_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Network);
+    let preset = zikaron_anchor::deploy::ROWS.iter().find(|r| r.chain_id == 10).expect("a preset chain with a log index");
+    for (nodes, want) in [(vec![], Some(Key::NetLogIndexNoNode)), (vec!["http://127.0.0.1:9"], Some(Key::NetLogIndexIdle)), (vec!["https://node.example"], None)] {
+        let mut c = Chain::new(preset.chain_id, Standing::Watch, app::key::Address::parse(preset.registry).expect("a registry").0, 0);
+        c.nodes = nodes.iter().map(|u| u.to_string()).collect();
+        c.log_indexes = preset.log_indexes.iter().map(|u| u.to_string()).collect();
+        s.settings.chains.clear();
+        s.settings.put_chain(c);
+        let (back, g) = app::window::probe_geometry(&ctx, s, app::window::Scene::Page(place), 1180.0, 4000.0);
+        s = back;
+        let said: Vec<Key> = [Key::NetLogIndexNoNode, Key::NetLogIndexIdle].into_iter().filter(|k| g.texts.iter().any(|(x, _)| x == t(*k))).collect();
+        assert_eq!(said, want.into_iter().collect::<Vec<_>>(), "nodes {nodes:?}; victim: one with no node set up, told that every node is on this machine or a private network");
+    }
+}

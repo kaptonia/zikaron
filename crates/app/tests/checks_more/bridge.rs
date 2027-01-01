@@ -690,3 +690,69 @@ fn closing_the_deposit_sheet_while_its_trial_runs_drops_that_trial_and_raises_no
     world.lock().expect("world").balance = ONE_ETH.into();
     drop(shell);
 }
+
+fn paid_to(raw_hex: &str) -> String {
+    let raw = zikaron::hexfmt::decode(raw_hex).expect("raw hex");
+    let items = zikaron_anchor::rlp::decode_all(&raw[1..]).and_then(|v| v.list().map(<[_]>::to_vec)).expect("a typed transaction");
+    zikaron::hexfmt::encode(items[5].bytes().expect("its target"))
+}
+
+#[test]
+fn a_deposit_to_base_is_offered_beside_the_others_priced_in_its_sheet_and_sent_to_bases_own_bridge() {
+    use app::window::BridgeStep as S;
+    if super::alone_in(module_path!(), "a_deposit_to_base_is_offered_beside_the_others_priced_in_its_sheet_and_sent_to_bases_own_bridge") {
+        return;
+    }
+    app::lang::set(app::lang::Lang::En);
+    for (from, others, base, route) in [(1u64, vec![eb::TO_OP, eb::TO_ARBITRUM], eb::TO_BASE, "Base official bridge"), (SEPOLIA, vec![eb::TO_OP_SEPOLIA], eb::TO_BASE_SEPOLIA, "Base Sepolia testnet official bridge")] {
+        vault_open();
+        zikaron_anchor::patience::set_waits(Some(Duration::ZERO));
+        let dir = homes(&format!("base-{from}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let ctx = zikaron_ui::egui::Context::default();
+        let mut shell = app::shell::Shell::boot(zikaron_ui::skin::dress(&ctx));
+        super::seated(&mut shell, &home);
+        answers!(apply(&mut shell, Action::OpenHome { root: home.display().to_string() }), Applied::Homed { .. });
+        let l1 = main_node(from, move |method, body| {
+            Some(match method {
+                "eth_feeHistory" => "{\"oldestBlock\":\"0x1ffe\",\"gasUsedRatio\":[0.5,0.25,0.125],\"reward\":[[\"0x5f5e100\"],[\"0x5f5e100\"],[\"0x5f5e100\"]]}".into(),
+                "eth_estimateGas" => "\"0x30d40\"".into(),
+                "eth_getBalance" => ONE_ETH.into(),
+                "eth_getTransactionCount" => "\"0x0\"".into(),
+                "eth_getCode" if first_param(body).eq_ignore_ascii_case(base.bridge.send) => "\"0x6080\"".into(),
+                "eth_getCode" => "\"0x\"".into(),
+                "eth_getLogs" => "[]".into(),
+                "eth_sendRawTransaction" => format!("\"{}\"", hash_of(&first_param(body))),
+                "eth_getTransactionReceipt" => receipt(&first_param(body), 1, ""),
+                _ => return None,
+            })
+        });
+        let test = app::deploy::test_row().expect("the test row");
+        shell.settings.chains.clear();
+        shell.settings.put_write(from, test.registry_address(), 0x1000, vec![l1.url.clone()]);
+        let lanes: Vec<_> = others.iter().copied().chain([base]).collect();
+        let mut nodes = Vec::new();
+        for l in &lanes {
+            let n = main_node(l.to, |_, _| None);
+            let mut c = zikaron_seal::ground::Chain::new(l.to, zikaron_seal::ground::Standing::Watch, [0x22; 20], 1);
+            c.nodes = vec![n.url.clone()];
+            shell.settings.put_chain(c);
+            nodes.push(n);
+        }
+        shell.endpoints = app::chainx::nodes_of(&shell.settings);
+        let (shell, frames) = window(shell, &[S::Read, S::Open(from, base.to), S::Type("0.1".into()), S::Go], &mut |_| {});
+        for l in &lanes {
+            let key = app::lang::fill2(app::lang::Key::BridgeKey, "ETH", &app::readnets::chain_name(l.to, None));
+            assert!(frames[1].drawn.contains(&key), "{from}: a key for each chain of the home the bridge goes to; victim: one with ETH on mainnet and none on Base to pay gas with: {key} {:?}", frames[1].drawn);
+        }
+        let priced = &frames[3];
+        assert!(priced.open && priced.drawn.iter().any(|x| x == route) && priced.drawn.iter().any(|x| x == "Usually within 30 minutes"), "{from}: {:?}", priced.drawn);
+        assert!(priced.drawn.iter().any(|x| x.starts_with("Available ")), "{from}: priced: {:?}", priced.drawn);
+        let raws = l1.raws();
+        assert_eq!(raws.iter().map(|r| paid_to(r)).collect::<Vec<_>>(), vec![base.bridge.send.to_ascii_lowercase()], "{from}: signed once, to Base's own bridge; victim: one whose ETH leaves through another chain's bridge");
+        let kept = app::bridge::flows(&app::home::Home::bare(home)).expect("the record reads");
+        assert_eq!(kept.iter().map(|f| (f.from, f.to)).collect::<Vec<_>>(), vec![(from, base.to)]);
+        drop(shell);
+    }
+}

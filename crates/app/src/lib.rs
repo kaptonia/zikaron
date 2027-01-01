@@ -24,7 +24,7 @@ pub mod ethbridge;
 pub mod door;
 pub mod diligx;
 pub mod entryx;
-pub mod family;
+pub use zikaron_vault::family;
 pub mod fault;
 pub mod firstrun;
 pub mod gitx;

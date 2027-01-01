@@ -1013,10 +1013,25 @@ pub enum Walk {
     Retype(String, String),
     Cells(Vec<String>),
     WizCells(Vec<String>),
+    Wheel(f32),
     Land(crate::task::Kind),
 }
 
 pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Option<crate::nav::Step>, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
+    walked(ctx, shell, place, wizard, walk, egui::vec2(width, height), |out| texts_of(out).into_iter().map(|d| d.text).collect())
+}
+
+pub fn probe_walk_sight(ctx: &egui::Context, shell: Shell, place: Place, wizard: Option<crate::nav::Step>, walk: &[Walk], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
+    walked(ctx, shell, place, wizard, walk, egui::vec2(width, height), |out| {
+        let of = |c: &egui::epaint::ClippedShape| match &c.shape {
+            egui::Shape::Text(s) if c.clip_rect.contains(s.visual_bounding_rect().center()) => Some(s.galley.job.text.clone()),
+            _ => None,
+        };
+        out.shapes.iter().filter_map(of).collect()
+    })
+}
+
+fn walked(ctx: &egui::Context, shell: Shell, place: Place, wizard: Option<crate::nav::Step>, walk: &[Walk], size: egui::Vec2, read: impl Fn(&egui::FullOutput) -> Vec<String>) -> (Shell, Vec<Vec<String>>) {
     let role = shell.settings.role;
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
@@ -1024,7 +1039,7 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Optio
     ux.wizard = wizard;
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
     let mut clock = 0.0;
     let mut run = |win: &mut Win, events: Vec<egui::Event>| -> egui::FullOutput {
         clock += 0.1;
@@ -1072,6 +1087,9 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Optio
             }
             Walk::Cells(cells) => win.chain_cells_put(chainpages::CellsAt::Sheet, cells.clone()),
             Walk::WizCells(cells) => win.chain_cells_put(chainpages::CellsAt::Wizard, cells.clone()),
+            Walk::Wheel(by) => {
+                let _ = run(&mut win, vec![egui::Event::PointerMoved(screen.center()), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, *by), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move }]);
+            }
             Walk::Land(kind) => {
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
                 while win.shell.tasks.in_flight(*kind) && std::time::Instant::now() < until {
@@ -1083,7 +1101,7 @@ pub fn probe_walk(ctx: &egui::Context, shell: Shell, place: Place, wizard: Optio
         for _ in 0..6 {
             out = run(&mut win, Vec::new());
         }
-        said.push(texts_of(&out).into_iter().map(|d| d.text).collect());
+        said.push(read(&out));
     }
     (win.shell, said)
 }
@@ -3604,11 +3622,19 @@ pub fn probe_upgrade_press(ctx: &egui::Context, shell: Shell, frames: usize, wid
         ctx.run_ui(input, |ui| win.draw(ui))
     };
     win.upgrade_sheet_open();
-    let mut out = frame(&mut win, Vec::new());
-    for _ in 0..frames {
+    let _ = frame(&mut win, Vec::new());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let pricing = |win: &Win| {
+        let u = win.seen().upgrade(false);
+        u.read && u.cost.is_none() && (win.ux.upgrade_cost_for.is_none() || win.shell.tasks.in_flight(crate::task::Kind::Rotate))
+    };
+    let mut drawn = 0;
+    while drawn < frames || (pricing(&win) && std::time::Instant::now() < until) {
         std::thread::sleep(std::time::Duration::from_millis(10));
-        out = frame(&mut win, Vec::new());
+        let _ = frame(&mut win, Vec::new());
+        drawn += 1;
     }
+    let mut out = frame(&mut win, Vec::new());
     let before: Vec<String> = texts_of(&out).into_iter().map(|d| d.text).collect();
     let at = texts_of(&out).iter().find(|d| d.text == t(Key::UpConfirmGo)).map(|d| d.rect.center());
     let mut started = Vec::new();

@@ -176,7 +176,7 @@ mod tests {
         fn walk(at: &Path, root: &Path, out: &mut Vec<String>) {
             for e in std::fs::read_dir(at).expect("a folder").flatten() {
                 let p = e.path();
-                out.push(p.strip_prefix(root).expect("under it").display().to_string());
+                out.push(p.strip_prefix(root).expect("under it").iter().map(|x| x.to_string_lossy()).collect::<Vec<_>>().join("/"));
                 if p.is_dir() && !p.is_symlink() {
                     walk(&p, root, out);
                 }

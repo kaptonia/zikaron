@@ -203,13 +203,16 @@ fn a_heavy_read_is_given_the_time_its_caller_names_and_a_light_one_five_seconds(
     assert_eq!(given("eth_getProof")[1..], [Some(Duration::from_secs(7)), Some(Duration::from_secs(9)), Some(Duration::from_secs(30))]);
 }
 
+#[path = "../../app/tests/support/without_test_items.rs"]
+mod left_out;
+
 #[test]
 fn the_sender_opens_no_node_past_the_one_place_a_given_way_reaches() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found: Vec<String> = Vec::new();
     for e in std::fs::read_dir(&src).expect("the source").flatten() {
         let text = std::fs::read_to_string(e.path()).expect("a source file");
-        let shipped = text.split("\n#[cfg(test)]").next().unwrap_or_default();
+        let shipped = left_out::without_test_items(&text);
         let mut within = String::new();
         for line in shipped.lines() {
             let t = line.trim_start();

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use zikaron_seal::envelope::{self as env, Doc, Expect, Ident, Owner};
 use zikaron_seal::keybox::{self, LocalKey, Vault};
 use zikaron_seal::names::NameKey;
-use zikaron_seal::{Code, Trouble};
+use zikaron_seal::{Code, OfDisk, Trouble};
 
 pub fn ledger_given(given: &str) -> String {
     let Ok(at) = std::path::absolute(Path::new(given)) else { return given.to_string() };
@@ -115,7 +115,7 @@ pub fn vault_account(machine: &Path) -> Result<String, Trouble> {
 
 fn opened_by_passcode(machine: &Path, pin: &str) -> Result<String, Trouble> {
     let account = vault_account(machine)?;
-    let vault = Vault::new(machine.to_path_buf(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
+    let vault = keybox::vault(machine.to_path_buf(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
     keybox::unlock(&vault, pin)?;
     Ok(account)
 }
@@ -154,7 +154,7 @@ fn unlocked(now: u64, home: &Path) -> Result<Unlocked, Trouble> {
             let mk = by_credential(now, |now, pass| zikaron_seal::credential::open(&machine, &account, now, pass))?;
             let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
             keybox::hold_master(&mk);
-            let vault = Vault::new(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
+            let vault = keybox::vault(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
             if !keybox::master_is_this(&vault)? {
                 zikaron_seal::credential::remove(&machine, &account)?;
                 return Err(Trouble::new(Code::CredentialShape, format!("{} master", zikaron_seal::credential::path(&machine, &account).display())));
@@ -162,7 +162,7 @@ fn unlocked(now: u64, home: &Path) -> Result<Unlocked, Trouble> {
             account
         }
     };
-    let vault = Vault::new(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
+    let vault = keybox::vault(machine.clone(), zikaron_seal::places::keybox_file_for(&account), zikaron_seal::places::keybox_lock_file_for(&account));
     let local = keybox::local_key()?;
     let names = keybox::name_key()?;
     zikaron_anchor::action::keep_in(std::sync::Arc::new(zikaron_send::checked::Logs(zikaron_send::checked::Sealed(machine.clone()))));

@@ -1,7 +1,7 @@
 use crate::envelope::{open_with, seal_checked, Doc, Expect, Ident, Owner, LEDGER_DIR};
 use crate::keybox::LocalKey;
 use crate::names::{Logical, NameKey};
-use crate::trouble::{Code, Trouble};
+use crate::trouble::{Code, OfDisk, Trouble};
 use std::path::{Path, PathBuf};
 use zikaron_store::{EntryName, LedgerDir, Pile, Skip, Stored, Survey};
 

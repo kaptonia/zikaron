@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const ACCOUNT: &str = "anchor";
+pub use zikaron_vault::places::ACCOUNT;
 
 #[derive(Clone, Debug)]
 pub struct Places {
@@ -56,7 +56,7 @@ pub fn slot_address(name: &str) -> Option<crate::key::Address> {
 }
 
 pub fn seed_slot(identity: &str) -> String {
-    format!("{}-seed-{}", key_account(), identity)
+    zikaron_vault::places::seed_slot_for(key_account(), identity)
 }
 
 pub fn seed_next_slot(identity: &str) -> String {

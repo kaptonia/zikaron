@@ -1,0 +1,5 @@
+[package]
+name = "zikaron-layout"
+version = "0.2.6"
+edition = "2024"
+license = "MIT"

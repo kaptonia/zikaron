@@ -64,12 +64,12 @@ mod tests {
 
     #[test]
     fn the_entry_points_at_a_chain_in_the_home_first_and_lists_only_chains_in_the_home() {
-        assert_eq!(targets(&[1, 42_161, 10], 1), vec![10, 42_161], "victim: a deposit offered to a chain this home does not hold");
-        assert_eq!(to_of(&[1, 42_161], 1), Some(42_161));
+        assert_eq!(targets(&[1, 8453, 10], 1), vec![10, 8453], "victim: a deposit offered to a chain this home does not hold");
+        assert_eq!(to_of(&[1, 8453], 1), Some(8453));
         assert_eq!(to_of(&[1], 1), Some(10), "with no target at home the entry names the first lane and is refused for it");
         assert_eq!(to_of(&[10], 10), None, "no lane leaves an L2");
         assert!(to_op_only(&[1, 10], 1));
-        assert!(!to_op_only(&[1, 10, 42_161], 1));
+        assert!(!to_op_only(&[1, 10, 8453], 1));
         assert_eq!(targets(&[11_155_111], 11_155_111), Vec::<u64>::new(), "the test net lane is lit only when the home holds both chains");
         assert_eq!(targets(&[11_155_111, 11_155_420], 11_155_111), vec![11_155_420]);
         assert_eq!(sheet(1, 42_161)[3], SheetRow::Arrive { arb: true });

@@ -1,62 +1,11 @@
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Code {
-    FileMissing,
-    Denied,
-    NotAFolder,
-    Unknown,
-    Locked,
-    LockedOut,
-    KeyboxMissing,
-    KeyboxShape,
-    KeyboxSlot,
-    KeyboxLocked,
-    KeyboxNotEmpty,
-    KdfBelowFloor,
-    KeystoreParams,
-    KeyMalformed,
-    PinSet,
-    PinShape,
-    PinWrong,
-    RecoveryNoMatch,
-    RecoveryNotPrimary,
-    LocalSeal,
-    Ledger,
-    ContentShape,
-    SettingsShape,
-    QueueShape,
-    MachineShape,
-    IdentitiesShape,
-    CredentialExpired,
-    CredentialMissing,
-    CredentialShape,
-    HomeHeld,
-    HomeOtherMachine,
-    HandedOff,
-    CredentialPassMissing,
-    CredentialPassUnknown,
-    CredentialNote,
-    CredentialFull,
-    CredentialRowGone,
+pub use zikaron_vault::trouble::*;
+
+pub trait OfDisk {
+    fn io(e: &std::io::Error, subject: &str) -> Trouble;
 }
 
-impl Code {
-    pub fn one_slot(self) -> bool {
-        matches!(self, Code::KeyboxSlot | Code::KeyMalformed)
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Trouble {
-    pub code: Code,
-    pub tail: String,
-}
-
-impl Trouble {
-    pub fn new(code: Code, tail: impl Into<String>) -> Trouble {
-        Trouble { code, tail: tail.into() }
-    }
-
-    pub fn io(e: &std::io::Error, subject: &str) -> Trouble {
+impl OfDisk for Trouble {
+    fn io(e: &std::io::Error, subject: &str) -> Trouble {
         let tail = format!("{subject}: {e}");
         match e.kind() {
             std::io::ErrorKind::NotFound if file_on_the_way(std::path::Path::new(subject)) => Trouble::new(Code::NotAFolder, tail),
@@ -70,21 +19,6 @@ impl Trouble {
 
 pub fn file_on_the_way(path: &std::path::Path) -> bool {
     path.is_absolute() && path.ancestors().skip(1).any(|a| std::fs::metadata(a).map(|m| m.is_file()).unwrap_or(false))
-}
-
-pub trait Coded {
-    fn sealed_code(&self) -> Option<Code>;
-    fn sealed_tail(&self) -> &str;
-}
-
-impl Coded for Trouble {
-    fn sealed_code(&self) -> Option<Code> {
-        Some(self.code)
-    }
-
-    fn sealed_tail(&self) -> &str {
-        &self.tail
-    }
 }
 
 pub fn random(n: usize) -> Result<Vec<u8>, Trouble> {

@@ -1,0 +1,15 @@
+[package]
+name = "browser-guest"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zikaron-webread = { path = "../../../crates/zikaron-webread" }
+getrandom = { version = "0.2", features = ["custom"] }
+
+[workspace]

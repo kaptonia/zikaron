@@ -4,6 +4,8 @@
 
 版本 0.2.6
 
+最新预览版 [0.2.6.1](https://github.com/kaptonia/zikaron/releases/tag/v0.2.6.1)（未锚定）
+
 去中心化法权基础设施：<https://kaptonia.github.io/>
 
 `main` 分支是开发中的版本，稳定版在 [`stable`](https://github.com/kaptonia/zikaron/tree/stable) 分支与[发布页](https://github.com/kaptonia/zikaron/releases)。
@@ -34,7 +36,7 @@
 - x86_64 的 Windows 10 与 11（提供 `.msi` 安装包与 zip 包）
 - 安卓 11 起、64 位 ARM 的手机（提供 APK；32 位 ARM 与 x86_64 的安卓机装不上）。目前只在安卓 15 的模拟器（arm64-v8a）上走过，还没有上过真手机
 
-每次推到 `main` 或 `stable` 和每个合并请求，都在 macOS、Linux 与 Windows 上构建并跑 `cargo test --workspace`（`.github/workflows/test.yml`）；在 Windows 实机上走过之前，Windows 一格还不要求通过。安卓版另由 `.github/workflows/android.yml` 编译、跑单元测试并打出调试包。
+每次推到 `main` 或 `stable` 和每个合并请求，都在 macOS、Linux 与 Windows 上构建并跑 `cargo test --workspace`（`.github/workflows/test.yml`）；在 Windows 实机上走过之前，Windows 一格还不要求通过。安卓版另由 `.github/workflows/android.yml` 编译、打出未签名的发布包并跑单元测试，只在出手机包时手动起。
 
 ## 网络
 
@@ -125,7 +127,7 @@ Rust 1.97.1（由 `rust-toolchain.toml` 钉定，rustup 会自动取用），202
     cd android
     ./gradlew --no-daemon assembleRelease
 
-出未签名的 `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`；`assembleDebug` 出用本机调试钥签的包。手机库在 `android/rust/`（自带工作区与锁档），Kotlin 宿主在 `android/app/`。
+出未签名的 `android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk`；`assembleDebug` 出用本机调试钥签的包。手机库在 `mobile/`（自带工作区与锁档），Kotlin 宿主在 `android/app/`。
 
 ## 测试
 
@@ -155,6 +157,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/zikaron-store` | 账本的盘上存储（只用标准库） |
 | `crates/zikaron-net` | 传输：到节点、REST API 与远端档的一趟 HTTP/HTTPS 问答（TLS 配置只此一处），设了代理时经代理，以及系统的代理配置脚本 |
 | `crates/zikaron-anchor` | 链访问：一问同时问多个节点并比对各家的答、链头与区块时刻、日志、证明、扫描锚，JSON-RPC 与 REST API（Etherscan、Blockscout）译成同一套问答，发送锚定交易 |
+| `crates/zikaron-webread` | 网页里用的读链：判法与 `zikaron-anchor` 相同，自己不联网、不看钟、不读写文件；页面把各台节点的回答交给它，它比对、重问、给结论。用哪几台日志索引由页面随节点表给：一台公共节点都没有时不要给预置的索引，这一条由页面自己守 |
 | `crates/zikaron-cli` | 命令行 `zikaron` 的动词、答与 MCP（库；可执行件由 `crates/app` 编出） |
 | `crates/zikaron-glue` | 披露包与授权文件的读写、账本镜像，以及应用与命令行共用的约定 |
 | `crates/zikaron-seal` | 应用与命令行共用的封存层：每个本机文件的加封、密钥库、数据目录里加封的账本、命令行的凭据 |
@@ -164,7 +167,8 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/zikaron-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的构建与排布、Windows 安装包与它的安装自检、AppImage 运行时的核对 |
 | `crates/zikaron-ui` | 组件库与外观 |
 | `crates/app` | 桌面应用，连同命令行可执行件 `zikaron` |
-| `android/` | 安卓版：手机库 `android/rust/` 与 Kotlin 宿主 `android/app/` |
+| `mobile/` | 手机库：安卓版调用的那一层，自带工作区与锁档 |
+| `android/` | 安卓版的 Kotlin 宿主 `android/app/` 与打包 |
 | `base/` | 法文本、其参考实现、一致性语料和登记合约 |
 | `contracts/` | 锚定路径测试用的登记合约变体 |
 | `packaging/` | macOS 与 Linux 的打包脚本与图标 |

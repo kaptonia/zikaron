@@ -1,0 +1,11 @@
+[package]
+name = "zikaron-webread"
+version = "0.2.6"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+zikaron = { path = "../zikaron" }
+
+[dev-dependencies]
+zikaron-anchor = { path = "../zikaron-anchor" }

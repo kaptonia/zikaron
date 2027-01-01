@@ -1,8 +1,7 @@
 use zikaron::json::{self, Value};
 
 pub const FORM: &str = "zikaron-desk/records/1";
-pub const DIR: &str = "records";
-pub const FILE: &str = "index.json";
+pub use zikaron_vault::rooms::{RECORDS_DIR as DIR, RECORDS_FILE as FILE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

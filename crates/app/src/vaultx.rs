@@ -1,6 +1,7 @@
 use crate::fault::{Fault, Known};
 use crate::home::{Home, Slot};
 use std::path::PathBuf;
+use zikaron_vault::rooms::held_doc;
 use zikaron_glue::book::{self as entry, Entry};
 use zikaron::json::Value;
 
@@ -665,16 +666,6 @@ pub fn groups(cards: &[Card], now: Option<u64>) -> Vec<Group> {
 pub fn group_order(mut groups: Vec<Group>) -> Vec<Group> {
     groups.sort_by(|a, b| b.red.cmp(&a.red).then_with(|| a.author.cmp(&b.author)));
     groups
-}
-
-pub fn held_doc(rel: &str) -> Option<crate::local::Doc> {
-    if rel.starts_with(&format!("{}/", crate::grantfilex::KEPT)) {
-        return Some(crate::local::Doc::KeptGrant);
-    }
-    if !rel.contains('/') && zikaron_store::layout::parse_entry_file(rel).is_some() {
-        return Some(crate::local::Doc::Held);
-    }
-    None
 }
 
 #[cfg(test)]

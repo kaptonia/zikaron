@@ -7,11 +7,10 @@ license = "MIT"
 [dependencies]
 zikaron = { path = "../zikaron" }
 zikaron-kit = { path = "../zikaron-kit" }
-zikaron-face = { path = "../zikaron-face" }
+zikaron-ledger = { path = "../zikaron-ledger" }
 zikaron-store = { path = "../zikaron-store" }
 zikaron-anchor = { path = "../zikaron-anchor" }
 zikaron-os = { path = "../zikaron-os" }
-unicode-normalization = "0.1.25"
 
 [[bin]]
 name = "zkg"

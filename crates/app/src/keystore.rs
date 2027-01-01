@@ -42,10 +42,7 @@ pub fn file_name(address: &Address, unix_secs: u64) -> String {
     format!("UTC--{}.000000000Z--{}", utc(unix_secs), bare(&address.0))
 }
 
-pub fn utc(unix_secs: u64) -> String {
-    let (y, mo, d, h, mi, s) = crate::when::civil(unix_secs);
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}-{mi:02}-{s:02}")
-}
+pub use zikaron_vault::days::utc;
 
 pub fn encrypt(secret: &Secret, password: &str, p: Params, unix_secs: u64) -> Result<Keystore, Fault> {
     crate::trace::mark(crate::feature::Feature::H2);

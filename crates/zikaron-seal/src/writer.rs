@@ -1,5 +1,5 @@
 use crate::envelope::{SETTINGS_DIR, WINDOW_LOCK, WRITER_LOCK};
-use crate::trouble::{Code, Trouble};
+use crate::trouble::{Code, OfDisk, Trouble};
 use std::path::{Path, PathBuf};
 
 pub const MARK_FILE: &str = "writer-mark";

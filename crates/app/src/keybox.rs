@@ -7,7 +7,7 @@ pub use vault::{
 };
 
 fn here() -> Result<vault::Vault, Fault> {
-    Ok(vault::Vault::new(crate::home::machine_dir()?, crate::places::keybox_file(), crate::places::keybox_lock_file()))
+    Ok(vault::vault(crate::home::machine_dir()?, crate::places::keybox_file(), crate::places::keybox_lock_file()))
 }
 
 fn may_write() -> Result<vault::Vault, Fault> {
@@ -205,7 +205,7 @@ pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, zika
     let held = zikaron_seal::credential::open(&dir, account, now, pass)?;
     let mk: [u8; 32] = held.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.to_string()))?;
     vault::hold_master(&mk);
-    let at = vault::Vault::new(dir.clone(), crate::places::keybox_file(), crate::places::keybox_lock_file());
+    let at = vault::vault(dir.clone(), crate::places::keybox_file(), crate::places::keybox_lock_file());
     match vault::master_is_this(&at) {
         Ok(true) => Ok(Opened(())),
         Ok(false) => {

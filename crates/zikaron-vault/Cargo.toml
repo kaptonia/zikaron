@@ -1,0 +1,22 @@
+[package]
+name = "zikaron-vault"
+version = "0.2.6"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+zikaron = { path = "../zikaron" }
+zikaron-kit = { path = "../zikaron-kit" }
+zikaron-layout = { path = "../zikaron-layout" }
+zikaron-ledger = { path = "../zikaron-ledger" }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+k256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh"] }
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+scrypt = { version = "0.11", default-features = false }
+aes = "0.8"
+ctr = "0.9"
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+bip39 = { version = "2", default-features = false, features = ["alloc"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

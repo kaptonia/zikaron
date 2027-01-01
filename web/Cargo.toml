@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["zikaron-web", "zikaron-web-module", "sample-chain"]
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+overflow-checks = true

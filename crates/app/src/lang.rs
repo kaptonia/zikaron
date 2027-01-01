@@ -2775,6 +2775,7 @@ pub enum Key {
     NetLogIndexAdd,
     NetLogIndexNote,
     NetLogIndexIdle,
+    NetLogIndexNoNode,
     SaidLogIndexAdded,
     SaidLogIndexRemoved,
     TailRestNoKey,
@@ -3178,7 +3179,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 3064] = [
+    pub const ALL: [Key; 3065] = [
         Key::PageRevoke,
         Key::PageReader,
         Key::DoReadStory,
@@ -5843,6 +5844,7 @@ impl Key {
         Key::NetLogIndexAdd,
         Key::NetLogIndexNote,
         Key::NetLogIndexIdle,
+        Key::NetLogIndexNoNode,
         Key::SaidLogIndexAdded,
         Key::SaidLogIndexRemoved,
         Key::TailRestNoKey,
@@ -6246,7 +6248,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 3064] = [
+pub const TABLE: [(Key, &str, &str); 3065] = [
     (Key::PageRevoke, "撤销授权", "Revoke grant"),
     (Key::PageReader, "他人账本", "Other ledgers"),
     (Key::DoReadStory, "查看撤销历史", "Show revocations"),
@@ -8926,6 +8928,7 @@ pub const TABLE: [(Key, &str, &str); 3064] = [
     (Key::NetLogIndexAdd, "添加日志索引节点", "Add log index node"),
     (Key::NetLogIndexNote, "只用于读取日志", "Used only to read logs"),
     (Key::NetLogIndexIdle, "未使用 · 本链节点都在本机或内网", "Not in use · this chain's nodes are all on this machine or a private network"),
+    (Key::NetLogIndexNoNode, "未使用 · 本链尚未配置节点", "Not in use · no nodes set up for this chain"),
     (Key::SaidLogIndexAdded, "已添加日志索引节点 {0}", "Log index node {0} added"),
     (Key::SaidLogIndexRemoved, "已移除日志索引节点", "Log index node removed"),
     (Key::TailRestNoKey, "缺少 REST 服务密钥", "no key here"),

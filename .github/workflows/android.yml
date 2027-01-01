@@ -1,45 +1,81 @@
-# ZIKARON's Android cell: the phone library and its Kotlin host built from source on Linux, as the release is, plus the
-# line that keeps `app` building with the desktop feature off. Not required until it has passed here.
+# ZIKARON's Android cell: the phone package, not signed, built from source on Linux as the release is, and the unit tests
+# of its Kotlin host. Started by hand alone, when a phone package is to be made: the phone's screens may stand behind the
+# core between two releases, and no push and no desktop package waits for them. The token may read the repository and
+# nothing else, no secret is used, and the release signature is made by hand on another machine.
 name: android
 
 on:
-  push:
-    branches: [main, stable]
-  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   android:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     env:
       ANDROID_NDK_VERSION: 27.2.12479018
+      PACK: zikaron-pack
+      ARTIFACT: ZIKARON
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "17"
       - name: android sdk and ndk
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - name: rust android target
         run: rustup target add aarch64-linux-android
       - name: dependencies of the phone library and the packaging tool
         run: |
-          cargo fetch --locked --manifest-path android/rust/Cargo.toml
-          cargo fetch --locked --manifest-path android/rust/uniffi-bindgen/Cargo.toml
+          cargo fetch --locked --manifest-path mobile/Cargo.toml
+          cargo fetch --locked --manifest-path mobile/uniffi-bindgen/Cargo.toml
           cargo fetch --locked
-      - name: app without the desktop feature
-        run: cargo check --release --locked -p app --no-default-features --lib
-      - name: unsigned release package
+      - name: this commit's version and moment
+        run: |
+          cargo build --release --locked -p "$PACK"
+          echo "VERSION=$("target/release/$PACK" version)" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: release package, not signed
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
       - name: unit tests of the Kotlin host
         working-directory: android
         run: ./gradlew --no-daemon :app:testDebugUnitTest
+      # Its version is this commit's, it carries no path of this runner, and nobody has signed it: the release
+      # signature is made by hand, on another machine.
+      - name: what it is
+        run: |
+          mkdir dist
+          apk="dist/$ARTIFACT-$VERSION-android-arm64-unsigned.apk"
+          cp android/target/gradle/app/outputs/apk/release/app-release-unsigned.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          head -1 "$RUNNER_TEMP/badging"
+          grep -q "versionName='$VERSION'" "$RUNNER_TEMP/badging"
+          if "$tools/apksigner" verify "$apk" > /dev/null 2>&1; then echo "::error::it is signed"; exit 1; fi
+          mkdir "$RUNNER_TEMP/apk"
+          unzip -q "$apk" -d "$RUNNER_TEMP/apk"
+          find "$RUNNER_TEMP/apk" -type f -print0 | xargs -0 "target/release/$PACK" no-paths
+          ( cd dist && sha256sum "$(basename "$apk")" | tee SHA256SUMS-android.txt )
       - name: the Kotlin binding is the one the phone library writes
         working-directory: android
         env:
           CARGO_PROFILE_RELEASE_STRIP: none
         run: ./gradlew --no-daemon bindingsCheck
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.ARTIFACT }}-${{ env.VERSION }}-android
+          path: dist/
+          if-no-files-found: error

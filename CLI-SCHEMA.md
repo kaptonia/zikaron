@@ -191,7 +191,7 @@ Local verbs (each needs `--data` or `--home`, besides what is listed):
 - `log-index-add`: a log index node on a chain, asked for logs alone; needs `--chain`, `--url`; `chain`, `url`, `added`.
 - `log-index-remove`: remove a log index node; needs `--chain`, `--url`; `chain`, `left`.
 - `rest-mode`: REST API mode; needs `--state on|off`; `state`.
-- `log-asks`: most asks a node gets in one read (1 to 1000); needs `--asks`; `asks`.
+- `log-asks`: most requests per node in one read of a range of blocks (1 to 1000); needs `--asks`; `asks`.
 - `face-consent`: a consent signed with the role's key, printed, nothing written; needs `--identity`, `--role`; `consent`.
 - `publish-set`: the published address; needs `--url`; `url`, `relinked`.
 - `publish-check`: the published address against a local kit (`--kit`); `url`, `total`, `missing`, `differ`.

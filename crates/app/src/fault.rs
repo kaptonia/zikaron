@@ -2164,7 +2164,7 @@ pub fn whole_within_ceiling(typed: &str, not_a_number: crate::lang::Key) -> Resu
 }
 
 pub fn classify(e: &std::io::Error, subject: &str) -> Fault {
-    Fault::from(zikaron_seal::Trouble::io(e, subject))
+    Fault::from(<zikaron_seal::Trouble as zikaron_seal::OfDisk>::io(e, subject))
 }
 
 pub fn known_of_sealed(c: zikaron_seal::Code) -> Option<Known> {
@@ -2429,6 +2429,10 @@ mod shown_tests {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/without_test_items.rs"]
+mod left_out;
+
+#[cfg(test)]
 mod next_tests {
     use super::*;
 
@@ -2439,7 +2443,7 @@ mod next_tests {
                 sources(&p, out);
             } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
                 let text = std::fs::read_to_string(&p).expect("a source file reads");
-                out.push(text.split("#[cfg(test)]").next().unwrap_or_default().to_string());
+                out.push(left_out::without_test_items(&text));
             }
         }
     }

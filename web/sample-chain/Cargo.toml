@@ -1,0 +1,16 @@
+[package]
+name = "sample-chain"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+zikaron = { path = "../../crates/zikaron" }
+zikaron-face = { path = "../../crates/zikaron-face" }
+zikaron-kit = { path = "../../crates/zikaron-kit" }
+zikaron-ledger = { path = "../../crates/zikaron-ledger" }
+zikaron-os = { path = "../../crates/zikaron-os" }
+zikaron-vault = { path = "../../crates/zikaron-vault" }
+zikaron-web = { path = "../zikaron-web" }
+zikaron-webread = { path = "../../crates/zikaron-webread" }

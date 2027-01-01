@@ -1486,7 +1486,7 @@ mod tests {
     fn a_fault_with_no_code_is_a_named_refusal_for_a_local_verb_and_as_today_for_the_others() {
         use zikaron_cli::codes::Exit;
         for kind in [std::io::ErrorKind::StorageFull, std::io::ErrorKind::ReadOnlyFilesystem, std::io::ErrorKind::IsADirectory] {
-            let t = zikaron_seal::Trouble::io(&std::io::Error::new(kind, "the disk said no"), "/h/settings/settings.json");
+            let t = <zikaron_seal::Trouble as zikaron_seal::OfDisk>::io(&std::io::Error::new(kind, "the disk said no"), "/h/settings/settings.json");
             let f = Fault::from(t);
             assert!(f.which().is_none(), "{kind:?}: no code of its own");
             for v in LOCAL {

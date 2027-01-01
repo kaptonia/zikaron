@@ -36,7 +36,7 @@ fn unsafe_is_only_in_the_platform_pieces() {
                 continue;
             }
             let text = std::fs::read_to_string(&f).expect("source");
-            let shipped = if rel == "zikaron-ui/src/secret.rs" { text.split("#[cfg(test)]").next().unwrap_or("") } else { text.as_str() };
+            let shipped = if rel == "zikaron-ui/src/secret.rs" { super::without_test_items(&text) } else { text };
             for (i, line) in shipped.lines().enumerate() {
                 if uses_unsafe(line) && !line.contains("unsafe_code") {
                     found.push(format!("{rel}:{}", i + 1));

@@ -1,0 +1,22 @@
+[package]
+name = "zikaron-web"
+version = "0.2.6"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+zikaron = { path = "../../crates/zikaron" }
+zikaron-face = { path = "../../crates/zikaron-face" }
+zikaron-kit = { path = "../../crates/zikaron-kit" }
+zikaron-ledger = { path = "../../crates/zikaron-ledger" }
+zikaron-vault = { path = "../../crates/zikaron-vault" }
+zikaron-webread = { path = "../../crates/zikaron-webread" }
+zikaron-webunlock = { path = "../../crates/zikaron-webunlock" }
+
+[dev-dependencies]
+app = { path = "../../crates/app", default-features = false }
+zikaron-anchor = { path = "../../crates/zikaron-anchor" }
+zikaron-glue = { path = "../../crates/zikaron-glue" }
+zikaron-net = { path = "../../crates/zikaron-net" }
+zikaron-os = { path = "../../crates/zikaron-os" }
+zikaron-send = { path = "../../crates/zikaron-send" }

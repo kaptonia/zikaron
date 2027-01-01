@@ -9,7 +9,7 @@ use zikaron_ethbridge::{abi, deposit, find};
 
 pub type Flow = eb::Flow<Value>;
 
-pub const FILE: &str = "bridge-flows.json";
+pub use zikaron_vault::rooms::FLOWS_FILE as FILE;
 pub const SCAN_BLOCKS: u64 = 7_200;
 pub const REREAD_SECS: u64 = 30;
 pub const ALL: &str = "all";

@@ -573,12 +573,12 @@ mod tests {
             "CheckPayload" | "ImportGrant" | "VerifyWork" => {
                 all.retain(|(k, _)| k != "typed" && k != "ledgers" && k != "url");
                 for k in ["path", "file", "terms"] {
-                    put(&mut all, k, s(&format!("/app/inbox/pick/1/{k}")));
+                    put(&mut all, k, s(&under(&format!("inbox/pick/1/{k}"))));
                 }
             }
             "ReadBook" | "Diligence" => {
                 all.retain(|(k, _)| k != "dir");
-                put(&mut all, "place", Value::Obj(vec![("path".into(), s("/app/inbox/pick/1/ledger"))]));
+                put(&mut all, "place", Value::Obj(vec![("path".into(), s(&under("inbox/pick/1/ledger")))]));
             }
             "AddRest" => put(&mut all, "key", s("rest-key")),
             "DraftGrant" => {
@@ -591,8 +591,14 @@ mod tests {
         all
     }
 
+    const ROOT: &str = if cfg!(windows) { "C:/app" } else { "/app" };
+
+    fn under(rest: &str) -> String {
+        format!("{ROOT}/{rest}")
+    }
+
     fn rooms() -> Rooms {
-        Rooms::under("/app").expect("a place")
+        Rooms::under(ROOT).expect("a place")
     }
 
     fn ask(all: Vec<(String, Value)>, shell: &Shell) -> Result<Action, String> {
@@ -691,10 +697,10 @@ mod tests {
             put(&mut all, old, s(&here));
             assert_eq!(ask(all, &shell), Err(format!("{name} takes no {old} on a phone")));
         }
-        for path in ["/app/kept/ledger", "/app/inbox/pick/1/../../../home", "/app/inbox/pick/1", "/app/outbox/1/a", "/app/inbox/pick/1/a\nb"] {
+        for path in ["kept/ledger", "inbox/pick/1/../../../home", "inbox/pick/1", "outbox/1/a", "inbox/pick/1/a\nb"].map(under) {
             for name in ["CheckPayload", "ImportGrant", "VerifyWork"] {
                 let mut all = sample(name);
-                put(&mut all, "path", s(path));
+                put(&mut all, "path", s(&path));
                 assert_eq!(ask(all, &shell), Err("E_APP_PHONE_NOT_HANDED_IN \u{b7} path".to_string()), "{name} {path}");
             }
         }
@@ -703,8 +709,8 @@ mod tests {
         put(&mut all, "url", s("https://records.example/zikaron"));
         assert!(matches!(ask(all, &shell), Ok(Action::VerifyWork { path, .. }) if path == "https://records.example/zikaron/"));
         let mut all = sample("CheckPayload");
-        put(&mut all, "ledgers", Value::Arr(vec![Value::Null, Value::Obj(vec![("path".into(), s("/app/inbox/pick/2/ledger"))])]));
-        assert!(matches!(ask(all, &shell), Ok(Action::CheckPayload { ledgers, .. }) if ledgers == "\n/app/inbox/pick/2/ledger"), "each place stays on its own hop");
+        put(&mut all, "ledgers", Value::Arr(vec![Value::Null, Value::Obj(vec![("path".into(), s(&under("inbox/pick/2/ledger")))])]));
+        assert!(matches!(ask(all, &shell), Ok(Action::CheckPayload { ledgers, .. }) if ledgers == format!("\n{}", under("inbox/pick/2/ledger"))), "each place stays on its own hop");
         let _ = std::fs::remove_file(&secret);
     }
 

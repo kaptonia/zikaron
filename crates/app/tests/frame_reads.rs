@@ -137,18 +137,23 @@ fn drawing_files(crates: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn code_lines(text: &str) -> Vec<(usize, &str)> {
+#[path = "support/without_test_items.rs"]
+mod left_out;
+
+fn code_lines(text: &str) -> Vec<(usize, String)> {
+    let shipped = left_out::without_test_items(text);
+    let mut kept = shipped.lines().peekable();
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
-        let t = line.trim_start();
-        if t.starts_with("#[cfg(test)]") {
-            break;
+        if kept.next_if_eq(&line).is_none() {
+            continue;
         }
+        let t = line.trim_start();
         if t.starts_with("//") {
             continue;
         }
         let code = line.split("//").next().unwrap_or("");
-        out.push((i + 1, code));
+        out.push((i + 1, code.to_string()));
     }
     out
 }

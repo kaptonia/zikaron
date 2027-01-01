@@ -16,6 +16,7 @@ use zikaron::v2::tokens::Label;
 use zikaron_glue::book::{self, Kind as EntryType};
 use zikaron_kit::v2::doc as badge;
 use zikaron_kit::tokens::{CheckVerdict, BADGE_OK, KIT_OK};
+use zikaron_seal::OfDisk;
 use zikaron_store::ledger::Stored;
 
 fn flags<'a>(base: &[&'a str], more: &[&'a str]) -> Vec<&'a str> {

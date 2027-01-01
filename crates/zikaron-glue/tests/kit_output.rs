@@ -4,8 +4,10 @@ use std::process::Command;
 const BIN: &str = env!("CARGO_BIN_EXE_zkg");
 
 fn src(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("读不出 {}:{e}", p.display()))
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let p = here.join("../zikaron-ledger/src").join(name);
+    let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("读不出 {}:{e}", p.display()));
+    text + &std::fs::read_to_string(here.join("src").join(name)).unwrap_or_default()
 }
 
 struct Scratch(PathBuf);

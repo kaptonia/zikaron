@@ -79,6 +79,7 @@ fn the_licence_summary_has_exactly_one_generator() {
     if let Some(i) = callers.iter().position(|c| c == "tools/release/src/main.rs") {
         let release = &files.iter().find(|(n, _)| n == "tools/release/src/main.rs").expect("the release tool").1;
         assert!(release.contains("notices::make(\"cargo\", &out.join(\"Cargo.toml\"), \"aarch64-apple-darwin\","), "the release tool makes the root summary for a named target");
+        assert!(release.contains("notices::make(\"cargo\", &root.join(\"web/Cargo.toml\"), \"wasm32-unknown-unknown\", &[\"zikaron-web-module\"], &[])"), "and the web client's for a browser");
         callers.remove(i);
     }
     assert_eq!(callers, vec!["crates/app/build.rs", "crates/zikaron-pack/src/main.rs", "crates/zikaron-pack/src/windows.rs"], "the generator's callers");

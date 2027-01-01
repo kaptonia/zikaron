@@ -704,7 +704,7 @@ fn an_empty_vault_is_reset_by_the_credential_and_takes_its_credential_with_it() 
     let dir = root.join("machine");
     std::fs::create_dir_all(&dir).expect("machine");
     let account = app::places::ACCOUNT;
-    let vault = zikaron_seal::keybox::Vault::new(dir.clone(), zikaron_seal::places::keybox_file_for(account), zikaron_seal::places::keybox_lock_file_for(account));
+    let vault = zikaron_seal::keybox::vault(dir.clone(), zikaron_seal::places::keybox_file_for(account), zikaron_seal::places::keybox_lock_file_for(account));
     zikaron_seal::keybox::set_light_kdf(None);
     zikaron_seal::keybox::set_pin(&vault, PIN).expect("an empty vault");
     zikaron_seal::credential::issue(&dir, account, zikaron_seal::credential::Term { issued: 1, expires: None }).expect("a credential");
@@ -1989,7 +1989,7 @@ fn a_record_whose_original_is_not_in_the_package_is_named_on_every_road() {
     assert_eq!(pressed(&[&kept, &lost, &folder], Vec::new()).0, Vec::<String>::new(), "added under Attachments, the folder too");
     assert_eq!(pressed(&[&lost, &folder], vec![ids[0].0.clone()]).0, Vec::<String>::new(), "one taken off the list by hand is not told of");
 
-    let gone = sorted(&[&kept.display().to_string(), &work_lost, &work_folder]);
+    let gone = sorted(&[&zikaron_os::plain_path(kept.clone()).display().to_string(), &work_lost, &work_folder]);
     let away = root.join("away.txt");
     std::fs::rename(&kept, &away).expect("moved away");
     let r = through(&mut shell, &["kit-export", "--home", &h, "--out", &place()], &user);

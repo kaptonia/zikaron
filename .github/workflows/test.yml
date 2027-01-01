@@ -1,6 +1,7 @@
 # Build and test the workspace on every push to main or stable and on every pull request. macOS and Linux must pass before a change
 # joins main (set both checks as required on the main branch); the Windows cell builds and tests the Windows
 # implementation of the platform pieces, and is not required until it has passed here and on a Windows machine.
+# The `web` job tests the web client's core, a workspace of its own (`web/`), once on Linux.
 # The `nix` job builds the flake (`nix build`) and is not required. Started by hand (`workflow_dispatch`), only
 # the `one` job runs: on the named cell's image, `cargo test --locked --release` with the arguments given, to
 # test again one test that failed on a commit without testing the whole cell again.
@@ -67,6 +68,26 @@ jobs:
       - name: headless command line
         if: matrix.name == 'linux'
         run: cargo build --release --locked -p app --no-default-features --bin zikaron
+      # How the phone library takes `app`; the phone package itself is made by hand (android.yml).
+      - name: app without the desktop feature
+        if: matrix.name == 'linux'
+        run: cargo check --release --locked -p app --no-default-features --lib
+
+  # The web client's core: its tests, one of which builds it for a browser and reads what it asks of the page.
+  web:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - name: the browser's target
+        run: rustup target add wasm32-unknown-unknown
+      - name: fetch every target's dependencies
+        run: cargo fetch --locked
+      - name: test
+        run: cargo test --workspace --locked --no-fail-fast --release
 
   nix:
     if: github.event_name != 'workflow_dispatch'

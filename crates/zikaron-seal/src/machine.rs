@@ -1,7 +1,7 @@
 use crate::envelope::{self as env, Doc, Expect, Owner};
 use crate::keybox::LocalKey;
 use crate::names::NameKey;
-use crate::trouble::{Code, Trouble};
+use crate::trouble::{Code, OfDisk, Trouble};
 use std::path::Path;
 use zikaron::json::Value;
 

@@ -1,6 +1,6 @@
 use zikaron::json::Value;
 
-pub const FILE: &str = "last-audit.json";
+pub use zikaron_vault::rooms::LAST_AUDIT_FILE as FILE;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Anchored {

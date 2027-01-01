@@ -86,10 +86,7 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 name = "app"
 version = "0.2.6"
 dependencies = [
- "bip39",
  "eframe",
- "hmac",
- "k256",
  "log",
  "pbkdf2",
  "raw-window-handle",
@@ -113,6 +110,7 @@ dependencies = [
  "zikaron-send",
  "zikaron-store",
  "zikaron-ui",
+ "zikaron-vault",
 ]
 
 [[package]]
@@ -3839,11 +3837,10 @@ dependencies = [
 name = "zikaron-glue"
 version = "0.2.6"
 dependencies = [
- "unicode-normalization",
  "zikaron",
  "zikaron-anchor",
- "zikaron-face",
  "zikaron-kit",
+ "zikaron-ledger",
  "zikaron-os",
  "zikaron-store",
 ]
@@ -3853,6 +3850,20 @@ name = "zikaron-kit"
 version = "0.2.6"
 dependencies = [
  "zikaron",
+]
+
+[[package]]
+name = "zikaron-layout"
+version = "0.2.6"
+
+[[package]]
+name = "zikaron-ledger"
+version = "0.2.6"
+dependencies = [
+ "unicode-normalization",
+ "zikaron",
+ "zikaron-face",
+ "zikaron-kit",
 ]
 
 [[package]]
@@ -3880,19 +3891,12 @@ dependencies = [
 name = "zikaron-seal"
 version = "0.2.6"
 dependencies = [
- "aes",
- "chacha20poly1305",
- "ctr",
- "hkdf",
- "hmac",
- "k256",
- "scrypt",
- "sha2",
  "zikaron",
  "zikaron-glue",
  "zikaron-kit",
  "zikaron-os",
  "zikaron-store",
+ "zikaron-vault",
 ]
 
 [[package]]
@@ -3906,12 +3910,14 @@ dependencies = [
  "zikaron-net",
  "zikaron-os",
  "zikaron-seal",
+ "zikaron-vault",
 ]
 
 [[package]]
 name = "zikaron-store"
 version = "0.2.6"
 dependencies = [
+ "zikaron-layout",
  "zikaron-os",
 ]
 
@@ -3925,6 +3931,45 @@ version = "0.2.6"
 dependencies = [
  "egui",
  "zikaron-os",
+]
+
+[[package]]
+name = "zikaron-vault"
+version = "0.2.6"
+dependencies = [
+ "aes",
+ "bip39",
+ "chacha20poly1305",
+ "ctr",
+ "hkdf",
+ "hmac",
+ "k256",
+ "pbkdf2",
+ "scrypt",
+ "sha2",
+ "zeroize",
+ "zikaron",
+ "zikaron-kit",
+ "zikaron-layout",
+ "zikaron-ledger",
+]
+
+[[package]]
+name = "zikaron-webread"
+version = "0.2.6"
+dependencies = [
+ "zikaron",
+ "zikaron-anchor",
+]
+
+[[package]]
+name = "zikaron-webunlock"
+version = "0.2.6"
+dependencies = [
+ "chacha20poly1305",
+ "hkdf",
+ "sha2",
+ "zeroize",
 ]
 
 [[package]]
