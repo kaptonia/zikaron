@@ -67,9 +67,14 @@ pub struct World {
     pub indexes: Vec<String>,
     pub deployed: Vec<([u8; 20], u64)>,
     script: Script,
+    stretch: u32,
     ours: Arc<Mutex<Side>>,
     theirs: Arc<Mutex<Side>>,
 }
+
+/// Their side runs on real threads and a real clock. A slow machine can put two answers meant a few
+/// milliseconds apart the other way round, so each further attempt runs that whole clock slower.
+const STRETCHES: [u32; 3] = [1, 4, 12];
 
 static WORLDS: Mutex<BTreeMap<String, World>> = Mutex::new(BTreeMap::new());
 
@@ -108,13 +113,17 @@ impl World {
     }
 
     pub fn at(chain: u64, nodes: Vec<String>, indexes: Vec<String>, script: impl Fn(&Ask) -> (u64, Say) + Send + Sync + 'static) -> World {
-        World { chain, nodes, indexes, deployed: Vec::new(), script: Arc::new(script), ours: Arc::default(), theirs: Arc::default() }
+        World { chain, nodes, indexes, deployed: Vec::new(), script: Arc::new(script), stretch: 1, ours: Arc::default(), theirs: Arc::default() }
     }
 
     pub fn fresh(&self) -> World {
+        self.stretched(1)
+    }
+
+    fn stretched(&self, stretch: u32) -> World {
         let id = format!("w{}-", NEXT.fetch_add(1, Ordering::SeqCst));
         let named = |urls: &[String]| urls.iter().map(|u| u.replace('#', &id)).collect();
-        let w = World { nodes: named(&self.nodes), indexes: named(&self.indexes), ours: Arc::default(), theirs: Arc::default(), ..self.clone() };
+        let w = World { nodes: named(&self.nodes), indexes: named(&self.indexes), stretch, ours: Arc::default(), theirs: Arc::default(), ..self.clone() };
         for url in w.nodes.iter().chain(&w.indexes) {
             WORLDS.lock().unwrap().insert(url.clone(), w.clone());
         }
@@ -169,7 +178,7 @@ impl Stand {
         let nth = asked_in(&self.world.theirs, &self.url, method, params);
         let (delay, say) = self.world.says(&self.url, method, params, nth);
         let within = Duration::from_millis((within.as_millis() as u64).div_ceil(500) * 500);
-        std::thread::sleep(if say == Say::Never { Duration::from_millis(1500) } else { Duration::from_millis(delay) });
+        std::thread::sleep(Duration::from_millis(if say == Say::Never { 1500 } else { delay }) * self.world.stretch);
         match say {
             Say::Ok(json) => Ok(wire::parse(json.as_bytes()).expect("an answer in json")),
             Say::Err(json) => Err(rpc::Trouble::Node(wire::write(&wire::parse(json.as_bytes()).expect("an error in json")))),
@@ -413,7 +422,8 @@ fn said_theirs(world: &World, q: &Question) -> String {
         Question::Receipt { tx, wait, beats } => {
             let mut opened: Vec<Box<dyn rpc::Endpoint + Send>> = urls.iter().filter_map(|u| theirs::endpoint_at(u.for_transport())).collect();
             let mut refs: Vec<&mut dyn rpc::Endpoint> = opened.iter_mut().map(|b| b.as_mut() as &mut dyn rpc::Endpoint).collect();
-            Ok(format!("Receipt({:?})", send::confirm_each(&mut refs, tx, *wait, beats)))
+            let beats: Vec<Duration> = beats.iter().map(|b| *b * world.stretch).collect();
+            Ok(format!("Receipt({:?})", send::confirm_each(&mut refs, tx, *wait * world.stretch, &beats)))
         }
         Question::Held(tx) => Ok(format!("Held({:?})", theirs::tx_as_held(&urls, chain, &zikaron::hexfmt::encode(tx)))),
     });
@@ -450,13 +460,13 @@ fn sorted(mut asked: Heard) -> Heard {
     asked
 }
 
-fn attempt(world: &World, questions: &[Question], kept: bool) -> Result<Both, String> {
-    let world = &world.fresh();
+fn attempt(world: &World, questions: &[Question], kept: bool, stretch: u32) -> Result<Both, String> {
+    let world = &world.stretched(stretch);
     let shelf = Arc::new(TheirShelf::default());
     opened();
     let theirs: Vec<String> = {
         let _action = action::open(kept.then(|| shelf.clone() as Arc<dyn settled::Keep>));
-        endpoints::set_grace(WAITS.get().copied().flatten().map(|_| Duration::from_millis(700)));
+        endpoints::set_grace(WAITS.get().copied().flatten().map(|_| Duration::from_millis(700) * stretch));
         action::read_logs_at(action::LogIndexes { nodes: world.indexes.iter().map(|u| (world.chain, u.clone())).collect(), seeded: Vec::new(), open: Arc::new(stand) });
         questions.iter().map(|q| said_theirs(world, q)).collect()
     };
@@ -494,8 +504,9 @@ fn attempt(world: &World, questions: &[Question], kept: bool) -> Result<Both, St
 
 pub fn both_kept(world: &World, questions: &[Question], kept: bool) -> Both {
     let mut last = String::new();
-    for _ in 0..3 {
-        match attempt(world, questions, kept) {
+    let fixed = matches!(WAITS.get(), Some(None));
+    for stretch in STRETCHES {
+        match attempt(world, questions, kept, if fixed { 1 } else { stretch }) {
             Ok(b) => return b,
             Err(why) => last = why,
         }

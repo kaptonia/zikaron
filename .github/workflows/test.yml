@@ -84,8 +84,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: the browser's target
         run: rustup target add wasm32-unknown-unknown
+      # The root workspace's too: the tests build `app`, whose notices are made, offline, from the root's packages.
       - name: fetch every target's dependencies
-        run: cargo fetch --locked
+        run: cargo fetch --locked && cargo fetch --locked --manifest-path ../Cargo.toml
       - name: test
         run: cargo test --workspace --locked --no-fail-fast --release
 
